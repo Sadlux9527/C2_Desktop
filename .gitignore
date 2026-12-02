@@ -1,0 +1,22 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+src-tauri/target/
+
+# 系统与日志
+.DS_Store
+Thumbs.db
+*.log
+
+# 凭据与本地证书（切勿提交）
+bridge.json
+*.pfx
+*.p12
+*.key
+*.pem
+.env*
+
+# 临时产物与本地内部文档
+tmp/
+docs/
