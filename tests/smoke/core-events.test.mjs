@@ -20,7 +20,7 @@ test('监听与快照交错时保留新消息，去重并忽略旧代次', async
       await emit('core-event',event(7,'c2ly-chat','transient'));
       return {generation:2,seq:7,events:[online,event(6,'c2ly-consent',{id:6})],outbox:[]};
     }
-    if (cmd === 'consent_reply') { assert.equal(args.id,6); return; }
+    if (cmd === 'consent_reply') { assert.deepEqual(args,{id:6,allow:false}); return true; }
     assert.fail(`unexpected ${cmd}`);
   }, {shouldMockEvents:true});
   try {
@@ -31,7 +31,7 @@ test('监听与快照交错时保留新消息，去重并忽略旧代次', async
     await emit('core-event',event(8,'c2ly-status','stopped',1));
     await emit('core-event',online);
     assert.deepEqual(seen,['online',{id:6},'transient']);
-    await t.invoke('consent_reply',{id:'6',allow:false});
+    assert.equal(await t.invoke('consent_reply',{id:'6',allow:false}),true);
     assert.deepEqual(calls,['core_prefs','core_snapshot','consent_reply']);
   } finally { clearMocks(); }
 });

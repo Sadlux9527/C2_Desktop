@@ -180,7 +180,18 @@ async fn loopback() {
             tx.send_json(PLANE_DEVICE,&RpcRequest{id:1,method:"tools/call".into(),params:json!({"name":"fs_write","arguments":{"path":"first.txt","text":"test"}})}).await.unwrap();
             let question = questions.recv().await.unwrap();
             assert_eq!(question.tool, "fs_write");
-            question.reply.send(false).unwrap();
+            let mut events = Events::default();
+            events.reset();
+            let event = events.queue_question(events.generation, question).unwrap();
+            let snapshot = events.snapshot();
+            let restored = &snapshot["events"][0];
+            assert_eq!(restored["name"], "c2ly-consent");
+            let id = restored["payload"]["id"].as_u64().unwrap();
+            assert_eq!(id, event.seq);
+            assert!(!root.path().join("first.txt").exists());
+            assert!(events.answer(id, false));
+            assert!(!events.answer(id, true)); // A late second click cannot change the decision.
+            assert_eq!(events.snapshot()["events"], json!([]));
             let answer: RpcResponse = recv_json(&mut device).await.unwrap();
             assert!(answer.error.is_some());
             assert!(!root.path().join("first.txt").exists());

@@ -71,6 +71,34 @@ impl Events {
             payload,
         }
     }
+    fn queue_question(&mut self, generation: u64, ask: Ask) -> Option<Event> {
+        if self.generation != generation {
+            return None;
+        }
+        self.pending.retain(|_, (_, tx)| !tx.is_closed());
+        let id = self.seq + 1;
+        let event = self.event(
+            "c2ly-consent",
+            json!({"id": id, "tool": ask.tool, "summary": ask.summary}),
+        );
+        self.pending.insert(id, (event.clone(), ask.reply));
+        Some(event)
+    }
+
+    fn answer(&mut self, id: u64, allow: bool) -> bool {
+        self.pending.remove(&id).is_some_and(|(_, tx)| tx.send(allow).is_ok())
+    }
+
+    fn snapshot(&mut self) -> Value {
+        self.pending.retain(|_, (_, tx)| !tx.is_closed());
+        json!({
+            "generation": self.generation,
+            "seq": self.seq,
+            "outbox": self.outbox.values().collect::<Vec<_>>(),
+            "events": self.latest.values().chain(self.pending.values().map(|(e, _)| e)).collect::<Vec<_>>()
+        })
+    }
+
     fn reset(&mut self) {
         self.generation += 1;
         self.latest.clear();
@@ -122,17 +150,9 @@ fn install_asker(app: AppHandle, generation: u64, consent: &Consent) {
         while let Some(ask) = rx.recv().await {
             let state = app.state::<Core>();
             let mut events = state.events.lock().unwrap();
-            if events.generation != generation {
-                continue;
+            if let Some(event) = events.queue_question(generation, ask) {
+                let _ = app.emit("core-event", event);
             }
-            events.pending.retain(|_, (_, tx)| !tx.is_closed());
-            let id = events.seq + 1;
-            let event = events.event(
-                "c2ly-consent",
-                json!({"id": id, "tool": ask.tool, "summary":ask.summary}),
-            );
-            events.pending.insert(event.seq, (event.clone(), ask.reply));
-            let _ = app.emit("core-event", event);
         }
     });
 }
@@ -257,15 +277,11 @@ pub fn core_snapshot(state: State<Core>) -> Value {
     state
         .embedded
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    let mut events = state.events.lock().unwrap();
-    events.pending.retain(|_, (_, tx)| !tx.is_closed());
-    json!({"generation": events.generation,"seq":events.seq,"outbox":events.outbox.values().collect::<Vec<_>>(),"events": events.latest.values().chain(events.pending.values().map(|(e,_)| e)).collect::<Vec<_>>()})
+    state.events.lock().unwrap().snapshot()
 }
 #[tauri::command]
-pub fn consent_reply(state: State<Core>, id: u64, allow: bool) {
-    if let Some((_, tx)) = state.events.lock().unwrap().pending.remove(&id) {
-        let _ = tx.send(allow);
-    }
+pub fn consent_reply(state: State<Core>, id: u64, allow: bool) -> bool {
+    state.events.lock().unwrap().answer(id, allow)
 }
 #[tauri::command]
 pub fn control(msg: Value) -> Result<(), String> {

@@ -695,7 +695,7 @@ export const useC2 = create<S>((set, get) => {
   on("c2ly-policy", (p: any) => { if (p && typeof p === "object" && "network" in p) set({ adminNet: p.network !== false }); });
   on("c2ly-consent", (q: any) => {
     if (!q || !q.id) return;
-    set((s) => ({ consents: [...s.consents.filter((c) => c.id !== q.id), { id: String(q.id), tool: q.tool, summary: q.summary, at: Date.now() }] }));
+    set((s) => ({ consents: [...s.consents.filter((c) => c.id !== String(q.id)), { id: String(q.id), tool: q.tool, summary: q.summary, at: Date.now() }] }));
     reportAttention("permission", `${q.tool || "工具"}：${String(q.summary || "等待确认").slice(0, 90)}`, "需要你批准");
   });
   on("c2ly-activity", (a: any) => {
@@ -1364,9 +1364,14 @@ export const useC2 = create<S>((set, get) => {
         return { awaitingSessions: rest };
       });
     },
-    consentReply(id, allow) {
-      set((s) => ({ consents: s.consents.filter((c) => c.id !== id) }));
-      invoke("consent_reply", { id, allow }).catch(() => {});
+    async consentReply(id, allow) {
+      try {
+        const delivered = await invoke("consent_reply", { id, allow });
+        set((s) => ({ consents: s.consents.filter((c) => c.id !== id) }));
+        if (delivered === false) get().localNote("这条权限请求已结束。", "warn");
+      } catch {
+        get().localNote("权限选择发送失败，请重试。", "err");
+      }
     },
     async setConsentMode(mode) {
       try {
