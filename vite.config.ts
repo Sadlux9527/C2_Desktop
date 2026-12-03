@@ -3,7 +3,8 @@ import react from "@vitejs/plugin-react";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 
 // 页面由 Tauri 壳加载（开发时 devUrl 指向这里，打包时读 dist/），不再挂本地转发服务。
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  define: { "import.meta.env.VITE_C2_CORE_TEST": JSON.stringify(mode === "coretest" ? "1" : "0") },
   base: "./",
   plugins: [
     react(),
@@ -17,6 +18,6 @@ export default defineConfig({
   build: {
     target: ["es2022", "safari15", "chrome105"],
     // C2DESK_SMOKE=1 时把冒烟页也打进去，用打包产物（tauri:// 协议）跑一遍
-    rollupOptions: process.env.C2DESK_SMOKE ? { input: { main: "index.html", smoke: "tests/smoke/index.html", link: "tests/smoke/link.html", update: "tests/smoke/update.html" } } : undefined,
+    rollupOptions: process.env.C2DESK_SMOKE ? { input: { main: "index.html", smoke: "tests/smoke/index.html", link: "tests/smoke/link.html", core: "tests/smoke/core.html", mcp: "tests/smoke/mcp.html", update: "tests/smoke/update.html" } } : undefined,
   },
-});
+}));

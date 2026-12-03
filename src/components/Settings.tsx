@@ -27,6 +27,7 @@ import {
 } from "../attention";
 import { PopItem, Popover, Segments, Switch, ask, menuKeys } from "./ui";
 import { previewMcpCommand } from "../preview-bus";
+import { CoreMode } from "./CoreMode";
 import { CloudTab, PluginsTab } from "./CloudSettings";
 import { SubscriptionTab, SupportTab } from "./CloudBilling";
 import { LimitResets, VscodeExtRow } from "./Cloud";
@@ -124,6 +125,7 @@ function GeneralTab() {
           {EDITORS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
       </SettingRow>
+      {isShell && <CoreMode />}
       <VscodeExtRow />
       <SettingRow title="关闭窗口后保持运行" desc="关掉主窗口后继续保持与服务器的连接（点击程序坞图标可重开窗口）">
         <Switch on={prefs.keepRunning} onChange={(v) => setLocalPref("keepRunning", v)} label="关闭窗口后保持运行" />

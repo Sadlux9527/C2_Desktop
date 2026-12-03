@@ -121,7 +121,7 @@ jobs:
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
-          args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
+          args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }} -- --locked
 
   # 两个系统同时改 latest.json，可能互相盖掉一边；少了哪边，那边的人就收不到更新
   verify:

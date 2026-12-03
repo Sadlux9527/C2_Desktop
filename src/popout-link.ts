@@ -5,6 +5,7 @@ import * as native from "./native";
 
 export type PopMsg =
   | { t: "ready" }
+  | { t: "host-ready" }
   | { t: "invoke"; id: number; cmd: string; args: Record<string, unknown>; timeoutMs: number }
   | { t: "act"; id: number; name: string; args: unknown[] }
   | { t: "reply"; id: number; ok: boolean; value?: unknown; error?: string }

@@ -39,9 +39,12 @@ jobs:
 
       - name: Rust 单元测试
         working-directory: src-tauri
-        run: cargo test --lib
+        run: |
+          cargo tree -d --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --lib
 
-      - run: pnpm tauri build --debug --no-bundle
+      - run: pnpm tauri build --debug --no-bundle -- --locked
         env:
           C2DESK_SMOKE: "1"
 
@@ -126,3 +129,26 @@ jobs:
             link.json
             link.png
           if-no-files-found: ignore
+
+  core-embed:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm tauri build --config src-tauri/tauri.core-test.conf.json --debug --no-bundle -- --locked
+        env:
+          C2DESK_SMOKE: '1'
+      - run: node tests/smoke/run-core.mjs src-tauri/target/debug/c2-desktop.exe

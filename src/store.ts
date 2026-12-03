@@ -1,7 +1,7 @@
 // 全局状态：连接、会话列表、当前对话的时间线、权限确认、吉祥物状态。
 // 只有这里和 bridge.ts 碰协议；组件只读状态、调这里的动作。
 import { create } from "zustand";
-import { control, isEmbedded, isShell, kernelCtl, readParentLastUpdate, readParentPrefs, readParentUsage, transport, writeParentPrefs, type C2Info, type ConnState } from "./bridge";
+import { control, isCoreMode, isEmbedded, isShell, kernelCtl, readParentLastUpdate, readParentPrefs, readParentUsage, transport, writeParentPrefs, type C2Info, type ConnState } from "./bridge";
 import { Timeline, emptyStats, type Item, type SessionStats } from "./timeline";
 import { avgTtft, noteTtft } from "./ctx-stats";
 import {
@@ -37,7 +37,7 @@ import {
 import { KERNEL_CMD, remember, settle, type OwnKey, type OwnPrefs } from "./own-prefs";
 import { PROXY_BAD, onProxyStatus, resetNet, watchNetworkBack } from "./cloud/net";
 import { fetchResets, isResetEvent, onResetEvent, resetResets } from "./cloud/resets";
-import { onAccepted, resendUnacked, sendAcked, watchUnacked, type SentFrom } from "./cloud/send";
+import { onAccepted, restoreUnacked, resendUnacked, sendAcked, watchUnacked, type SentFrom } from "./cloud/send";
 
 let rewindModP: Promise<typeof import("./rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("./rewind"));
@@ -456,7 +456,7 @@ export const useC2 = create<S>((set, get) => {
     await get().refreshMcp();
   };
   // 官方窗口自己刷新时也会盖掉内核的列表和设置，而连接不断、这边收不到消息：隔一会儿核对一次
-  if (isShell && isEmbedded) setInterval(() => {
+  if (isShell && isEmbedded && !isCoreMode) setInterval(() => {
     if (get().conn !== "ready") return;
     if (hasOwnMcp()) invoke<McpRuntimeState[]>("mcp_status", {}, 8000).then((have) => {
       if (mcpDrifted(get().prefs.mcp, have)) return pushMcp(get().prefs.mcp);
@@ -495,8 +495,8 @@ export const useC2 = create<S>((set, get) => {
     const accounts: Account[] = (p.connections || []).map((c: any) => ({ id: String(c.id), name: String(c.name || "C2") }));
     const name = accounts.find((c) => c.id === p.active)?.name || "";
     const official = officialPrefs(p);
-    const mine = settle(ownPrefs(), official);
-    if (Object.keys(ownPrefs()).length) {
+    const mine = isCoreMode ? { own: ownPrefs(), prefs: {} } : settle(ownPrefs(), official);
+    if (!isCoreMode && Object.keys(ownPrefs()).length) {
       save({ own: mine.own });
       pushOwn().catch((e) => console.warn("[store] 重新下发设置", e));
     }
@@ -504,7 +504,7 @@ export const useC2 = create<S>((set, get) => {
     const folders = [...new Set([...addedFolders(), ...theirs])];
     if (folders.length > theirs.length) invoke("set_folders", { folders }).catch((e) => console.warn("[store] set_folders", e));
     const mcp = mergeMcp((Array.isArray(p.mcp) ? p.mcp : []).filter((m: any) => m && typeof m.name === "string").map(normalizeMcp));
-    if (isEmbedded && hasOwnMcp()) pushMcp(mcp).catch((e) => console.warn("[store] set_mcp", e));
+    if (!isCoreMode && isEmbedded && hasOwnMcp()) pushMcp(mcp).catch((e) => console.warn("[store] set_mcp", e));
     const prefs: Prefs = {
       folders, lastFolder: p.lastFolder || "", model: p.model || "", effort: p.effort || "",
       name, accounts, active: String(p.active || ""), mcp,
@@ -526,12 +526,15 @@ export const useC2 = create<S>((set, get) => {
     void loadLocal();
   }).catch(() => {});
 
+  if (isCoreMode && isEmbedded) window.addEventListener("c2desk-core-prepared", loadPrefsFromC2);
+
   /** 发消息都走这里。Cloud 的服务器会回确认，没确认的重连后重发；desk 照旧。 */
   const chatSend = (msg: any, typed: string, from: SentFrom) => {
     const s = get();
     if (!cloudOn(s)) return control({ t: "chat_send", ...msg });
     return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.prefs.place, ask: s.prefs.askFirst }, typed, s.prefs.active, from);
   };
+  if (isCoreMode) on("core-outbox", (entries: any) => restoreUnacked(entries));
   watchUnacked((u) => {
     const s = get(), session: string | null = u.msg.session;
     if (!session && echoText === u.msg.text) { wantNew = false; echoText = null; pendingSendSnap = null; }
@@ -603,6 +606,11 @@ export const useC2 = create<S>((set, get) => {
     set({ conn, connDetail });
     mark(`conn ${conn}`);
     if (conn === "ready") {
+      if (isCoreMode) {
+        void loadPrefsFromC2();
+        if (!get().status) set({ status: "stopped" });
+        return; // the snapshot/live online event triggers chat/history requests once
+      }
       syncParentNotifyDedup();
       // 内嵌模式没有握手快照，iframe 刷新后不知道当前连接状态：先问原版设备循环在不在跑。
       // 没在跑就记成 stopped（和原版 c2ly-status 同名），不再等会话列表回来后猜成 online。
@@ -636,6 +644,7 @@ export const useC2 = create<S>((set, get) => {
     set({ update: { notice, current: notice.current, dismissed: dismissedVer === notice.version, job: null } });
   };
   on("c2ly-update", (payload: any) => {
+    if (isCoreMode) { if (payload?.version) get().localNote(`官方核心有新版 ${payload.version}，请等待 C2 Desktop 更新。`); return; }
     if (!isEmbedded) { setTimeout(() => get().refreshUpdate(), 400); return; }
     takeUpdate(payload);
   });
@@ -655,7 +664,7 @@ export const useC2 = create<S>((set, get) => {
     setOnline(next === "online");
     onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg }));
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
-    if (next === "online" && prev !== "online") resendUnacked(get().prefs.active);
+    if (next === "online" && prev !== "online") resendUnacked(isCoreMode ? readParentPrefs()?.active : get().prefs.active);
     // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
       control({ t: "chat_list" }).catch(() => {});
@@ -1474,6 +1483,7 @@ export const useC2 = create<S>((set, get) => {
     archive(id, archived) { control({ t: "chat_archive", session: id, archived }).catch(() => {}); if (archived && id === get().current) get().newChat(); },
     remove(id) {
       if (isLocal(id)) {
+        if (isCoreMode) { get().localNote("内测阶段的本机对话只读", "warn"); return; }
         removeLocal(account(), id).catch((e) => get().localNote(`没有删掉：${e?.message || e}`, "err")).then(loadLocal);
         if (id === get().current) get().newChat();
         return;

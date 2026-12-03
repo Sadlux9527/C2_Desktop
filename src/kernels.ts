@@ -5,7 +5,7 @@
 //   kernels/<bundle id>.request.json  请对方切到某个账号（对方被叫到前台、或启动时看一眼，做完删掉）
 // 切到另一个内核的账号 = 把对方程序叫到前台（没开就打开），再把自己藏起来。两边都不退出，避免断开已有设备连接。
 import * as native from "./native";
-import { isShell } from "./bridge";
+import { isCoreMode, isShell } from "./bridge";
 import { useC2, type Account } from "./store";
 
 export type KernelKey = "desk" | "cloud";
@@ -140,7 +140,7 @@ export async function initKernels() {
   // C2 Desktop 壳：内核固定为官方 C2 Cloud，单账号为主，不覆写 kernels/ 目录下的共享账号表
   if (isShell) {
     useC2.setState({ kernel: "cloud" });
-    void import("./cloud/local").then((m) => m.initLocal(120)); // 官方可能要冷启动，多等一会儿 prefs
+    if (!isCoreMode) void import("./cloud/local").then((m) => m.initLocal(120)); // 官方可能要冷启动，多等一会儿 prefs
     return;
   }
   const me = await selfKernel();

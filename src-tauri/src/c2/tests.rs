@@ -1,0 +1,192 @@
+//! Loopback integration of the pinned supervisor, protocol, OS-independent identity
+//! adapter, and first-task consent. No external service or real keychain is used.
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use c2ly_protocol::{
+    crypto::{verify_b64, DeviceKey},
+    transport::{mux, recv_json},
+    ClientMsg, RpcRequest, RpcResponse, ServerMsg, PLANE_CONTROL, PLANE_DEVICE, PROTOCOL_VERSION,
+};
+use sha2::{Digest, Sha256};
+use tokio::{
+    net::TcpListener,
+    time::{timeout, Duration},
+};
+use tokio_rustls::{
+    rustls::{
+        pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
+        ServerConfig,
+    },
+    TlsAcceptor,
+};
+use zeroize::Zeroizing;
+
+#[tokio::test]
+async fn pinned_login_consent_messages_and_reconnect() {
+    // These settings are process-wide in the upstream core. Run the entire scenario
+    // in its own test process (including proxy env overrides), even under cargo test.
+    const CHILD: &str = "C2DESK_LOOPBACK_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "c2::tests::pinned_login_consent_messages_and_reconnect",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env_remove("C2LY_KEY_FILE")
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
+            .env_remove("HTTPS_PROXY")
+            .env_remove("https_proxy")
+            .env_remove("ALL_PROXY")
+            .env_remove("all_proxy")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    timeout(Duration::from_secs(20), loopback())
+        .await
+        .expect("loopback scenario timed out");
+}
+
+async fn loopback() {
+    let root = tempfile::tempdir().unwrap();
+    let seed = [28; 32];
+    let expected = DeviceKey::from_seed(&seed).device_id();
+    identity::Identity::decode("device-key".into(), Zeroizing::new(STANDARD.encode(seed)))
+        .unwrap()
+        .install();
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let pin = format!("{:x}", Sha256::digest(cert.cert.der()));
+    let config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.cert.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der())),
+        )
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("wss://{}", listener.local_addr().unwrap());
+    let accept = || async {
+        let (tcp, _) = listener.accept().await.unwrap();
+        acceptor.accept(tcp).await
+    };
+    let consent = Consent::new(Mode::AskAll);
+    let (asker, mut questions) = mpsc::unbounded_channel();
+    consent.set_asker(asker);
+    let (error, tls) = {
+        c2ly_core::tls::set_pin(Some("00".repeat(32)));
+        tokio::join!(
+            c2ly_core::run_m2_logged(&url, None, root.path().into(), consent.clone(), &|_| {}),
+            accept()
+        )
+    };
+    assert!(error.unwrap_err().to_string().contains("fingerprint"));
+    assert!(tls.is_err());
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    c2ly_core::set_proxy(Some(format!("http://{}", proxy.local_addr().unwrap())));
+    let (failure, ()) = tokio::join!(
+        c2ly_core::run_m2_logged(&url, None, root.path().into(), consent.clone(), &|_| {}),
+        async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut tcp, _) = proxy.accept().await.unwrap();
+            let mut buf = [0; 8];
+            tcp.read_exact(&mut buf).await.unwrap();
+            assert_eq!(&buf, b"CONNECT ");
+            tcp.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+                .await
+                .unwrap();
+        }
+    );
+    assert!(failure.unwrap_err().to_string().contains("proxy"));
+    c2ly_core::set_proxy(None);
+    c2ly_core::tls::set_pin(Some(pin.clone()));
+    let ctl = Control::new();
+    let run_ctl = ctl.clone();
+    let dir = root.path().to_owned();
+    let (chats, mut chat_rx) = mpsc::unbounded_channel();
+    let run = tokio::spawn(async move {
+        run_device_loop(&url, None, dir, run_ctl, consent, &|line| {
+            if line == "status:online" {
+                c2ly_core::chat::send(ClientMsg::ChatList).unwrap();
+            }
+            if let Some(payload) = line.strip_prefix("chat:") {
+                chats
+                    .send(serde_json::from_str::<Value>(payload).unwrap())
+                    .unwrap();
+            }
+        })
+        .await;
+    });
+    for first in [true, false] {
+        let tls = accept().await.unwrap();
+        let (tx, mut control, mut device) =
+            mux(tokio_tungstenite::accept_async(tls).await.unwrap());
+        let ClientMsg::Hello {
+            device_id,
+            public_key,
+            invite,
+            takeover,
+            ..
+        } = recv_json(&mut control).await.unwrap()
+        else {
+            panic!("expected hello")
+        };
+        assert_eq!(device_id, expected);
+        assert!(invite.is_none());
+        assert_eq!(takeover, first);
+        tx.send_json(
+            PLANE_CONTROL,
+            &ServerMsg::Challenge {
+                nonce: "fixture".into(),
+                cert: None,
+                proof: None,
+            },
+        )
+        .await
+        .unwrap();
+        let ClientMsg::Proof { signature } = recv_json(&mut control).await.unwrap() else {
+            panic!("expected signed proof")
+        };
+        assert!(verify_b64(
+            &public_key,
+            &c2ly_protocol::login_message("fixture", &device_id, &pin),
+            &signature
+        ));
+        tx.send_json(
+            PLANE_CONTROL,
+            &ServerMsg::Welcome {
+                proto: PROTOCOL_VERSION,
+                server: "test".into(),
+                session_id: "s".into(),
+                member: None,
+                zip: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            recv_json::<ClientMsg>(&mut control).await.unwrap(),
+            ClientMsg::ChatList
+        ));
+        tx.send_json(PLANE_CONTROL, &ServerMsg::ChatSessions { sessions: vec![] })
+            .await
+            .unwrap();
+        assert_eq!(chat_rx.recv().await.unwrap()["t"], "sessions");
+        if first {
+            tx.send_json(PLANE_DEVICE,&RpcRequest{id:1,method:"tools/call".into(),params:json!({"name":"fs_write","arguments":{"path":"first.txt","text":"test"}})}).await.unwrap();
+            let question = questions.recv().await.unwrap();
+            assert_eq!(question.tool, "fs_write");
+            question.reply.send(false).unwrap();
+            let answer: RpcResponse = recv_json(&mut device).await.unwrap();
+            assert!(answer.error.is_some());
+            assert!(!root.path().join("first.txt").exists());
+        } else {
+            ctl.stop();
+        }
+    }
+    run.await.unwrap();
+}

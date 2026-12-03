@@ -18,6 +18,8 @@ import { askHost, isPopout } from "./popout-link";
 import { invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
+import { createCoreTransport, runningMode, readCorePrefs, writeCorePrefs } from "./core/transport";
+
 type Handler = (payload: unknown) => void;
 type ConnListener = (s: ConnState, detail?: string) => void;
 /** 转发服务在 ready 时带来的 C2 信息：bridge.json 里的版本号，以及这个版本核对过没有。 */
@@ -149,6 +151,7 @@ export const isShell = !isFrame && isTauri();
  * 直连 C2（不经 Node 转发服务）：老 iframe 或壳的主窗口。很多地方拿它判断“有没有 /api 本地服务”，
  * 壳里同样没有，所以算进来；碰 window.parent 的地方在壳里 parent 就是自己，都会自然落空。
  */
+export const isCoreMode = isShell && runningMode() === "builtin";
 export const isEmbedded = isFrame || (isShell && !isPopout);
 
 interface ParentPrefsApi { get(): any; save(): boolean }
@@ -196,6 +199,7 @@ export function readParentUsage(): unknown {
 
 /** 原版 C2 窗口内存里的 prefs 对象（只读用途）；拿不到时返回 null。 */
 export function readParentPrefs(): any | null {
+  if (isCoreMode) return readCorePrefs();
   if (isShell) return shellPrefs;
   try {
     const p = parentPrefsApi()?.get();
@@ -212,6 +216,7 @@ export function readParentPrefs(): any | null {
  * 返回 false 表示没写进去（不在 C2 里、拿不到原版 prefs，或者官方版本不支持从外面写）。
  */
 export async function writeParentPrefs(patch: Record<string, unknown>): Promise<boolean> {
+  if (isCoreMode) return writeCorePrefs(patch);
   if (isShell) return writeShellPrefs(patch);
   const api = parentPrefsApi();
   if (!api) return false;
@@ -559,6 +564,7 @@ const shellTransport: C2Transport = createShellTransport();
 
 /** 壳里：打开 / 叫出官方窗口 / 重启官方内核。叫出窗口优先走 bridge 的 show_window（不影响 Dock 以外的状态）。 */
 export async function kernelCtl(action: "open" | "window" | "restart"): Promise<void> {
+  if (isCoreMode) throw new Error("当前使用内置核心，请到设置管理连接");
   if (action === "window" && shellTransport.state() === "ready") {
     try { await shellTransport.invoke("show_window", {}, 5000); return; } catch { /* 没合进后台模式的官方没有这个命令，退到再启动一次 */ }
   }
@@ -570,7 +576,7 @@ export const relayTransport: C2Transport = { start, invoke, on, onConn, onInfo, 
 /** 在 C2.app 同源 iframe 内直连 parent.__TAURI__ 的实现。 */
 export const frameTransport: C2Transport = createFrameTransport();
 /** 页面用的通道：壳的主窗口直连 bridge；弹出窗口里经主窗口转办；老 iframe 直连原生；浏览器 pnpm dev 时走转发服务。 */
-export const transport: C2Transport = isPopout ? popoutTransport : isFrame ? frameTransport : isShell ? shellTransport : relayTransport;
+export const transport: C2Transport = isPopout ? popoutTransport : isFrame ? frameTransport : isCoreMode ? createCoreTransport() : isShell ? shellTransport : relayTransport;
 /** 能不能让 C2 做本机动作（open_url 等）：内嵌或弹出窗口里都行。 */
 export const hostNative = isEmbedded || isPopout;
 /** 发给 C2 后端的 control 消息（chat_send / chat_list / chat_history …）。 */

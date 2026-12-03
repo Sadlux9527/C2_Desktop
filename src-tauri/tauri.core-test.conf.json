@@ -1,0 +1,9 @@
+{
+  "identifier": "com.c2desktop.app.coretest",
+  "productName": "C2 Desktop Core Test",
+  "build": {
+    "beforeBuildCommand": "pnpm exec vite build --mode coretest",
+    "beforeDevCommand": "pnpm exec vite --mode coretest --host 127.0.0.1 --port 5199 --strictPort",
+    "devUrl": "http://127.0.0.1:5199"
+  }
+}

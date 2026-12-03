@@ -10,7 +10,7 @@
 // 子窗口（child* 部分）：store 只做主窗口的镜像，数据全部来自主窗口推送；store 里的函数都换成「请主窗口执行」。
 import { useSyncExternalStore } from "react";
 import * as native from "./native";
-import { transport } from "./bridge";
+import { transport, isCoreMode } from "./bridge";
 import { useC2, type PanelTab } from "./store";
 import { applyTheme, loadTheme, type Theme } from "./theme";
 import { askHost, decode, encode, onHost, postHost, selfId, type PopMsg } from "./popout-link";
@@ -218,8 +218,16 @@ export async function restorePopouts(): Promise<void> {
   if (!Array.isArray(saved) || !saved.length) return;
   try { sessionStorage.removeItem(SS); } catch { /* */ }
   if (!(await popoutSupported())) return;
+  hookHost();
   for (const s of saved) {
     if (!s || typeof s.id !== "number" || !POPPABLE.has(s.tab)) continue;
+    if (isCoreMode) {
+      pops.set(s.id, {id:s.id, tab:s.tab, ready:false});
+      try { await native.call("win.post", {to:s.id, msg:encode({t:"host-ready"})}); }
+      catch { pops.delete(s.id); }
+      popChanged();
+      continue;
+    }
     await native.call("win.close", { id: s.id }).catch(() => {});
     await popOut(s.tab).catch(() => {});
   }
@@ -239,7 +247,8 @@ export function startChildMirror(): void {
   useC2.setState(proxied as never);
 
   onHost((m) => {
-    if (m.t === "state") {
+    if (m.t === "host-ready") { void postHost({t:"ready"}); }
+    else if (m.t === "state") {
       useC2.setState(m.patch as never);
       if (m.theme) applyTheme(m.theme as Theme, false, false);
     } else if (m.t === "pv-query") {
