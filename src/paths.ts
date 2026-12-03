@@ -26,6 +26,17 @@ export function parentDir(p: string): string {
   const s = trimSlash(p), i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
   return i <= 0 || (IS_WIN && /^[A-Za-z]:$/.test(s.slice(0, i))) ? "" : s.slice(0, i);
 }
+/** 工作区列表里每个文件夹怎么显示：只写名字；重名的再带一段刚好能分清的上级目录（照 DSH 的工作区菜单） */
+export function folderLabels(folders: string[]): { path: string; name: string; hint: string }[] {
+  const parts = folders.map((p) => trimSlash(p).split(/[\\/]/).filter(Boolean));
+  return folders.map((path, i) => {
+    const same = parts.filter((q, j) => j !== i && q.at(-1) === parts[i].at(-1));
+    const tail = (q: string[], n: number) => q.slice(-1 - n, -1).join("/");
+    let n = 0;
+    while (n < parts[i].length - 1 && same.some((q) => tail(q, n) === tail(parts[i], n))) n++;
+    return { path, name: baseName(path), hint: same.length ? tail(parts[i], n) : "" };
+  });
+}
 /** p 在 folder 里面时返回相对路径（用 /），不在就是 null。Windows 不分大小写。 */
 export function relTo(folder: string, p: string): string | null {
   const f = slash(trimSlash(folder)) + "/", s = slash(p);

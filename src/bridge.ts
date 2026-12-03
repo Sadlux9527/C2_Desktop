@@ -400,6 +400,10 @@ function createShellTransport(): C2Transport {
   let launchTried = false;
   let launchErr = "";
   let probeTimer = 0;
+  let kernelPid = 0;
+  let hiddenPid = 0;
+  let hideWanted = false;
+  let online = false;
 
   const setSt = (s: ConnState, detail?: string) => { st = s; sConn.forEach((f) => f(s, detail)); };
   const emitS = (name: string, payload: unknown) => {
@@ -438,11 +442,23 @@ function createShellTransport(): C2Transport {
     }
   };
 
+  /** 收起官方窗口：等它登录在线了再收（第一次用要在它窗口里同意条款、登录），同一个官方进程只收一次，之后用户自己叫出来的不再动。 */
+  const hideKernel = () => {
+    if (!hideWanted || !online || !kernelPid || hiddenPid === kernelPid) return;
+    hiddenPid = kernelPid;
+    tauriInvoke("kernel_ctl", { id: kernelId(), action: "hide" }).catch((e) => console.warn("[bridge] hide", e));
+  };
+  const noteStatus = (name: string, payload: unknown) => {
+    if (name !== "c2ly-status") return;
+    online = String(payload || "").split("|")[0] === "online";
+    hideKernel();
+  };
+
   const afterReady = async () => {
     let bg = true;
     try { bg = localStorage.getItem(BG_KEY) !== "0"; } catch { /* */ }
-    // 官方没合进后台模式时这个命令不存在，忽略
-    send("set_background_mode", { on: bg }, 5000, true).catch(() => {});
+    // 官方没合进后台模式时这个命令不存在，改由壳把它的窗口收起来
+    send("set_background_mode", { on: bg }, 5000, true).catch(() => { hideWanted = bg; hideKernel(); });
     try {
       const v = await send<Record<string, string>>("__prefs", {}, 10000, true);
       shellPrefs = JSON.parse(v["c2ly-prefs"] || "{}");
@@ -470,6 +486,8 @@ function createShellTransport(): C2Transport {
     if (st !== "restarting" && st !== "switching") setSt("connecting");
     const ws = new WebSocket(`ws://127.0.0.1:${k.port}/`);
     sock = ws;
+    kernelPid = k.pid || 0;
+    hideWanted = online = false;
     let helloed = false;
     ws.onopen = () => ws.send(JSON.stringify({ t: "hello", token: k.token }));
     ws.onmessage = (e) => {
@@ -481,12 +499,12 @@ function createShellTransport(): C2Transport {
         launchErr = "";
         sInfoV = { version: String(m.version || k.version || ""), tested: true };
         sInfo.forEach((f) => f(sInfoV!));
-        for (const x of Array.isArray(m.state) ? m.state : []) emitS(x.name, parsePayload(x.payload));
+        for (const x of Array.isArray(m.state) ? m.state : []) { const p = parsePayload(x.payload); emitS(x.name, p); noteStatus(x.name, p); }
         void probe();
         startProbe(1500);
         return;
       }
-      if (m.t === "event") { emitS(m.name, parsePayload(m.payload)); return; }
+      if (m.t === "event") { const p = parsePayload(m.payload); emitS(m.name, p); noteStatus(m.name, p); return; }
       if (m.t === "reply") {
         const p = sPending.get(m.id);
         if (!p) return;

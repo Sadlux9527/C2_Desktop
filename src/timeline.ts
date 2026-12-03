@@ -2,6 +2,7 @@
 // 两段回复之间的思考、工具调用归进同一个「步骤」折叠组；stats 事件表示一轮结束，折叠组收起并记下用时。
 // 每次改动都换掉被改的那个条目对象，React 只重画变了的条目。
 
+import { noteFirstTurn, roughTokens } from "./ctx-stats";
 import { finishStep, notesSync, parseStep, resumeText, stepDoneId, type CloudStep } from "./cloud/steps";
 
 export type Step =
@@ -33,6 +34,9 @@ export interface SessionStats {
   steps: number;
   agents: number;
   ms: number;
+  /** 等模型、等工具各用了多久：按事件的先后时间算，历史里的时间只精确到秒。等你回答、等额度重置的时间不算。 */
+  modelMs: number;
+  toolMs: number;
   requests: number;
   input: number;
   output: number;
@@ -43,7 +47,7 @@ export interface SessionStats {
 }
 
 export const emptyStats = (): SessionStats => ({
-  turns: 0, steps: 0, agents: 0, ms: 0, requests: 0,
+  turns: 0, steps: 0, agents: 0, ms: 0, modelMs: 0, toolMs: 0, requests: 0,
   input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, context: 0,
 });
 
@@ -76,6 +80,13 @@ function sameItem(a: Item, b: Item): boolean {
 /** 模型自己发出来的事件（不含工具结果）。 */
 const MODEL_OUTPUT = new Set(["thinking_delta", "thinking", "delta", "text", "tool_call", "web_search", "agent", "question", "plan", "step", "approve"]);
 
+/** 等工具（含子任务）等到的结果。 */
+const TOOL_BACK = new Set(["tool_result", "tool_error", "step_done", "agent_text", "agent_done"]);
+/** 从这里起重新计时：前面那段是在等人，不是在等模型或工具。 */
+const CLOCK_START = new Set(["user", "answer"]);
+/** 到这里停表，下一段从 CLOCK_START 或下一个事件重新开始。 */
+const CLOCK_STOP = new Set(["stats", "error", "budget", "locked", "resume_at", "turn_cap"]);
+
 export class Timeline {
   items: Item[] = [];
   todos: { content: string; status: string; activeForm?: string }[] = [];
@@ -94,6 +105,10 @@ export class Timeline {
   /** 云端的步骤按 id 回填：step_done 可能在这组收起之后才到。 */
   private cc = new Map<string, [number, number]>();
   private inTurn = false;
+  /** 这一轮的计时，报 stats 时并进 stats。at 是上一个算数的事件的时间（秒），0 是没在计。 */
+  private clock = { at: 0, model: 0, tool: 0 };
+  /** 从头开始的对话，第一轮里看得见的内容大约多少 token；第一轮报完用量、或者不是从头看的，就是 null。 */
+  private firstTurn: { user: number; results: number } | null = null;
   private mcpOff = new Set<string>();
   /** 最近一个 mark 事件（原版 app.js 的 lastMark）。 */
   private lastMark: string | null | undefined;
@@ -101,7 +116,17 @@ export class Timeline {
   private batching = false;
 
   /** startMark：全新的对话传 null（第一条前面什么都没有）；重来出来的对话和加载历史时不传。 */
-  constructor(readonly session: string, startMark?: null) { this.lastMark = startMark; }
+  constructor(readonly session: string, startMark?: null) { this.lastMark = startMark; if (startMark === null) this.firstTurn = { user: 0, results: 0 }; }
+
+  private tick(kind: string, at: number) {
+    const c = this.clock;
+    if (CLOCK_STOP.has(kind)) { c.at = 0; return; }
+    const tool = TOOL_BACK.has(kind), model = MODEL_OUTPUT.has(kind) || kind === "compaction";
+    if (!tool && !model && !CLOCK_START.has(kind)) return;
+    if (kind === "user") c.model = c.tool = 0;
+    else if (c.at && at > c.at) { if (tool) c.tool += at - c.at; else if (model) c.model += at - c.at; }
+    c.at = at;
+  }
 
   private push(it: Item) {
     if (this.batching) { this.items.push(it); return this.items.length - 1; }
@@ -191,6 +216,14 @@ export class Timeline {
     text = text ?? "";
     if ((kind === "error" || kind === "text") && /^\s*\[Request interrupted by user/.test(text)) return;
     if (this.compactedFrom !== null && MODEL_OUTPUT.has(kind)) this.outputSinceCompact = true;
+    this.tick(kind, at);
+    if (this.firstTurn) {
+      if (kind === "user") this.firstTurn.user += roughTokens(text);
+      else if (kind === "attach") this.firstTurn.user += 1500 * (Number(text) || 1); // 图片按 1.5k 一张
+      else if (kind === "tool_result" || kind === "tool_error") this.firstTurn.results += roughTokens(text);
+      else if (kind === "tool_image") this.firstTurn.results += 1500;
+      else if (kind === "compaction") this.firstTurn = null;
+    }
     switch (kind) {
       case "user":
         this.newTurn();
@@ -299,6 +332,8 @@ export class Timeline {
         this.stats = {
           ...this.stats,
           ms: this.stats.ms + ms,
+          modelMs: this.stats.modelMs + this.clock.model * 1000,
+          toolMs: this.stats.toolMs + this.clock.tool * 1000,
           requests: this.stats.requests + (Number(s.requests) || 0),
           input: this.stats.input + input,
           output: this.stats.output + output,
@@ -307,6 +342,11 @@ export class Timeline {
           costUsd: this.stats.costUsd + costUsd,
           context: (!stale && Number(s.context)) || this.stats.context,
         };
+        this.clock.model = this.clock.tool = 0;
+        if (this.firstTurn) {
+          noteFirstTurn(this.session, { context: Number(s.context) || 0, sent: input + cacheRead + cacheWrite, output, requests: Number(s.requests) || 0 }, this.firstTurn);
+          this.firstTurn = null;
+        }
         const tokens = input + output + cacheRead + cacheWrite;
         this.closeTurn(ms, { tokens, ms, costUsd });
         return;
@@ -380,6 +420,8 @@ export class Timeline {
       const prevItems = this.items;
       this.items = []; this.todos = []; this.context = 0; this.compactedFrom = null; this.outputSinceCompact = false; this.stats = emptyStats(); this.inTurn = false;
       this.lastMark = more ? undefined : null; // 整个对话都在这一页时，开头是已知的
+      this.clock = { at: 0, model: 0, tool: 0 };
+      this.firstTurn = more ? null : { user: 0, results: 0 };
       this.streaming = this.group = null; this.thinking = this.lastTool = null; this.agents.clear(); this.cc.clear();
       this.batching = true;
       try {
@@ -399,7 +441,7 @@ export class Timeline {
       return;
     }
     const sub = new Timeline(this.session);
-    if (!more) sub.lastMark = null;
+    if (!more) { sub.lastMark = null; sub.firstTurn = { user: 0, results: 0 }; }
     sub.batching = true;
     try {
       for (const r of events) sub.apply(r.kind, r.text, r.at, true);
@@ -413,6 +455,8 @@ export class Timeline {
       steps: sub.stats.steps + this.stats.steps,
       agents: sub.stats.agents + this.stats.agents,
       ms: sub.stats.ms + this.stats.ms,
+      modelMs: sub.stats.modelMs + this.stats.modelMs,
+      toolMs: sub.stats.toolMs + this.stats.toolMs,
       requests: sub.stats.requests + this.stats.requests,
       input: sub.stats.input + this.stats.input,
       output: sub.stats.output + this.stats.output,

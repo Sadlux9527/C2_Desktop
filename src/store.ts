@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { control, isEmbedded, isShell, kernelCtl, readParentLastUpdate, readParentPrefs, readParentUsage, transport, writeParentPrefs, type C2Info, type ConnState } from "./bridge";
 import { Timeline, emptyStats, type Item, type SessionStats } from "./timeline";
+import { avgTtft, noteTtft } from "./ctx-stats";
 import {
   isChangeRecord, loadAllActivity, putActivity, trimRecords,
   type ActivityRecord,
@@ -11,7 +12,7 @@ import type { RawEvent } from "./export";
 import { reportAttention, syncParentNotifyDedup } from "./attention";
 import { splitMessage } from "./attach/format";
 import * as native from "./native";
-import { FILE_MANAGER, joinPath } from "./paths";
+import { FILE_MANAGER, IS_WIN, joinPath } from "./paths";
 import { bootMark, peekPage, readPage, readSessionsCache, samePage, savePage, saveSessionsCache } from "./history-cache";
 import type { ChatEvent } from "./timeline";
 import type { KernelAccount, KernelKey } from "./kernels";
@@ -221,6 +222,8 @@ interface S {
   clearRefine(): void;
   createWorktree(root: string): Promise<void>;
   addAllowedFolder(folderPath: string): Promise<void>;
+  /** 弹系统的选文件夹框，选中就加成工作区 */
+  pickWorkspace(): Promise<void>;
   fetchCCSettings(): void; saveCCSettings(values: Record<string, any>): void;
   fetchInstructions(): void; saveInstructions(text: string): void;
   fetchAccountInfo(): void; askAdmin(): void; redeemCard(code: string): Promise<void>; redeemMonth(): Promise<void>;
@@ -325,18 +328,14 @@ export const WAIT_OVERTIME_MS = 10_000;
 /** 轮到模型的那一刻：之后它出声之前都在等它。 */
 export const MOVE_TO_MODEL = new Set(["user", "send", "tool_result", "tool_error", "agent_done", "answer", "compaction", "step_done"]);
 const FIRST_TOKEN = new Set(["thinking_delta", "thinking", "delta", "text", "tool_call", "web_search", "agent", "question", "plan", "step", "approve"]);
-const ttftBy = new Map<string, { ms: number; n: number }>();
 function noteFirstToken(session: string, prevKind: string, prevAt: number, kind: string) {
   if (!MOVE_TO_MODEL.has(prevKind) || !FIRST_TOKEN.has(kind)) return;
   const gap = Date.now() - prevAt;
   if (gap <= 0 || gap > 10 * 60_000) return;
-  const t = ttftBy.get(session) ?? { ms: 0, n: 0 };
-  ttftBy.set(session, { ms: t.ms + gap, n: t.n + 1 });
+  noteTtft(session, gap);
 }
 export function overtimeMargin(session: string | null): number {
-  const t = session ? ttftBy.get(session) : undefined;
-  if (!t || !(t.n > 0)) return WAIT_OVERTIME_MS;
-  return Math.max(2 * (t.ms / t.n), WAIT_OVERTIME_MS);
+  return Math.max(2 * avgTtft(session), WAIT_OVERTIME_MS);
 }
 
 const LS = "c2-refresh";
@@ -344,6 +343,10 @@ const LS_UPD_DISMISS = "c2-refresh-update-dismissed";
 let switchingNative = false;
 const saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch { return {}; } })();
 const save = (o: Record<string, unknown>) => { Object.assign(saved, o); try { localStorage.setItem(LS, JSON.stringify(saved)); } catch { /* */ } };
+
+/** 在这边加过的工作区。官方只认自己窗口里存的那份，每次启动、切账号都会拿它盖掉内核的列表，所以这里另记一份，连上后补推。 */
+const addedFolders = (): string[] => (Array.isArray(saved.added) ? saved.added : []);
+let pickingFolder = false;
 
 export const useC2 = create<S>((set, get) => {
   const sync = (extra?: Partial<S>) => {
@@ -451,14 +454,25 @@ export const useC2 = create<S>((set, get) => {
     get().localNote("这次改动已经生效，但没能写回 C2 原窗口的设置，C2 重启后会恢复成原来的值。按 Cmd+Shift+R 刷新整个窗口后再改一次。", "warn");
   };
 
+  /** 把文件夹加到工作区列表最前面，告诉内核，并记下来 */
+  const allowFolder = async (path: string) => {
+    const folders = [...new Set([path, ...get().prefs.folders])];
+    await invoke("set_folders", { folders });
+    save({ added: [...new Set([path, ...addedFolders()])] });
+    set((st) => ({ prefs: { ...st.prefs, folders } }));
+  };
+
   const loadPrefsFromC2 = () => invoke<Record<string, string>>("__prefs").then((v) => {
     let p: any = {}; try { p = JSON.parse(v["c2ly-prefs"] || "{}"); } catch { /* */ }
     const accounts: Account[] = (p.connections || []).map((c: any) => ({ id: String(c.id), name: String(c.name || "C2") }));
     const name = accounts.find((c) => c.id === p.active)?.name || "";
     const snippets: Snippet[] = (Array.isArray(p.snippets) ? p.snippets : []).filter((x: any) => x && typeof x.n === "string" && typeof x.v === "string" && x.n && x.v);
     const rawConsent = p.consent === "exec" || p.consent === "all" ? p.consent : "skip";
+    const own: string[] = p.folders || [];
+    const folders = [...new Set([...addedFolders(), ...own])];
+    if (folders.length > own.length) invoke("set_folders", { folders }).catch((e) => console.warn("[store] set_folders", e));
     const prefs: Prefs = {
-      folders: p.folders || [], lastFolder: p.lastFolder || "", model: p.model || "", effort: p.effort || "",
+      folders, lastFolder: p.lastFolder || "", model: p.model || "", effort: p.effort || "",
       name, accounts, active: String(p.active || ""), snippets, editor: String(p.editor || "vscode"),
       consent: rawConsent,
       denyAsk: !!p.denyAsk,
@@ -1172,10 +1186,8 @@ export const useC2 = create<S>((set, get) => {
       try {
         const path = await invoke<string>("new_worktree", { root }, 20000);
         if (!path) return;
-        const nextFolders = [...new Set([...get().prefs.folders, path])];
-        await invoke("set_folders", { folders: nextFolders }).catch(() => {});
-        set((st) => ({ prefs: { ...st.prefs, folders: nextFolders }, folder: path }));
-        save({ folder: path });
+        await allowFolder(path);
+        get().setPick({ folder: path });
         get().newChat();
         const { applyWorktreeInclude, formatWorktreeIncludeNote } = await import("./worktree");
         const inc = await applyWorktreeInclude(root, path).catch(() => null);
@@ -1189,20 +1201,26 @@ export const useC2 = create<S>((set, get) => {
     async addAllowedFolder(folderPath) {
       const clean = folderPath.trim();
       if (!clean) return;
-      const nextFolders = [...new Set([...get().prefs.folders, clean])];
       try {
-        await invoke("set_folders", { folders: nextFolders });
-        set((st) => ({ prefs: { ...st.prefs, folders: nextFolders } }));
-        if (!get().current) {
-          set({ folder: clean });
-          save({ folder: clean });
-        } else {
-          get().insertDraft(`另外你也可以访问这个文件夹：${clean} `);
-        }
-        get().localNote(`已将文件夹加入允许列表：${clean}`);
+        await allowFolder(clean);
+        // 新对话：直接选中，按钮上的名字会变，不用再提示。对话中：当前工作区不变，告诉 Claude 多了一个能用的文件夹
+        if (!get().current) get().setPick({ folder: clean });
+        else get().insertDraft(`另外你也可以访问这个文件夹：${clean} `);
       } catch (e: any) {
-        get().localNote(`添加文件夹失败：${e?.message || e}`, "err");
+        get().localNote(`添加工作区失败：${e?.message || e}`, "err");
       }
+    },
+    async pickWorkspace() {
+      if (pickingFolder) return;
+      pickingFolder = true;
+      try {
+        const r = await native.call<{ paths?: string[]; cancelled?: boolean }>("dlg.open", { dirsOnly: true, title: "选择工作区文件夹" }, 600_000);
+        const p = r.paths?.[0];
+        // 内核和会话里的文件夹在 Windows 上都是反斜杠，换成一样的写法，免得同一个文件夹出现两次
+        if (p) await get().addAllowedFolder(IS_WIN ? p.replace(/\//g, "\\") : p);
+      } catch (e: any) {
+        get().localNote(`打不开选文件夹窗口：${e?.message || e}`, "err");
+      } finally { pickingFolder = false; }
     },
 
     open(id) {

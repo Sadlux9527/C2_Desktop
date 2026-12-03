@@ -1,9 +1,11 @@
 // 输入框底栏的 DSH 风格弹层控件：权限单选卡、模型选择卡、推理等级滑块、上下文占用圆环、+ 快捷菜单。
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { onComputer, useC2, type ConsentMode } from "../store";
-import { FolderIcon, PopItem, Popover, menuKeys, tell } from "./ui";
+import { FolderIcon, PopItem, Popover, menuKeys, tell, useHoverPopover } from "./ui";
 import { SwapText } from "./Motion";
-import { keys } from "../paths";
+import { fixedTokens, timeRows, tok, tokenRows, type StatRow } from "../ctx-stats";
+import { createEffortSlider, effortTint } from "../effort";
+import { baseName, folderLabels, keys } from "../paths";
 
 export const MODELS: { id: string; name: string; short: string; desc: string }[] = [
   { id: "", name: "默认模型", short: "默认模型", desc: "跟随服务器当前默认配置" },
@@ -27,10 +29,6 @@ const CONSENTS: { id: ConsentMode; name: string; short: string; desc: string }[]
   { id: "exec", name: "运行命令前问", short: "命令前问", desc: "写文件自动放行，执行本地命令前确认" },
   { id: "all", name: "命令和写文件都问", short: "全确认", desc: "运行命令与修改文件前都需要你批准" },
 ];
-
-const tk = (n: number) =>
-  n >= 1_000_000 ? (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M"
-    : n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
 
 const ChevronDown = () => (
   <svg className="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -139,7 +137,7 @@ export function PlusMenu({
           {hasFolder && (
             <PopItem desc="在独立 Git 分支目录开启新对话" onClick={() => { setOpen(false); onWorktree(); }}>新建 Git Worktree</PopItem>
           )}
-          <PopItem desc="输入绝对路径加入允许列表" onClick={() => { setOpen(false); onAddFolder(); }}>添加其他文件夹…</PopItem>
+          <PopItem desc="选一个本机文件夹，让 Claude 能读写里面的文件" onClick={() => { setOpen(false); onAddFolder(); }}>添加工作区…</PopItem>
           <div className="pop-sep" role="separator" />
           <PopItem desc="引用另一段对话摘要或向其发消息（/ref）" onClick={() => { setOpen(false); useC2.getState().setCrossOpen("ref"); }}>跨会话引用 / 发消息…</PopItem>
           <PopItem desc={keys("带当前摘要开临时会话问一句（Cmd+;）")} onClick={() => { setOpen(false); useC2.getState().setBtwOpen(true); }}>旁路提问 /btw</PopItem>
@@ -149,7 +147,10 @@ export function PlusMenu({
   );
 }
 
-/** 项目文件夹弹层（新对话可选项目、新建 Worktree、添加目录） */
+/**
+ * 工作区菜单（照 DSH 的 WorkspacePicker）：只列名字，当前项右边打勾，完整路径放在悬停提示里；
+ * 「添加工作区…」直接弹系统的选文件夹框，选完就加进来并选中。一个工作区都没有时，点按钮直接弹框。
+ */
 export function FolderPicker({
   folder,
   folders,
@@ -165,7 +166,6 @@ export function FolderPicker({
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const short = folder ? folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || folder : "选择文件夹";
 
   return (
     <>
@@ -175,32 +175,26 @@ export function FolderPicker({
         className={"chip folder" + (open ? " open" : "")}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={folder || "选择项目文件夹或新建 Worktree"}
-        onClick={() => setOpen(!open)}
+        title={folder || "选择工作区"}
+        onClick={() => { if (folder || folders.length) setOpen(!open); else onAddFolder(); }}
       >
-        <FolderIcon /><span className="chip-trunc">{short}</span>
+        <FolderIcon /><span className="chip-trunc">{folder ? baseName(folder) : "选择工作区"}</span>
         <ChevronDown />
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" className="model-pop" label="项目文件夹">
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" className="ws-pop" label="工作区">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
-          <div className="pop-label">项目文件夹</div>
-          {folders.map((f) => {
-            const name = f.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || f;
-            return (
-              <PopItem key={f} tick={f === folder} desc={f} onClick={() => { onSelect(f); setOpen(false); }}>
-                {name}
+          <div className="ws-list">
+            {folderLabels(folders).map((f) => (
+              <PopItem key={f.path} tick={f.path === folder} title={f.path} onClick={() => { onSelect(f.path); setOpen(false); }}>
+                {f.name}{f.hint && <span className="ws-hint">{f.hint}</span>}
               </PopItem>
-            );
-          })}
-          <div className="pop-sep" role="separator" />
+            ))}
+          </div>
+          {folders.length > 0 && <div className="pop-sep" role="separator" />}
+          <PopItem onClick={() => { setOpen(false); onAddFolder(); }}>添加工作区…</PopItem>
           {folder && (
-            <PopItem desc="基于当前仓库建独立分支目录并开新对话" onClick={() => { setOpen(false); onWorktree(); }}>
-              在新的 Git Worktree 里开
-            </PopItem>
+            <PopItem title="基于当前仓库建独立分支目录，并在里面开新对话" onClick={() => { setOpen(false); onWorktree(); }}>在新的 Git Worktree 里开</PopItem>
           )}
-          <PopItem desc="输入绝对路径加入允许列表" onClick={() => { setOpen(false); onAddFolder(); }}>
-            添加其他文件夹…
-          </PopItem>
         </div>
       </Popover>
     </>
@@ -300,13 +294,16 @@ export function ModelPicker({ value, onChange }: { value: string; onChange: (v: 
   );
 }
 
-/** 推理等级滑块（DSH effort-picker 风格：更快 ↔ 更强，拖动/点击切档） */
+/** 推理等级：底栏按钮 + 滑块卡片。卡片的结构、手感和最高档的点阵照 DSH 插件的 effort-picker，逻辑在 effort.ts。 */
 export function EffortPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const btn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const slider = useRef<ReturnType<typeof createEffortSlider>>(null);
+  const pick = useRef(onChange); pick.current = onChange;
   const [open, setOpen] = useState(false);
   const idx = Math.max(0, EFFORTS.findIndex((e) => e.id === value));
-  const cur = EFFORTS[idx] || EFFORTS[0];
-  const pct = (idx / (EFFORTS.length - 1)) * 100;
+  const cur = EFFORTS[idx];
+  const tint = effortTint(idx, EFFORTS.length);
   // 换档方向：往强调字往上走，往弱调往下走（DSH name-swap 的 swap-dir）
   const last = useRef(idx);
   const dir = useRef<1 | -1>(1);
@@ -315,54 +312,47 @@ export function EffortPicker({ value, onChange }: { value: string; onChange: (v:
     last.current = idx;
   }
 
+  useLayoutEffect(() => {
+    const s = createEffortSlider(box.current!, EFFORTS.map((e) => e.name), (i) => pick.current(EFFORTS[i].id));
+    slider.current = s;
+    return () => { s.dispose(); slider.current = null; };
+  }, []);
+  useLayoutEffect(() => slider.current?.select(idx), [idx]);
+  useLayoutEffect(() => slider.current?.show(open), [open]);
+
   return (
     <>
       <button
         ref={btn}
         type="button"
-        className={"chip effortchip" + (open ? " open" : "") + (value ? " active-chip" : "")}
+        className={"chip effortchip" + (open ? " open" : "")}
+        data-tint={tint === null ? undefined : ""}
+        style={tint === null ? undefined : { "--effort-tint": Math.round(tint * 100) } as CSSProperties}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="推理强度：越低越快越省，越高思考越深"
+        title="推理等级：越低越快越省，越高思考越深"
         onClick={() => setOpen(!open)}
       >
         <SwapText text={value ? `强度 ${cur.short}` : "默认强度"} dir={dir.current} shift />
         <ChevronDown />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above" className="effort-pop" label="推理等级">
-        <div className="effort-box">
+        {/* 档位名、data-*、--pos 这些由 effort.ts 写，这里不要再给它们写值 */}
+        <div className="effort-box" ref={box}>
           <div className="effort-head">
-            <span className="effort-label">推理强度</span>
-            <b className="effort-val"><SwapText text={cur.name} dir={dir.current} shift /></b>
+            <span className="effort-label">推理等级</span>
+            <span className="effort-val" />
+            <span className="effort-val-next" aria-hidden="true" />
           </div>
-          <div className="effort-slider-wrap">
-            <div className="effort-track">
-              <div className="effort-fill" style={{ width: `${pct}%` }} />
-              {EFFORTS.map((e, i) => (
-                <i key={e.id || "d"} className={"effort-tick" + (i <= idx ? " on" : "")} style={{ left: `${(i / (EFFORTS.length - 1)) * 100}%` }} />
-              ))}
-              <span className="effort-knob-rail" style={{ translate: `${pct}% 0` }}><i className="effort-knob" /></span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={EFFORTS.length - 1}
-              step={1}
-              value={idx}
-              aria-label="推理强度"
-              onChange={(e) => onChange(EFFORTS[Number(e.target.value)]?.id ?? "")}
-            />
-          </div>
-          <div className="effort-ends">
-            <span>更快</span>
-            <span>更强</span>
-          </div>
-          <div className="effort-stops">
-            {EFFORTS.map((e) => (
-              <button key={e.id || "d"} type="button" className={e.id === value ? "on" : ""} onClick={() => onChange(e.id)}>
-                {e.short}
-              </button>
-            ))}
+          <div className="effort-ends" aria-hidden="true"><span>更快</span><span>更强</span></div>
+          <div className="effort-track">
+            <div className="effort-fill" />
+            <div className="effort-ticks">{EFFORTS.map((e) => <i key={e.id} />)}</div>
+            <div className="effort-matrix"><canvas /></div>
+            <div className="effort-rail"><i className="effort-knob" /></div>
+            {/* 鼠标由轨道接管（连续拖动），这个原生滑块只管键盘和读屏 */}
+            <input type="range" min={0} max={EFFORTS.length - 1} step={1} value={idx} aria-label="推理等级" aria-valuetext={cur.name}
+              onChange={(e) => onChange(EFFORTS[Number(e.target.value)].id)} />
           </div>
         </div>
       </Popover>
@@ -370,7 +360,17 @@ export function EffortPicker({ value, onChange }: { value: string; onChange: (v:
   );
 }
 
-/** 上下文占用圆环 + 百分比（DSH meter-ring 风格，绿→黄→橙→红渐变，点开看详情与 /compact）。
+function StatGrid({ title, part, rows }: { title: string; part: boolean; rows: StatRow[] }) {
+  if (!rows.length) return null;
+  return (
+    <section className="ctx-stats">
+      <h3>{title}{part && <small title="更早的消息还没加载进来，往上翻加载后会一起算">已加载部分</small>}</h3>
+      <dl>{rows.map((r) => <div key={r.k} title={r.tip}><dt>{r.k}</dt><dd>{r.v}</dd></div>)}</dl>
+    </section>
+  );
+}
+
+/** 上下文占用圆环 + 百分比（DSH meter-ring 风格，绿→黄→橙→红渐变）。鼠标停上去出明细卡片，点一下固定住。
  *  压缩过、还没拿到压缩后的用量时（C2 每轮结束才报一次），圆环换成虚线、写「已压缩」，不再停在压缩前的百分比。 */
 export function ContextRing({
   context,
@@ -387,7 +387,8 @@ export function ContextRing({
   onHandoff?: () => void;
 }) {
   const btn = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const { close, trigger, pop } = useHoverPopover();
+  const stats = useC2((s) => s.stats), session = useC2((s) => s.current), part = useC2((s) => s.hasMore);
   const compacted = compactedFrom !== null;
   if (!context && !compacted) return null;
 
@@ -401,6 +402,11 @@ export function ContextRing({
       : pct >= 65 ? "var(--dsh-claude-tone-orange)"
         : pct >= 45 ? "var(--dsh-claude-tone-yellow)"
           : "var(--dsh-claude-tone-green)";
+  const fixed = fixedTokens(context);
+  const parts = [
+    { k: "系统提示词和工具定义", n: fixed, c: "var(--dsh-claude-context-tools)", tip: "C2 不报这一项，按最近几个对话的第一轮倒推的估计值；两样分不开，合在一起" },
+    { k: "对话消息", n: context - fixed, c: "var(--dsh-claude-context-messages)", tip: "已用的减去上面那一项：你发的、模型写的、工具返回的" },
+  ];
 
   return (
     <>
@@ -408,11 +414,8 @@ export function ContextRing({
         ref={btn}
         type="button"
         className={"meter-ring" + (compacted ? " is-compacted" : "")}
-        aria-expanded={open}
-        title={compacted
-          ? `上下文刚压缩过（压缩前 ${tk(compactedFrom!)}），压缩后的用量这一轮结束后更新`
-          : `上下文已用 ${tk(context)} / ${tk(limit)}（${pct}%）`}
-        onClick={() => setOpen(!open)}
+        aria-label={compacted ? "上下文刚压缩过" : `上下文已用 ${pct}%`}
+        {...trigger}
       >
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
           <circle cx="8" cy="8" r={r} className="meter-track" />
@@ -430,38 +433,36 @@ export function ContextRing({
         </svg>
         <span style={{ color }}>{compacted ? "已压缩" : `${pct}%`}</span>
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above" className="ctx-pop" label="上下文用量">
-        <div className="ctx-pop-body">
-          <div className="ctx-pop-head">
-            <span>上下文窗口</span>
-            <b style={{ color }}>{compacted ? "已压缩" : `${pct}%`}</b>
-          </div>
-          {compacted ? (
-            <>
-              <div className="ctx-pop-row"><span>压缩前</span><code>{tk(compactedFrom!)} / {tk(limit)}</code></div>
-              <div className="ctx-pop-row"><span>压缩后</span><code>这一轮结束后更新</code></div>
-              <p className="ctx-pop-note">C2 只在每轮结束时报一次用量，压缩事件里只有压缩前的数字。</p>
-            </>
-          ) : (
-            <>
-              <div className="sp-bar"><i style={{ width: `${pct}%`, background: color }} /></div>
-              <div className="ctx-pop-row"><span>已用</span><code>{tk(context)} / {tk(limit)}</code></div>
-              <div className="ctx-pop-row"><span>剩余</span><code>{tk(Math.max(0, limit - context))}</code></div>
-            </>
+      <Popover {...pop} anchor={btn} side="above" gap={8} className="ctx-pop" label="上下文用量">
+        <div className="ctx-head">
+          <span>{compacted ? <b>上下文已压缩</b> : <>上下文已用 <b>{pct}%</b></>}</span>
+          <span className="ctx-num">{compacted ? `压缩前 ${tok(compactedFrom!)}` : `${tok(context)} / ${tok(limit)}`}</span>
+        </div>
+        {compacted ? (
+          <p className="ctx-note">压缩后的用量要等这一轮结束，C2 才会报。</p>
+        ) : (
+          <>
+            <div className="ctx-bar" aria-hidden="true">{parts.map((p) => <i key={p.k} style={{ width: `${(p.n / limit) * 100}%`, background: p.c }} />)}</div>
+            <ul className="ctx-legend">
+              {parts.map((p) => <li key={p.k} title={p.tip}><i style={{ background: p.c }} /><span>{p.k}</span><span className="ctx-num">~{tok(p.n)}</span></li>)}
+              <li><i /><span>剩余</span><span className="ctx-num">{tok(Math.max(0, limit - context))}</span></li>
+            </ul>
+          </>
+        )}
+        <StatGrid title="会话统计" part={part} rows={timeRows(stats, session)} />
+        <StatGrid title="Token 用量" part={part} rows={tokenRows(stats)} />
+        <div className="ctx-acts">
+          <button type="button" className="p-btn" onClick={() => { close(); useC2.getState().setPanelTab("details"); useC2.getState().setPanel(true); }}>
+            查看详情
+          </button>
+          {onHandoff && (
+            <button type="button" className="p-btn" onClick={() => { close(); onHandoff(); }}>带摘要开新对话</button>
           )}
-          <div className="ctx-pop-acts">
-            <button type="button" className="p-btn" onClick={() => { setOpen(false); useC2.getState().setPanelTab("details"); useC2.getState().setPanel(true); }}>
-              查看详情
+          {canCompact && !compacted && (
+            <button type="button" className="p-btn primary" onClick={() => { close(); onCompact(); }}>
+              压缩 /compact
             </button>
-            {onHandoff && (
-              <button type="button" className="p-btn" onClick={() => { setOpen(false); onHandoff(); }}>带摘要开新对话</button>
-            )}
-            {canCompact && !compacted && (
-              <button type="button" className="p-btn primary" onClick={() => { setOpen(false); onCompact(); }}>
-                压缩 /compact
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </Popover>
     </>

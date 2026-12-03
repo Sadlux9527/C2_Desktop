@@ -90,11 +90,12 @@ pub fn launch(id: &str, exe: Option<String>) -> Result<Value, String> {
     start(id, exe)
 }
 
-/// open：没在跑就拉起；window：把官方窗口叫出来（再启动一次，官方的单实例 / Reopen 会显示窗口）；restart：关掉再开。
+/// open：没在跑就拉起；window：把官方窗口叫出来（再启动一次，官方的单实例 / Reopen 会显示窗口）；restart：关掉再开；hide：把官方窗口收起来。
 pub fn ctl(id: &str, action: &str, exe: Option<String>) -> Result<Value, String> {
     match action {
         "open" => launch(id, exe),
         "window" => start(id, exe),
+        "hide" => Ok(json!({ "hidden": hide(info(id)["pid"].as_u64().unwrap_or(0) as u32) })),
         "restart" => {
             let pid = info(id)["pid"].as_u64().unwrap_or(0) as u32;
             if pid_alive(pid) {
@@ -119,6 +120,41 @@ pub fn ctl(id: &str, action: &str, exe: Option<String>) -> Result<Value, String>
         }
         _ => Err(format!("不认识的动作 {action}")),
     }
+}
+
+/// 官方还没有后台模式时，由壳把它的窗口收起来。macOS 等同按 ⌘H（Dock 图标还在）；
+/// Windows 只最小化：窗口真隐藏后，restart 用的 taskkill 找不到窗口，关不掉它。
+#[cfg(target_os = "macos")]
+fn hide(pid: u32) -> bool {
+    use objc2_app_kit::NSRunningApplication;
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid as libc::pid_t).is_some_and(|a| a.hide())
+}
+
+#[cfg(windows)]
+fn hide(pid: u32) -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, ShowWindowAsync, SW_SHOWMINNOACTIVE};
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let ctx = &mut *(l.0 as *mut (u32, bool));
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == ctx.0 && IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) > 0 {
+            let _ = ShowWindowAsync(h, SW_SHOWMINNOACTIVE);
+            ctx.1 = true;
+        }
+        true.into()
+    }
+    let mut ctx = (pid, false);
+    if pid != 0 {
+        let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut ctx as *mut _ as isize)) };
+    }
+    ctx.1
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn hide(_pid: u32) -> bool {
+    false
 }
 
 fn start(id: &str, exe: Option<String>) -> Result<Value, String> {

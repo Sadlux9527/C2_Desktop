@@ -9,6 +9,7 @@ import {
   buildDiffRows, changedLine, diffLines, isChangeRecord, splitLines,
   type ActivityRecord,
 } from "../activity";
+import { dur, timeRows, tokenRows } from "../ctx-stats";
 import { highlight } from "../highlight";
 import { draftRels, getDraft } from "../file-save";
 import * as native from "../native";
@@ -25,7 +26,6 @@ const PreviewTab = lazy(() => import("./Preview").then((m) => ({ default: m.Prev
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const tk = (n: number) => (n >= 1_000_000 ? (n / 1_000_000).toFixed(2).replace(/\.?0+$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n));
 const usd = (n: number) => (n <= 0 ? "$0" : n < 0.01 ? "<$0.01" : "$" + n.toFixed(2));
-const secs = (ms: number) => (ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
 
 const EDITOR_NAME: Record<string, string> = { vscode: "VS Code", cursor: "Cursor", zed: "Zed", windsurf: "Windsurf", idea: "IDEA", system: "默认应用" };
 
@@ -556,7 +556,8 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
             <div className="sp-row"><span className="sp-k">工具步骤</span><span className="sp-v mono">{stats.steps}</span></div>
             <div className="sp-row"><span className="sp-k">子任务</span><span className="sp-v mono">{stats.agents}</span></div>
             <div className="sp-row"><span className="sp-k">请求数</span><span className="sp-v mono">{stats.requests}</span></div>
-            <div className="sp-row"><span className="sp-k">累计用时</span><span className="sp-v mono">{stats.ms ? secs(stats.ms) : "—"}</span></div>
+            <div className="sp-row"><span className="sp-k">累计用时</span><span className="sp-v mono">{stats.ms ? dur(stats.ms) : "—"}</span></div>
+            {timeRows(stats, current).map((r) => <div key={r.k} className="sp-row" title={r.tip}><span className="sp-k">{r.k}</span><span className="sp-v mono">{r.v}</span></div>)}
           </div>
         )}
       </section>
@@ -569,11 +570,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
         </button>
         {!foldUsage && (
           <div className="sp-rows">
-            <div className="sp-row"><span className="sp-k">未缓存输入</span><span className="sp-v mono">{tk(stats.input)}</span></div>
-            <div className="sp-row"><span className="sp-k">缓存读取</span><span className="sp-v mono">{tk(stats.cacheRead)}</span></div>
-            <div className="sp-row"><span className="sp-k">缓存写入</span><span className="sp-v mono">{tk(stats.cacheWrite)}</span></div>
-            <div className="sp-row"><span className="sp-k">输出</span><span className="sp-v mono">{tk(stats.output)}</span></div>
-            <div className="sp-row"><span className="sp-k">缓存命中</span><span className="sp-v mono">{cacheHit}</span></div>
+            {tokenRows(stats).map((r) => <div key={r.k} className="sp-row" title={r.tip}><span className="sp-k">{r.k}</span><span className="sp-v mono">{r.v}</span></div>)}
             <div className="sp-row"><span className="sp-k">费用</span><span className="sp-v mono">{usd(stats.costUsd)}</span></div>
           </div>
         )}

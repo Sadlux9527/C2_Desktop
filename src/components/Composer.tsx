@@ -11,13 +11,13 @@ import { addUpload, clearScope, dropUpload, retryUpload, scopeUploads, uploadsSt
 import { FILES_MARK, sz } from "../cloud/steps";
 import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
 import { Mascot, useAttentionPrefs } from "./Mascot";
-import { ask, askText } from "./ui";
+import { ask } from "./ui";
 import { armFlight, disarmFlight } from "../send-flight";
 import { attachCaret } from "../caret";
 import { ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
 import * as native from "../native";
 import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, parseSpec, renderPages, slideImages, unsupportedHint, type Att } from "../attach/extract";
-import { IS_WIN, baseName, keys } from "../paths";
+import { baseName, keys } from "../paths";
 import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
 import { AttachCard, PickedCard, SentAttachments, fmtChars, pptxImageCount, stopOcr } from "./Attach";
 import { useProjectCards } from "../project/cards";
@@ -108,6 +108,34 @@ function wordAt(v: string, at: number, snippets: boolean): { start: number; w: s
   return null;
 }
 
+const TODOS_KEY = "c2-refresh-todos-closed";
+const closedTodos = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(TODOS_KEY) || "{}"); } catch { return {}; } };
+
+/** 输入框上方的任务清单。停下以后还有没勾的，可以手动关掉；关的是这一份清单，Claude 之后改了它会再出来。 */
+function TodoBar({ session, todos, running }: { session: string; todos: { content: string; status: string; activeForm?: string }[]; running: boolean }) {
+  const [closed, setClosed] = useState(closedTodos);
+  const left = todos.filter((x) => x.status !== "completed").length;
+  const sig = JSON.stringify(todos.map((x) => [x.content, x.status]));
+  if (!left || closed[session] === sig) return null;
+  const now = todos.find((x) => x.status === "in_progress");
+  const close = () => {
+    const { [session]: _, ...rest } = closedTodos();
+    const next = Object.fromEntries([...Object.entries(rest).slice(-49), [session, sig]]);
+    try { localStorage.setItem(TODOS_KEY, JSON.stringify(next)); } catch { /* */ }
+    setClosed(next);
+  };
+  return (
+    <div className="todos">
+      <details>
+        {/* 这一轮已经结束还有没勾掉的：不能再写「正在…」，写停在哪一项 */}
+        <summary>任务 {todos.length - left}/{todos.length}{running ? (now ? ` · ${now.activeForm || now.content}` : "") : now ? ` · 已停，停在「${now.content}」` : ` · 已停，还有 ${left} 项没勾`}</summary>
+        <ol>{todos.map((x, i) => <li key={i} className={x.status}>{x.content}</li>)}</ol>
+      </details>
+      {!running && <button type="button" className="act" onClick={close} title="关掉这份清单，有新进度会再显示">关闭</button>}
+    </div>
+  );
+}
+
 export function Composer({ home }: { home?: boolean }) {
   const s = useC2(useShallow((s) => ({
     current: s.current, model: s.model, effort: s.effort, folder: s.folder, prefs: s.prefs, planBy: s.planBy, conn: s.conn,
@@ -118,7 +146,7 @@ export function Composer({ home }: { home?: boolean }) {
   })));
   const {
     send, stop, setPick, togglePlan, localNote, runShell, dropShell, cancelRewind, changesSince, restoreSince,
-    refineDraft, clearRefine, createWorktree, addAllowedFolder,
+    refineDraft, clearRefine, createWorktree, pickWorkspace,
   } = useC2.getState();
   const [text, setText] = useState("");
   const [refineUndo, setRefineUndo] = useState<string | null>(null);
@@ -673,9 +701,7 @@ export function Composer({ home }: { home?: boolean }) {
     }
   };
 
-  const left = s.todos.filter((x) => x.status !== "completed").length;
   const goalHere = goal && (goal.session === s.current || (goal.session === "__new__" && !s.current)) ? goal : null;
-  const now = s.todos.find((x) => x.status === "in_progress");
   const listId = "composer-pop";
 
   return (
@@ -689,13 +715,7 @@ export function Composer({ home }: { home?: boolean }) {
           <button type="button" className="act" onClick={() => clearGoal()}>清除</button>
         </div>
       )}
-      {s.todos.length > 0 && left > 0 && (
-        <details className="todos">
-          {/* 这一轮已经结束还有没勾掉的：不能再写「正在…」，写停在哪一项 */}
-          <summary>任务 {s.todos.length - left}/{s.todos.length}{s.running ? (now ? ` · ${now.activeForm || now.content}` : "") : now ? ` · 已停，停在「${now.content}」` : ` · 已停，还有 ${left} 项没勾`}</summary>
-          <ol>{s.todos.map((x, i) => <li key={i} className={x.status}>{x.content}</li>)}</ol>
-        </details>
-      )}
+      {s.current && <TodoBar key={s.current} session={s.current} todos={s.todos} running={s.running} />}
       {s.shell.length > 0 && (
         <div className="shellruns">
           {s.shell.map((r) => (
@@ -919,10 +939,7 @@ export function Composer({ home }: { home?: boolean }) {
               onTogglePlan={togglePlan}
               onRefine={() => refineDraft(text)}
               onWorktree={() => createWorktree(s.where)}
-              onAddFolder={async () => {
-                const p = (await askText({ title: "添加项目文件夹", body: `输入本机文件夹的绝对路径（例如 ${IS_WIN ? "C:\\Users\\…\\my-repo" : "/Users/…/my-repo"}）`, ok: "添加" }))?.trim();
-                if (p) await addAllowedFolder(p);
-              }}
+              onAddFolder={pickWorkspace}
               onInsert={(prefix) => {
                 const next = prefix === "/" ? "/" : (text && !/\s$/.test(text) ? text + " " + prefix : text + prefix);
                 put(next, next.length);
@@ -937,10 +954,7 @@ export function Composer({ home }: { home?: boolean }) {
                 folders={s.prefs.folders}
                 onSelect={(f) => setPick({ folder: f })}
                 onWorktree={() => createWorktree(s.folder)}
-                onAddFolder={async () => {
-                  const p = (await askText({ title: "添加项目文件夹", body: `输入本机文件夹的绝对路径（例如 ${IS_WIN ? "C:\\Users\\…\\my-repo" : "/Users/…/my-repo"}）`, ok: "添加" }))?.trim();
-                  if (p) await addAllowedFolder(p);
-                }}
+                onAddFolder={pickWorkspace}
               />
             )}
             {plan && (

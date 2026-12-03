@@ -1,7 +1,7 @@
 // 共用控件：弹层、分段控件、开关、提示气泡、对话框。
 // 尺寸和动效照 DSH 的 shared/（popover、segment-control、sliding-pill、pointer-hint、modal-host、motion）和
 // settings 里的开关；样式在 styles.css「共用控件」一节，数值都读 tokens.css。
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 // ---------- 弹层 ----------
 // 同时只开一个：打开时关掉别的（DSH registerPopover / closeOtherPopovers）
@@ -49,13 +49,15 @@ export function placeCard(rect: DOMRect, w: number, h: number, side: Side, gap: 
  * 关着的时候也留在页面里（visibility: hidden），这样关闭动画能播完、下次打开从同一处长出来。
  * Esc、点外面、打开别的弹层都会关掉它。
  */
-export function Popover({ open, onClose, anchor, fit, at, side = "above-left", gap = 6, className = "", label, children }: {
+export function Popover({ open, onClose, anchor, fit, at, side = "above-left", gap = 6, className = "", label, hover, children }: {
   open: boolean; onClose: () => void; anchor?: RefObject<HTMLElement | null>; at?: { x: number; y: number };
   /** 给了就按这个元素定位，卡片和它一样宽（DSH 账号抽屉跟账号行等宽）；anchor 仍管点击外面关闭和 Esc 回焦 */
   fit?: RefObject<HTMLElement | null>;
   side?: Side; gap?: number; className?: string; label?: string; children: ReactNode;
+  /** 悬停打开的弹层（useHoverPopover 的 pop）：鼠标在卡片里也算停着，Esc 关掉时不动输入框的焦点 */
+  hover?: { onPointerEnter: (e: ReactPointerEvent) => void; onPointerLeave: (e: ReactPointerEvent) => void };
 }) {
-  const id = useId();
+  const id = useId(), isHover = !!hover;
   const card = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
   const [pos, setPos] = useState<{ x: number; y: number; origin: string } | null>(null);
@@ -71,11 +73,12 @@ export function Popover({ open, onClose, anchor, fit, at, side = "above-left", g
     };
     const key = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      e.stopPropagation(); close.current(); anchor?.current?.focus();
+      e.stopPropagation(); close.current();
+      if (!isHover || card.current?.contains(document.activeElement)) anchor?.current?.focus();
     };
     addEventListener("pointerdown", down, true); addEventListener("keydown", key, true);
     return () => { openPopovers.delete(id); removeEventListener("pointerdown", down, true); removeEventListener("keydown", key, true); };
-  }, [open, id, anchor]);
+  }, [open, id, anchor, isHover]);
 
   useLayoutEffect(() => {
     const el = card.current;
@@ -92,21 +95,46 @@ export function Popover({ open, onClose, anchor, fit, at, side = "above-left", g
   }, [open, at?.x, at?.y, side, gap, anchor, fit]);
 
   return (
-    <div ref={card} className={"pop " + className} data-open={open && pos ? "true" : undefined} aria-label={label} aria-hidden={!open}
+    <div ref={card} className={"pop " + className} data-open={open && pos ? "true" : undefined} aria-label={label} aria-hidden={!open} {...hover}
       style={pos ? { left: pos.x, top: pos.y, transformOrigin: pos.origin } : undefined}>
       {children}
     </div>
   );
 }
 
+/**
+ * 鼠标停在按钮上就打开弹层，移开就关（都等 100ms，路过不闪）；鼠标可以移进卡片里。
+ * 点一下按钮（或键盘回车、触屏点）是固定住：移开不关，再点一下、Esc、点外面才关。
+ * 别的弹层开着时，路过不抢。trigger 摊在按钮上，pop 摊在 Popover 上。
+ */
+export function useHoverPopover() {
+  const [open, setOpen] = useState(false);
+  const pinned = useRef(false), timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const set = (v: boolean, pin = false) => { clearTimeout(timer.current); pinned.current = v && pin; setOpen(v); };
+  const hover = {
+    onPointerEnter: (e: ReactPointerEvent) => {
+      clearTimeout(timer.current);
+      if (e.pointerType === "mouse" && !open) timer.current = window.setTimeout(() => { if (!openPopovers.size) set(true); }, 100);
+    },
+    onPointerLeave: (e: ReactPointerEvent) => {
+      clearTimeout(timer.current);
+      if (e.pointerType === "mouse" && !pinned.current) timer.current = window.setTimeout(() => set(false), 100);
+    },
+  };
+  const close = () => set(false);
+  return { close, trigger: { ...hover, "aria-expanded": open, onClick: () => set(!pinned.current, true) }, pop: { open, hover, onClose: close } };
+}
+
 /** 弹层里的一行。tick 为真时右边画强调色的勾（单选列表）。 */
-export function PopItem({ onClick, children, desc, danger, tick, disabled, icon }: {
+export function PopItem({ onClick, children, desc, danger, tick, disabled, icon, title }: {
   onClick: () => void; children: ReactNode; desc?: ReactNode; danger?: boolean; tick?: boolean; disabled?: boolean;
   /** 行首小图标（DSH 项目菜单那样），传 svg 路径内容，16×16 画布 */
   icon?: ReactNode;
+  title?: string;
 }) {
   return (
-    <button type="button" className={"pop-item" + (danger ? " is-danger" : "")} onClick={onClick} disabled={disabled}
+    <button type="button" className={"pop-item" + (danger ? " is-danger" : "")} onClick={onClick} disabled={disabled} title={title}
       role={tick === undefined ? "menuitem" : "menuitemradio"} aria-checked={tick}>
       {icon && <svg className="pop-ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icon}</svg>}
       {desc ? <span className="pop-col"><span className="pop-text">{children}</span><span className="pop-desc">{desc}</span></span> : <span className="pop-text">{children}</span>}
