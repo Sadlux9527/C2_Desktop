@@ -326,9 +326,14 @@ test('自动移动：写到一半被杀、落盘后丢确认，重开后都能�
   assert.deepEqual(all(), [`${id}.c2conv`]);
   assert.equal(C.sessions.length, 1, '没确认前服务器那份还在');
   await shut('SIGKILL'); lost = false;
+  const movesBefore = C.count('conv_move');
   await open(home1); await online();
-  await until('重开后核对', () => stored.length === 2 && C.sessions.length === 0, 40_000);
-  assert.equal(stored[1], sha(pack));
+  // 列表反复推送时，对账仍应按时执行。重复确认是幂等的。
+  const flood = setInterval(() => C.send({ t: 'chat_sessions', sessions: C.sessions }), 750);
+  try { await until('重开后核对', () => stored.length >= 2 && C.sessions.length === 0, 30_000); }
+  finally { clearInterval(flood); }
+  assert.ok(stored.every((d) => d === sha(pack)));
+  assert.equal(C.count('conv_move'), movesBefore, '落盘之后不应重新下载');
   assert.equal(sha(readFileSync(join(dir, `${id}.c2conv`))), sha(pack));
   await until('列表里是本机的', async () => { const l = await js('return app.useC2.getState().sessions'); return l.length === 1 && l[0].id === id && l[0].local; });
   const gets = C.count('conv_move'); await delay(3000); assert.equal(C.count('conv_move'), gets);

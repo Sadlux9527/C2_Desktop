@@ -25,22 +25,24 @@ async function moveTick() {
   const next = s.sessions.filter((c) => !c.local && !c.project_id && !c.running && c.updated_at < before && !pinned.includes(c.id) && !failed.has(c.id)
     && !((c.id === s.current || c.id === s.splitSession) && (typing() || s.handoff))).sort((a, b) => a.updated_at - b.updated_at)[0];
   if (!next) return;
+  // 确认已送到服务器时，下一份列表还在途中。磁盘上已经有完整包就留给对账。
+  const local = await listLocal(s.prefs.me);
+  if (local.some((c) => c.id === next.id) || st().prefs.me !== s.prefs.me || st().convMove) return;
   if (await s.moveConvHere(next.id, true)) setTimeout(moveTick, 2000);
   else failed.add(next.id);
 }
 
 let checking = false;
 /** 本机和服务器都有的：问服务器留哪份 */
-async function reconcileAll() {
-  const me = st().prefs.me;
+async function reconcileAll(there: Set<string>) {
+  const me = st().usage?.me || st().prefs.me;
   if (checking || !me || !isOnline()) return;
   checking = true;
   try {
-    const there = new Set(st().sessions.filter((c) => !c.local).map((c) => c.id));
     const both = (await listLocal(me)).filter((c) => there.has(c.id));
     let done = 0;
     for (const c of both) {
-      if (st().prefs.me !== me) return;
+      if ((st().usage?.me || st().prefs.me) !== me) return;
       if (st().convMove?.id !== c.id) await reconcile(me, c.id).then(() => { done++; }, (e) => console.warn("[core] 核对本机对话", e));
     }
     if (done) { await st().reloadLocal(); control({ t: "chat_list" }).catch(() => {}); }
@@ -75,12 +77,27 @@ function scheduleTick() {
 
 export function startAuto() {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let there: Set<string> | null = null;
+  const queueCheck = () => {
+    if (!there || timer) return;
+    timer = setTimeout(async () => {
+      timer = undefined;
+      const list = there;
+      if (!list || !isOnline() || !(st().usage?.me || st().prefs.me)) return;
+      await reconcileAll(list);
+      if (there === list) await moveTick();
+    }, 4000);
+  };
   transport.on("c2ly-chat", (v: any) => {
     if (v?.t !== "sessions") return;
-    clearTimeout(timer);
-    timer = setTimeout(() => void reconcileAll().then(moveTick), 4000);
+    there = new Set((v.sessions || []).map((c: { id: string }) => c.id));
+    queueCheck();
   });
-  transport.on("c2ly-status", (raw) => { if (String(raw).startsWith("online")) setTimeout(() => void backup(), 3000); });
+  transport.on("c2ly-usage", queueCheck);
+  transport.on("c2ly-status", (raw) => {
+    if (String(raw).startsWith("online")) setTimeout(() => void backup(), 3000);
+    else { clearTimeout(timer); timer = undefined; there = null; }
+  });
   setInterval(() => void moveTick(), 2 * 60_000);
   setInterval(() => void backup(), 30 * 60_000);
   setInterval(scheduleTick, 30_000);
