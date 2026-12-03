@@ -20,6 +20,7 @@ export function CoreMode() {
       <button className="p-btn" disabled={busy} onClick={() => act(async () => `权限已载入 · 设备 ${await prepareCore()}`)}>预检身份与权限</button>
       <button className="p-btn" disabled={busy} onClick={() => act(async () => { await invoke("start"); return "正在连接"; })}>连接</button>
       <button className="p-btn" disabled={busy} onClick={() => act(async () => { await invoke("stop"); return "已断开"; })}>断开</button>
+      <button className="p-btn" disabled={busy} onClick={() => location.reload()}>刷新主窗口</button>
     </div></>}
     <p role="status">{message}</p></section>;
 }
