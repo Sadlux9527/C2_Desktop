@@ -585,6 +585,7 @@ export const useC2 = create<S>((set, get) => {
         }).catch(() => {});
       }
       control({ t: "chat_list" }).catch(() => {});
+      get().fetchCCSettings(); // 上下文圆环要按自动压缩阈值算
       loadPrefsFromC2();
       const cur = get().current;
       setOnline(true);
@@ -646,6 +647,7 @@ export const useC2 = create<S>((set, get) => {
     // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
       control({ t: "chat_list" }).catch(() => {});
+      get().fetchCCSettings();
       if (cloudOn(get())) { resetsAsked = true; fetchResets(); }
       loadPrefsFromC2();
       const cur = get().current;

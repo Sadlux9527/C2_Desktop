@@ -9,7 +9,7 @@ import {
   buildDiffRows, changedLine, diffLines, isChangeRecord, splitLines,
   type ActivityRecord,
 } from "../activity";
-import { dur, timeRows, tokenRows } from "../ctx-stats";
+import { contextScale, dur, timeRows, tokenRows } from "../ctx-stats";
 import { highlight } from "../highlight";
 import { draftRels, getDraft } from "../file-save";
 import * as native from "../native";
@@ -470,8 +470,8 @@ function OutputTab({ items, root }: { items: ActivityRecord[]; root: string }) {
 const gitBranchCache = new Map<string, string>();
 
 function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[] }) {
-  const { current, sessions, stats, context, compactedFrom } = useC2(useShallow((s) => ({
-    current: s.current, sessions: s.sessions, stats: s.stats, context: s.context, compactedFrom: s.compactedFrom,
+  const { current, sessions, stats, context, compactedFrom, cc } = useC2(useShallow((s) => ({
+    current: s.current, sessions: s.sessions, stats: s.stats, context: s.context, compactedFrom: s.compactedFrom, cc: s.ccValues,
   })));
   const { openPanelFile } = useC2.getState();
   const [branch, setBranch] = useState(() => (root ? gitBranchCache.get(root) || "" : ""));
@@ -493,9 +493,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
 
   const curSession = sessions.find((c) => c.id === current);
   const ctxVal = context || stats.context;
-  const ctxMax = ctxVal > 200_000 ? 1_000_000 : 200_000;
-  const ctxPct = ctxVal ? Math.min(100, Math.round((ctxVal / ctxMax) * 100)) : 0;
-  const ctxTone = ctxPct >= 85 ? "var(--dsh-claude-tone-red)" : ctxPct >= 65 ? "var(--dsh-claude-tone-orange)" : ctxPct >= 45 ? "var(--dsh-claude-tone-yellow)" : "var(--dsh-claude-tone-green)";
+  const scale = contextScale(ctxVal, cc);
 
   const totalIn = stats.input + stats.cacheRead + stats.cacheWrite;
   const cacheHit = totalIn > 0 ? Math.round((stats.cacheRead / totalIn) * 100) + "%" : "—";
@@ -526,7 +524,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
       <section className="sp-sec">
         <div className="sp-head">
           <h2>上下文</h2>
-          {compactedFrom !== null ? <span className="sp-reading">已压缩</span> : ctxVal > 0 && <span className="sp-reading">已用 {ctxPct}%</span>}
+          {compactedFrom !== null ? <span className="sp-reading">已压缩</span> : ctxVal > 0 && <span className="sp-reading">已用 {scale.pct}%</span>}
         </div>
         {compactedFrom !== null ? (
           <div className="sp-ctx">
@@ -535,9 +533,9 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
           </div>
         ) : ctxVal > 0 ? (
           <div className="sp-ctx">
-            <div className="sp-bar"><i style={{ width: `${ctxPct}%`, background: ctxTone }} /></div>
-            <div className="sp-row"><span className="sp-k">当前占用</span><span className="sp-v mono">{tk(ctxVal)} / {tk(ctxMax)}</span></div>
-            <div className="sp-row"><span className="sp-k">剩余空间</span><span className="sp-v mono">{tk(Math.max(0, ctxMax - ctxVal))}</span></div>
+            <div className="sp-bar"><i style={{ width: `${scale.pct}%`, background: scale.color }} /></div>
+            <div className="sp-row"><span className="sp-k">当前占用</span><span className="sp-v mono">{tk(ctxVal)} / {tk(scale.limit)}</span></div>
+            <div className="sp-row" title={scale.note}><span className="sp-k">{scale.leftLabel}</span><span className="sp-v mono">{tk(scale.left)}</span></div>
           </div>
         ) : (
           <div className="sp-note">暂无上下文数据</div>

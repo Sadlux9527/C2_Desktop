@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { onComputer, useC2, type ConsentMode } from "../store";
 import { FolderIcon, PopItem, Popover, menuKeys, tell, useHoverPopover } from "./ui";
 import { SwapText } from "./Motion";
-import { fixedTokens, timeRows, tok, tokenRows, type StatRow } from "../ctx-stats";
+import { contextScale, fixedTokens, timeRows, tok, tokenRows, type StatRow } from "../ctx-stats";
 import { createEffortSlider, effortTint } from "../effort";
 import { baseName, folderLabels, keys } from "../paths";
 
@@ -361,7 +361,7 @@ function StatGrid({ title, part, rows }: { title: string; part: boolean; rows: S
   );
 }
 
-/** 上下文占用圆环 + 百分比（DSH meter-ring 风格，绿→黄→橙→红渐变）。鼠标停上去出明细卡片，点一下固定住。
+/** 上下文占用圆环 + 百分比（DSH meter-ring 风格，绿→黄→橙→红渐变）。100% 是自动压缩的触发点。鼠标停上去出明细卡片，点一下固定住。
  *  压缩过、还没拿到压缩后的用量时（C2 每轮结束才报一次），圆环换成虚线、写「已压缩」，不再停在压缩前的百分比。 */
 export function ContextRing({
   context,
@@ -379,20 +379,17 @@ export function ContextRing({
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const { close, trigger, pop } = useHoverPopover();
-  const stats = useC2((s) => s.stats), session = useC2((s) => s.current), part = useC2((s) => s.hasMore);
+  const stats = useC2((s) => s.stats), session = useC2((s) => s.current), part = useC2((s) => s.hasMore), cc = useC2((s) => s.ccValues);
   const compacted = compactedFrom !== null;
   if (!context && !compacted) return null;
 
-  const limit = Math.max(context, compactedFrom ?? 0) > 200_000 ? 1_000_000 : 200_000;
-  const pct = Math.min(100, Math.round((context / limit) * 100));
+  const scale = contextScale(context, cc);
+  const { limit, pct } = scale;
+  const full = Math.max(limit, context); // 超过触发点时，分段条按实际用量铺满
   const r = 6;
   const circ = 2 * Math.PI * r;
   const dash = (pct / 100) * circ;
-  const color = compacted ? "var(--ink-3)"
-    : pct >= 85 ? "var(--dsh-claude-tone-red)"
-      : pct >= 65 ? "var(--dsh-claude-tone-orange)"
-        : pct >= 45 ? "var(--dsh-claude-tone-yellow)"
-          : "var(--dsh-claude-tone-green)";
+  const color = compacted ? "var(--ink-3)" : scale.color;
   const fixed = fixedTokens(context);
   const parts = [
     { k: "系统提示词和工具定义", n: fixed, c: "var(--dsh-claude-context-tools)", tip: "C2 不报这一项，按最近几个对话的第一轮倒推的估计值；两样分不开，合在一起" },
@@ -433,11 +430,12 @@ export function ContextRing({
           <p className="ctx-note">压缩后的用量要等这一轮结束，C2 才会报。</p>
         ) : (
           <>
-            <div className="ctx-bar" aria-hidden="true">{parts.map((p) => <i key={p.k} style={{ width: `${(p.n / limit) * 100}%`, background: p.c }} />)}</div>
+            <div className="ctx-bar" aria-hidden="true">{parts.map((p) => <i key={p.k} style={{ width: `${(p.n / full) * 100}%`, background: p.c }} />)}</div>
             <ul className="ctx-legend">
               {parts.map((p) => <li key={p.k} title={p.tip}><i style={{ background: p.c }} /><span>{p.k}</span><span className="ctx-num">~{tok(p.n)}</span></li>)}
-              <li><i /><span>剩余</span><span className="ctx-num">{tok(Math.max(0, limit - context))}</span></li>
+              <li><i /><span>{scale.leftLabel}</span><span className="ctx-num">{tok(scale.left)}</span></li>
             </ul>
+            <p className="ctx-note">{scale.note}</p>
           </>
         )}
         <StatGrid title="会话统计" part={part} rows={timeRows(stats, session)} />

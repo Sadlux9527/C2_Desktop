@@ -16,6 +16,7 @@ import { Mascot, useAttentionPrefs } from "./Mascot";
 import { ask } from "./ui";
 import { armFlight, disarmFlight } from "../send-flight";
 import { attachCaret } from "../caret";
+import { contextScale } from "../ctx-stats";
 import { ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
 import * as native from "../native";
 import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, parseSpec, renderPages, slideImages, unsupportedHint, type Att } from "../attach/extract";
@@ -92,12 +93,11 @@ type Opt = { v: string | null; n: string; d: string };
 type Pop = { kind: "slash" | "at" | "snip" | "hist"; start: number; word: string; items: Opt[]; idx: number };
 
 function ctxNote(n: number, compactedFrom: number | null) {
-  const k0 = (x: number) => (x >= 1_000_000 ? (x / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M" : Math.round(x / 1000) + "k");
-  if (compactedFrom !== null) return `上下文刚压缩过（压缩前约 ${k0(compactedFrom)}）。压缩后的用量要等这一轮结束、或下一条消息回完才报上来。`;
-  if (!n) return "这段对话还没有用量数据，发一条消息后再看。";
-  const w = n > 200_000 ? 1_000_000 : 200_000;
   const k = (x: number) => (x >= 1_000_000 ? (x / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M" : Math.round(x / 1000) + "k");
-  return `上下文约 ${k(n)}，占窗口 ${k(w)} 的 ${Math.min(100, Math.round((100 * n) / w))}%。快满时 Claude Code 会自动压缩；想早点省 token，可以先用 /compact。`;
+  if (compactedFrom !== null) return `上下文刚压缩过（压缩前约 ${k(compactedFrom)}）。压缩后的用量要等这一轮结束、或下一条消息回完才报上来。`;
+  if (!n) return "这段对话还没有用量数据，发一条消息后再看。";
+  const c = contextScale(n, useC2.getState().ccValues);
+  return `上下文约 ${k(n)}，占 ${k(c.limit)} 的 ${c.pct}%。${c.note}想早点省 token，可以先用 /compact。`;
 }
 
 /** 光标所在的词：开头的 /（后面没有别的内容）、@、;（有片段时）。 */

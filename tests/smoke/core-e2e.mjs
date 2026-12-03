@@ -332,7 +332,23 @@ test('账号：加错了切回原来的；加成功后来回切换，各用各�
   // 服务器不收：下拉框放开，值不变
   C.on.settings_set = () => C.event('error', 'could not save the settings');
   await pick('100000'); await until('拒绝后放开', async () => { const x = await win(); return x?.v === '500000' && !x.off; });
-  await js('app.useC2.setState({ error: "" }); app.useC2.getState().openSettings("instructions")');
+  // 圆环的 100% 是自动压缩的触发点：阈值减 33k；没设是 150k；关掉自动压缩按 1M
+  const ring = (want) => until(`圆环 ${want}`, async () => (await js(`return document.querySelector('.meter-ring')?.textContent`)) === want);
+  const save = (values) => js(`app.useC2.getState().saveCCSettings(${q(values)})`);
+  C.on.settings_set = (m) => { Object.assign(cc.get(C), m.values); C.send({ t: 'settings', values: cc.get(C) }); };
+  await js('app.useC2.getState().closeSettings(); app.useC2.setState({ error: "", context: 233000 })');
+  await ring('50%'); // 500k
+  await save({ autoCompactWindow: 300000 }); await ring('87%');
+  await js(`document.querySelector('.meter-ring').click()`); await sees(/233k \/ 267k[\s\S]*离自动压缩还有\s*34k[\s\S]*阈值选的是 300k/);
+  await screenshot('context-ring');
+  await js(`document.querySelector('.meter-ring').click()`);
+  await save({ autoCompactWindow: null }); await ring('100%');
+  await save({ autoCompactEnabled: false }); await ring('23%');
+  await js('app.useC2.setState({ context: 0 })');
+  // 不开设置页，重连后也会读
+  const asked = C.count('settings_get');
+  C.kick(); await until('重连后读设置', () => C.count('settings_get') > asked); await online();
+  await js('app.useC2.getState().openSettings("instructions")');
   const inst = (name) => until(`${name} 的长期指令`, async () => (await js(`return document.querySelector('.set-pane .set-textarea')?.value`)) === `指令-${name}`);
   await inst('C');
   await js(`await app.conn.switchTo(${q(two)})`); await online(); await inst('A');
