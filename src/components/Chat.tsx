@@ -425,7 +425,9 @@ const RowWrap = memo(function RowWrap({
     }
   })();
 
-  return <Arrive.Provider value={arrive}>{skipEligible ? <div ref={ref} className="row-skip">{inner}</div> : inner}</Arrive.Provider>;
+  // 外层这个 div 一直在，只换类名：回答收尾、步骤收起时要是多包一层，整行会拆掉重建，高度先塌后长，画面跟着甩
+  const bare = item.k === "user" || item.k === "card";
+  return <Arrive.Provider value={arrive}>{bare ? inner : <div ref={ref} className={skipEligible ? "row-skip" : undefined}>{inner}</div>}</Arrive.Provider>;
 });
 
 /** 哪些行是刚到的。打开旧对话、重新载入整页、往前翻一页都是一次来一大批或加在前面，算历史不播 enter；
@@ -507,9 +509,17 @@ export function Chat() {
   /** DSH chat-anchor：回答首行定位（发新消息后把该轮锚在视口顶部，长提问则贴近回答起点，长回答往下自然展开不被推走） */
   const anchorTurnId = useRef<number | null>(null);
   const anchoredUsers = useRef<Set<number>>(new Set());
-  const progScroll = useRef(false);
-  const [anchorPad, setAnchorPad] = useState(0);
-  const anchorPadRef = useRef(0); anchorPadRef.current = anchorPad;
+  const col = useRef<HTMLDivElement>(null);
+  /** .col-clip 的高度下限，比内容高出来的就是底部留白（pad）。平时等于内容高度：换 DOM 的瞬间内容会短暂塌下去，
+   *  有下限顶着，浏览器就不会把滚动位置往回夹。直接写样式，和滚动位置同一帧生效。 */
+  const pad = useRef(0);
+  const lastTop = useRef(0);
+  const holdUntil = useRef(0);
+  const setPad = useCallback((n: number) => {
+    const c = col.current; if (!c) return;
+    pad.current = Math.max(0, Math.ceil(n));
+    c.parentElement!.style.minHeight = `${c.offsetHeight + pad.current}px`;
+  }, []);
   const [below, setBelow] = useState(false);
   const [landedId, setLandedId] = useState<number | null>(null);
   const landTimer = useRef(0);
@@ -528,24 +538,42 @@ export function Chat() {
     return map;
   }, [items]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     follow.current = true;
     anchorTurnId.current = null;
     anchoredUsers.current.clear();
-    setAnchorPad(0);
+    holdUntil.current = 0;
+    setPad(0);
     setBelow(false);
-  }, [current]);
-  const col = useRef<HTMLDivElement>(null);
+  }, [current, setPad]);
   // 步骤日志、计划卡片里的本机图片（回答正文由 AiMsg 自己填）
   useLayoutEffect(() => { hydrateLocalImages(col.current); }, [items]);
   const slide = useStreamSlide(col);
   const prevSession = useRef(current);
   const prevLen = useRef(0);
+  const runningRef = useRef(running);
+
+  /** 内容或视口高度变了：长高先吃掉留白；变矮时运行中和刚结束补留白，画面停在原处（锚定时补满，跟随时最多视口四成，免得留一大片空），闲着就照常缩。 */
+  const settle = useCallback(() => {
+    const el = box.current, c = col.current; if (!el || !c) return;
+    const view = el.clientHeight;
+    // 触控板拉过头时 scrollTop 会超过底，别把那段也当成要留的
+    const need = Math.min(el.scrollTop + view, el.scrollHeight) - c.offsetHeight;
+    const holding = runningRef.current || performance.now() < holdUntil.current;
+    const most = anchorTurnId.current !== null ? view : holding ? Math.max(pad.current, view * 0.4) : pad.current;
+    setPad(Math.min(need, most));
+  }, [setPad]);
+  const toBottom = useCallback(() => {
+    const el = box.current; if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  }, []);
+
   useLayoutEffect(() => {
     const el = box.current; if (!el) return;
     const first = items[0]?.id;
-    // 还在滑的先停住，记下还没走完的距离，再量高度
-    const carried = slide.stop();
+    if (runningRef.current && !running) holdUntil.current = performance.now() + 1500;
+    runningRef.current = running;
     const sameSession = prevSession.current === current;
     const grows = items.length - prevLen.current;
     // 找最新一条用户消息：按 fresh + 未锚定 ID 判定，连续追问（无需先滚回底部）与新会话首轮均可触发
@@ -565,6 +593,7 @@ export function Chat() {
       anchorTurnId.current = targetId;
       follow.current = false;
       setBelow(false);
+      slide.stop();
       const calcAnchorTarget = (sc: HTMLDivElement, colEl: HTMLDivElement) => {
         const node = sc.querySelector<HTMLElement>(`[data-turn="${targetId}"]`);
         if (!node) return null;
@@ -575,7 +604,7 @@ export function Chat() {
         const targetTop = nodeRect.height <= sc.clientHeight * 0.35
           ? Math.max(0, nodeTop - 16)
           : Math.max(0, nodeTop + nodeRect.height - 24);
-        const naturalH = colEl.scrollHeight - anchorPadRef.current;
+        const naturalH = colEl.offsetHeight;
         const neededPad = targetTop <= 16 ? 0 : Math.max(0, Math.round(targetTop + sc.clientHeight - naturalH));
         return { targetTop, neededPad };
       };
@@ -585,14 +614,9 @@ export function Chat() {
         if (!sc || !colEl) return;
         const m = calcAnchorTarget(sc, colEl);
         if (!m) return;
-        setAnchorPad(m.neededPad);
-        requestAnimationFrame(() => {
-          const sc2 = box.current;
-          if (!sc2) return;
-          progScroll.current = true;
-          sc2.scrollTop = m.targetTop;
-          requestAnimationFrame(() => { progScroll.current = false; });
-        });
+        setPad(m.neededPad);
+        sc.scrollTop = m.targetTop;
+        lastTop.current = sc.scrollTop;
       });
       prevH.current = el.scrollHeight; prevFirst.current = first;
       return;
@@ -601,37 +625,40 @@ export function Chat() {
     // 往前加载了一页：保持视线不跳
     if (prevFirst.current !== undefined && first !== prevFirst.current && el.scrollHeight > prevH.current && !follow.current) {
       el.scrollTop += el.scrollHeight - prevH.current;
-    } else if (chatAnchor && anchorTurnId.current !== null) {
-      // 回答变长时动态收回多余的底部留白，避免回答撑满后底部留一大块空白
-      const colEl = col.current;
-      if (colEl && anchorPadRef.current > 0) {
-        const naturalH = colEl.scrollHeight - anchorPadRef.current;
-        const needed = Math.max(0, Math.round(el.scrollTop + el.clientHeight - naturalH));
-        if (needed < anchorPadRef.current - 16) setAnchorPad(needed);
-      }
-      // 锚定期间不把视线强行拖到底部；超出视口底部时浮出「回到底部 ↓」
-      if (el.scrollHeight - anchorPadRef.current - el.scrollTop - el.clientHeight > 80) setBelow(true);
-    } else if (follow.current) {
-      const before = el.scrollTop;
-      progScroll.current = true;
-      el.scrollTop = el.scrollHeight;
-      const moved = el.scrollTop - before;
-      requestAnimationFrame(() => { progScroll.current = false; });
-      if (streamGrow && moved > 0) slide.start(carried + moved);
-    } else setBelow(true);
+      lastTop.current = el.scrollTop;
+      settle();
+    } else {
+      settle();
+      if (chatAnchor && anchorTurnId.current !== null) {
+        // 锚定期间不把视线强行拖到底部；超出视口底部时浮出「回到底部 ↓」
+        if (el.scrollHeight - pad.current - el.scrollTop - el.clientHeight > 80) setBelow(true);
+      } else if (follow.current) {
+        const before = el.scrollTop;
+        toBottom();
+        // 只滑真正长出来的那一段；没长高就让上一段接着滑完
+        const dist = Math.min(el.scrollTop - before, el.scrollHeight - prevH.current);
+        if (streamGrow && dist > 0) slide.start(slide.stop() + dist);
+      } else setBelow(true);
+    }
     prevH.current = el.scrollHeight; prevFirst.current = first;
   }, [items, chatAnchor, current, running]);
+  // 不经过 items 的高度变化（步骤收起的过渡、图片载入、输入框一侧变高变矮）也在画之前摆好
+  useEffect(() => {
+    const el = box.current, c = col.current; if (!el || !c) return;
+    const ro = new ResizeObserver(() => {
+      settle();
+      if (runningRef.current && follow.current && anchorTurnId.current === null) toBottom();
+      prevH.current = el.scrollHeight;
+    });
+    ro.observe(c); ro.observe(el);
+    return () => ro.disconnect();
+  }, [settle, toBottom]);
   useEffect(() => slide.reset(), [current]);
   useEffect(() => {
-    if (!chatAnchor) { anchorTurnId.current = null; setAnchorPad(0); }
-  }, [chatAnchor]);
-  // 本轮结束时释放锚定并收回残余底部留白（长回答在流式期间已逐步收回，短回答结束后也不留大块空白）
-  useEffect(() => {
-    if (!running) {
-      anchorTurnId.current = null;
-      if (anchorPadRef.current > 0) setAnchorPad(0);
-    }
-  }, [running]);
+    if (!chatAnchor) { anchorTurnId.current = null; setPad(0); }
+  }, [chatAnchor, setPad]);
+  // 本轮结束时释放锚定。留白不动，往上滚时自然收回（onScroll），结束那一下画面不跳
+  useEffect(() => { if (!running) anchorTurnId.current = null; }, [running]);
 
   const jumpToTurn = useCallback((id: number) => {
     const target = box.current?.querySelector<HTMLElement>(`[data-turn="${id}"]`);
@@ -667,21 +694,22 @@ export function Chat() {
     <div className={"chat-wrap" + (viewMode === "trace" ? " is-trace" : "")}>
       {local.overlay}
       <div className="chat" ref={box} onClick={onClick} onContextMenu={local.onContextMenu} onKeyDown={local.onKeyDown}
-        onWheel={() => { anchorTurnId.current = null; if (!running && anchorPadRef.current > 0) setAnchorPad(0); }}
-        onTouchMove={() => { anchorTurnId.current = null; if (!running && anchorPadRef.current > 0) setAnchorPad(0); }}
+        onWheel={(e) => { if (e.deltaY) anchorTurnId.current = null; }}
+        onTouchMove={() => { anchorTurnId.current = null; }}
+        onPointerDown={(e) => { if (e.target === e.currentTarget) anchorTurnId.current = null; /* 拖滚动条 */ }}
         onScroll={(e) => {
-          const el = e.currentTarget;
-          if (!progScroll.current) {
-            anchorTurnId.current = null;
-            if (!running && anchorPadRef.current > 0) setAnchorPad(0);
-          }
-          const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          const el = e.currentTarget, top = el.scrollTop;
+          if (top < lastTop.current - 1) anchorTurnId.current = null;
+          lastTop.current = top;
+          // 往上滚时收掉视口以下的留白，看不见，也不影响位置
+          if (pad.current > 0) settle();
+          const atBottom = el.scrollHeight - top - el.clientHeight < 80;
           follow.current = anchorTurnId.current === null && atBottom;
           if (atBottom) setBelow(false);
           prevH.current = el.scrollHeight;
         }}>
         <div className="col-clip">
-        <div className="col" ref={col} style={anchorPad > 0 ? { paddingBottom: anchorPad } : undefined}>
+        <div className="col" ref={col}>
           {hasMore && <button type="button" className="more" disabled={loading} onClick={() => { follow.current = false; loadOlder(); }}>{loading ? "加载中…" : "加载更早的内容"}</button>}
           {loading && !items.length && current && <div className="chat-loading" role="status">正在加载对话…</div>}
           {items.map((it) => (
@@ -703,9 +731,9 @@ export function Chat() {
       {below && (
         <button type="button" className="newbelow" onClick={() => {
           anchorTurnId.current = null;
-          setAnchorPad(0);
+          setPad(0);
           const el = box.current!;
-          el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          glideScroll(el, () => el.scrollHeight - el.clientHeight);
           follow.current = true;
           setBelow(false);
         }}>
