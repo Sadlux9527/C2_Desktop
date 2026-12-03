@@ -93,15 +93,20 @@ async fn loopback() {
         async {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let (mut tcp, _) = proxy.accept().await.unwrap();
-            let mut buf = [0; 8];
-            tcp.read_exact(&mut buf).await.unwrap();
-            assert_eq!(&buf, b"CONNECT ");
+            // Drain the request before closing so Windows delivers the 407 instead of a reset.
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                assert!(headers.len() < 8192);
+                headers.push(tcp.read_u8().await.unwrap());
+            }
+            assert!(headers.starts_with(b"CONNECT "));
             tcp.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
                 .await
                 .unwrap();
         }
     );
-    assert!(failure.unwrap_err().to_string().contains("proxy"));
+    let rejection = failure.unwrap_err().to_string();
+    assert!(rejection.contains("407 Proxy Authentication Required"), "{rejection}");
     c2ly_core::set_proxy(None);
     c2ly_core::tls::set_pin(Some(pin.clone()));
     let ctl = Control::new();
