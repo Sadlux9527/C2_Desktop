@@ -30,7 +30,8 @@ export interface CloudStep {
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && v > 0 ? v : undefined);
-const json = (text: string): any => { try { const v = JSON.parse(text); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+/** 读不出来、或者不是对象，都当空的 */
+export const json = (text: string): any => { try { const v = JSON.parse(text); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
 
 export function parseStep(text: string): CloudStep {
   const a = json(text);

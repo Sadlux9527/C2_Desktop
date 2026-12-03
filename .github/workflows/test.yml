@@ -44,6 +44,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - run: pnpm exec playwright install --with-deps webkit chromium
+
       - run: pnpm verify
 
       - uses: actions/upload-artifact@v4
