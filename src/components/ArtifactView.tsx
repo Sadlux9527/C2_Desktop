@@ -1,0 +1,331 @@
+// 右侧面板「成品」标签：显示在聊天代码块上点「预览成品」存下来的成品。
+// 选成品、切版本、刷新、在浏览器打开、改名、删除、装成 App。页面放在 <iframe sandbox="allow-scripts" srcdoc>，
+// 和宿主之间只有 c2.storage.get/set、c2.download 三种消息（artifacts/host.ts）。
+// 表格成品另有「存成新版本」「附到输入框」，用的是 data.json 里存的编辑（artifacts/sheet.ts）。
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as native from "../native";
+import { IS_WIN } from "../paths";
+import { useC2 } from "../store";
+import { KIND_LABEL, buildPage, newToken } from "../artifacts/build";
+import { attachHost } from "../artifacts/host";
+import * as A from "../artifacts/store";
+import * as S from "../artifacts/sheet";
+import * as I from "../artifacts/install";
+import * as P from "../project/store";
+import { PopItem, Popover, ask, askText, choose, menuKeys } from "./ui";
+
+/** 这一版用的设计规范生成的 CSS；没记规范的版本返回 null。 */
+function designOf(v: A.ArtVersion): Promise<{ css: string; v: number } | null> {
+  return P.designFor(v.design);
+}
+
+const when = (ms: number) => {
+  const d = new Date(ms);
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString([], { month: "numeric", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+};
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const sizeText = (b: number) => (b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB");
+
+/**
+ * 聊天代码块上的「预览成品」（markdown.ts 生成按钮，Chat / SplitPane 的点击委托调这里）。
+ * 存成成品（同一会话、同一类型且右侧开着的成品 → 新版本），然后打开右侧「成品」标签。
+ */
+export async function previewCodeBlock(btn: HTMLElement, session: string | null): Promise<void> {
+  const box = btn.closest<HTMLElement>(".code");
+  const kind = box?.dataset.art as A.ArtKind | undefined;
+  const code = box?.querySelector("code")?.textContent || "";
+  if (!kind || !code.trim() || btn.dataset.busy) return;
+  btn.dataset.busy = "1";
+  btn.textContent = "正在存…";
+  try {
+    // 会话所在文件夹有项目设计规范时，记下这一版用的是第几版规范
+    const st0 = useC2.getState();
+    const folder = session ? st0.sessions.find((c) => c.id === session)?.folder : st0.folder;
+    await A.saveFromCode({ kind, source: code, session, design: await P.currentDesign(folder) });
+    const st = useC2.getState();
+    st.setPanelTab("artifacts");
+    st.setPanel(true);
+    btn.textContent = "预览成品";
+  } catch (e) {
+    btn.textContent = "没存上";
+    btn.title = errText(e);
+    setTimeout(() => { btn.textContent = "预览成品"; }, 2500);
+  } finally {
+    delete btn.dataset.busy;
+  }
+}
+
+export function ArtifactsTab() {
+  const { list, openId, loaded, error, notice } = A.useArtifacts();
+  const session = useC2((s) => s.current);
+  const [ok, setOk] = useState<boolean | null>(null);
+  const [rev, setRev] = useState(0);
+  const [page, setPage] = useState<{ key: string; html: string; token: string } | null>(null);
+  const [busy, setBusy] = useState("");
+  const [status, setStatus] = useState("");
+  const [pickOpen, setPickOpen] = useState(false);
+  const [verOpen, setVerOpen] = useState(false);
+  const pickBtn = useRef<HTMLButtonElement>(null);
+  const verBtn = useRef<HTMLButtonElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  // 成品 ID 与令牌原子绑定，切换成品/版本开始即撤销旧绑定，防止旧页自动保存写串到新成品
+  const activeRef = useRef<{ artId: string; token: string }>({ artId: "", token: "" });
+  const loads = useRef(0);
+
+  const meta = list.find((m) => m.id === openId) ?? null;
+
+  useEffect(() => {
+    A.available().then((v) => { setOk(v); if (v && !A.useArtifacts.getState().loaded) A.useArtifacts.getState().refresh(); });
+  }, []);
+
+  // 生成页面：换成品、换版本、刷新时重做
+  const n = meta?.current ?? 0;
+  useEffect(() => {
+    activeRef.current = { artId: "", token: "" };
+    if (!meta) { setPage(null); return; }
+    let live = true;
+    const token = newToken();
+    const targetId = meta.id;
+    setBusy("载入中…");
+    (async () => {
+      const src = await A.readSource(meta, n);
+      const v = meta.versions.find((x) => x.n === n)!;
+      const html = await buildPage(v.kind, src, { token, id: targetId, title: meta.title, version: n, design: await designOf(v) });
+      if (!live) return;
+      activeRef.current = { artId: targetId, token };
+      loads.current = 0;
+      setPage({ key: `${targetId}:${n}:${rev}`, html, token });
+      A.useArtifacts.getState().setError("");
+    })().catch((e) => { if (live) { setPage(null); A.useArtifacts.getState().setError(errText(e)); } })
+      .finally(() => { if (live) setBusy(""); });
+    return () => {
+      live = false;
+      activeRef.current = { artId: "", token: "" };
+    };
+    // meta.versions 变了（加了一版）也要重做，所以依赖 updated
+  }, [meta?.id, n, meta?.updated, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 宿主消息
+  useEffect(() => attachHost({
+    frame: () => frame.current,
+    token: () => activeRef.current.token,
+    artId: () => activeRef.current.artId,
+    onEvent: (ev) => {
+      if (!ev.ok) setStatus(`${ev.type === "download" ? "下载" : "存数据"}没成功：${ev.detail}`);
+      else if (ev.type === "download") setStatus("");
+    },
+  }), []);
+
+  const onLoad = () => {
+    loads.current++;
+    // srcdoc 只该载入一次；再来一次说明成品自己跳到了别的页面
+    if (loads.current > 1) {
+      setStatus("成品想跳转到别的页面，已拦下并重新载入");
+      setRev((r) => r + 1);
+    }
+  };
+
+  const sorted = useMemo(() => {
+    const mine = list.filter((m) => m.session && m.session === session);
+    const rest = list.filter((m) => !(m.session && m.session === session));
+    return { mine, rest };
+  }, [list, session]);
+
+  const pickVersion = async (v: number) => {
+    setVerOpen(false);
+    if (!meta || v === meta.current) return;
+    try { A.useArtifacts.getState().put(await A.setCurrent(meta.id, v)); setStatus(""); }
+    catch (e) { setStatus(errText(e)); }
+  };
+
+  const openExternal = async () => {
+    if (!meta) return;
+    try {
+      const v = meta.versions.find((x) => x.n === meta.current)!;
+      const html = await buildPage(v.kind, await A.readSource(meta, v.n), { token: newToken(), id: meta.id, title: meta.title, version: v.n, standalone: true, data: await A.readData(meta.id), design: await designOf(v) });
+      const path = await A.writeExport(meta, v.n, html);
+      await native.call("ws.open", { path });
+      setStatus("已在浏览器打开（那边改的数据不会回到 C2）");
+    } catch (e) { setStatus("没打开：" + errText(e)); }
+  };
+
+  const remove = async () => {
+    if (!meta) return;
+    const yes = await ask({ title: `删除「${meta.title}」？`, body: `${meta.versions.length} 个版本和它存的数据都会删掉，不能恢复。` + (meta.app ? `装成的 App（${meta.app.path}）和 App 的数据不动，要删先「卸载 App」。` : ""), ok: "删除", danger: true });
+    if (!yes) return;
+    try { await A.removeArtifact(meta.id); A.useArtifacts.getState().drop(meta.id); setStatus(""); }
+    catch (e) { setStatus("没删掉：" + errText(e)); }
+  };
+
+  const rename = async () => {
+    if (!meta) return;
+    const t = await askText({ title: "成品名称", value: meta.title, ok: "保存" });
+    if (t == null || !t.trim() || t.trim() === meta.title) return;
+    try { A.useArtifacts.getState().put(await A.rename(meta.id, t)); } catch (e) { setStatus(errText(e)); }
+  };
+
+  const split = async () => {
+    if (!notice) return;
+    try { await A.splitToNew(notice); setStatus(""); } catch (e) { setStatus(errText(e)); }
+  };
+
+  // ---- 表格 ----
+  /** 把在这版上的编辑存成新的一版；存完编辑就是新版原样，旧的编辑挖到 sheet.prev 留备份 */
+  const sheetToVersion = async () => {
+    if (!meta) return;
+    try {
+      const r = await S.saveEditsAsVersion(meta);
+      if (!r.edited) { setStatus(`v${meta.current} 上还没有编辑，不用存新版本`); return; }
+      A.useArtifacts.getState().put(r.meta);
+      setStatus(r.added ? `编辑存成了 v${r.meta.current}（${r.rows} 行）` : `和 v${r.meta.current} 一样，没有加新版本`);
+      setRev((x) => x + 1);
+    } catch (err) { setStatus("没存上：" + errText(err)); }
+  };
+  /** 把表格现在的样子写成 CSV，以 @路径 放进输入框，发给 Claude 看 */
+  const sheetToDraft = async () => {
+    if (!meta) return;
+    try {
+      const { csv, edited, rows } = await S.currentCsv(meta);
+      const path = await A.writeExportFile(meta, `${A.safeName(meta.title)}-v${meta.current}${edited ? "-编辑" : ""}.csv`, csv);
+      useC2.getState().insertDraft(`@${path} `);
+      setStatus(`已把 ${rows} 行${edited ? "（带编辑）" : ""}放进输入框：${path}`);
+    } catch (e) { setStatus("没放进去：" + errText(e)); }
+  };
+
+  // ---- 装成 App ----
+  const [appBusy, setAppBusy] = useState(false);
+  const installApp = async () => {
+    if (!meta || appBusy) return;
+    setAppBusy(true);
+    try {
+      const v = meta.versions.find((x) => x.n === meta.current)!;
+      const r = await I.install(meta, { design: await designOf(v), step: setStatus });
+      A.useArtifacts.getState().put(r.meta);
+      const dataDir = await I.dataDirOf(meta.id);
+      setStatus([
+        `已把 v${r.meta.app!.n} 装成 App：${r.path}`,
+        `数据在 ${dataDir}/data.json${r.seeded ? "（从 C2 里这个成品的数据复制了一份做起点，之后两边各存各的）" : ""}`,
+        r.running ? "App 开着：退出后再打开才是新装的这版。" : "",
+        r.moved ? `改过名，旧的 ${r.moved} 已挪进废纸篓。` : "",
+      ].filter(Boolean).join("\n"));
+    } catch (e) { setStatus(errText(e)); }
+    finally { setAppBusy(false); }
+  };
+  const openApp = async () => {
+    if (!meta) return;
+    try { await I.openApp(meta); setStatus(""); } catch (e) { setStatus(errText(e)); }
+  };
+  const uninstallApp = async () => {
+    if (!meta?.app) return;
+    try {
+      const info = await I.describe(meta);
+      const body = (
+        <div className="art-uninstall">
+          <p>「只删 App」把这个挪进废纸篓：<br /><code>{info.appPath}</code>{!info.appExists && "（已经不在了）"}</p>
+          <p>「连数据一起删」再加上 App 自己存的数据{info.dataBytes ? `（${sizeText(info.dataBytes)}）` : ""}：<br /><code>{info.dataPath}</code>{!info.dataExists && "（没有）"}</p>
+          <p>C2 里的这个成品、各个版本和它在 C2 里存的数据都不动。都是挪进废纸篓，反悔了可以从废纸篓放回去。{info.running && " App 现在开着，先退出它再卸载。"}</p>
+        </div>
+      );
+      const c = await choose({ title: `卸载「${meta.title}」App？`, body, ok: "只删 App", extra: "连数据一起删", danger: true });
+      if (c === "cancel") return;
+      const r = await I.uninstall(meta, c === "extra");
+      A.useArtifacts.getState().put(r.meta);
+      setStatus(r.trashed.length ? "已挪进废纸篓：\n" + r.trashed.join("\n") : "App 已经不在了，只清了记录");
+    } catch (e) { setStatus("没卸载掉：" + errText(e)); }
+  };
+
+  if (ok === false) return <div className="p-empty">成品要用原生通道存在本机，这个 C2 还没打上 1.0 以上的补丁。</div>;
+  if (ok === null || !loaded) return <div className="p-empty">读取成品…</div>;
+  if (!meta) {
+    return (
+      <div className="p-empty">
+        还没有成品。<br />回复里的 HTML、SVG、Markdown、JSX、TSX、CSV 代码块上点「预览成品」，就会在这里打开。
+        {error && <div className="p-err" style={{ marginTop: 10, textAlign: "left" }}>{error}</div>}
+      </div>
+    );
+  }
+
+  const row = (m: A.ArtMeta) => (
+    <PopItem key={m.id} tick={m.id === openId} onClick={() => { A.useArtifacts.getState().open(m.id); setPickOpen(false); setStatus(""); }}
+      desc={`${KIND_LABEL[m.kind]} · v${m.current}${m.versions.length > 1 ? `／共 ${m.versions.length} 版` : ""} · ${when(m.updated)}`}>
+      {m.title}
+    </PopItem>
+  );
+
+  return (
+    <div className="p-preview p-surface-card">
+      <div className="p-preview-bar">
+        <button ref={pickBtn} type="button" className="p-btn art-pick" onClick={() => setPickOpen((o) => !o)} aria-haspopup="menu" aria-expanded={pickOpen} title="换一个成品">
+          <span className="art-pick-name">{meta.title}</span><span aria-hidden="true">▾</span>
+        </button>
+        <button ref={verBtn} type="button" className="p-btn" onClick={() => setVerOpen((o) => !o)} aria-haspopup="menu" aria-expanded={verOpen} title="切换版本">
+          v{meta.current}{meta.versions.length > 1 ? ` / ${meta.versions.length}` : ""} ▾
+        </button>
+        {(() => {
+          const d = meta.versions.find((x) => x.n === meta.current)?.design;
+          return d ? <span className="art-design" title={`这一版生成时用的是项目「${d.name}」的设计规范 v${d.v}`}>规范 v{d.v}</span> : null;
+        })()}
+        <span className="art-gap" />
+        {meta.versions.find((x) => x.n === meta.current)?.kind === "sheet" && (
+          <>
+            <button type="button" className="p-btn" onClick={sheetToVersion} title="把在这版上的编辑存成新的一版">存成新版本</button>
+            <button type="button" className="p-btn" onClick={sheetToDraft} title="把表格现在的样子存成 CSV，以 @路径 放进输入框">附到输入框</button>
+          </>
+        )}
+        {meta.app && (
+          <button type="button" className="p-btn" onClick={openApp} title={`打开装好的 App（v${meta.app.n}）：${meta.app.path}`}>App</button>
+        )}
+        <button type="button" className="p-btn" onClick={() => setRev((r) => r + 1)} title="重新载入" aria-label="重新载入">↻</button>
+        <button type="button" className="p-btn" onClick={openExternal} title="在浏览器打开（单文件页面）" aria-label="在浏览器打开">↗</button>
+      </div>
+      <Popover open={pickOpen} onClose={() => setPickOpen(false)} anchor={pickBtn} side="below-left" label="成品列表" className="art-pop">
+        <div role="menu" className="pop-body" onKeyDown={menuKeys}>
+          {sorted.mine.length > 0 && <div className="pop-label">这个会话</div>}
+          {sorted.mine.map(row)}
+          {sorted.mine.length > 0 && sorted.rest.length > 0 && <div className="pop-sep" />}
+          {sorted.rest.length > 0 && sorted.mine.length > 0 && <div className="pop-label">其他</div>}
+          {sorted.rest.map(row)}
+          <div className="pop-sep" />
+          <PopItem onClick={() => { setPickOpen(false); rename(); }}>改名…</PopItem>
+          {/* 装成 App 用 swiftc 编一个 .app，只有 macOS 有 */}
+          {!IS_WIN && (
+            <PopItem onClick={() => { setPickOpen(false); installApp(); }}
+              desc={meta.app ? `现在装的是 v${meta.app.n} · ${when(meta.app.at)}` : "装到 ~/Applications/C2 成品，可以放进 Dock"}>
+              {appBusy ? "正在装…" : meta.app ? `重新装成 App（v${meta.current}）` : `装成 App（v${meta.current}）`}
+            </PopItem>
+          )}
+          {meta.app && <PopItem onClick={() => { setPickOpen(false); openApp(); }}>打开 App</PopItem>}
+          {meta.app && <PopItem onClick={() => { setPickOpen(false); uninstallApp(); }}>卸载 App…</PopItem>}
+          <PopItem danger onClick={() => { setPickOpen(false); remove(); }}>删除这个成品…</PopItem>
+        </div>
+      </Popover>
+      <Popover open={verOpen} onClose={() => setVerOpen(false)} anchor={verBtn} side="below-left" label="版本">
+        <div role="menu" className="pop-body" onKeyDown={menuKeys}>
+          {[...meta.versions].reverse().map((v) => (
+            <PopItem key={v.n} tick={v.n === meta.current} onClick={() => pickVersion(v.n)} desc={`${KIND_LABEL[v.kind]} · ${v.chars} 字 · ${when(v.at)}${v.design ? ` · ${v.design.name} 规范 v${v.design.v}` : ""}`}>v{v.n}</PopItem>
+          ))}
+        </div>
+      </Popover>
+      {notice && notice.id === meta.id && (
+        <div className="art-note">
+          <span>{notice.text}</span>
+          {notice.undo && <button type="button" className="p-btn" onClick={split}>改存为新成品</button>}
+          <button type="button" className="p-btn" onClick={() => A.useArtifacts.getState().setNotice(null)} aria-label="关掉提示">×</button>
+        </div>
+      )}
+      {(error || status) && <div className={error ? "p-err" : "p-muted art-status"}>{error || status}</div>}
+      {page ? (
+        <iframe
+          key={page.key}
+          ref={frame}
+          className="p-preview-frame"
+          sandbox="allow-scripts"
+          srcDoc={page.html}
+          title={`成品：${meta.title}`}
+          onLoad={onLoad}
+        />
+      ) : <div className="p-empty">{busy || "没有内容"}</div>}
+    </div>
+  );
+}

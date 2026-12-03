@@ -1,0 +1,95 @@
+# 打包 macOS（通用包，Apple 芯片 + Intel）和 Windows 安装包，传到一个草稿 Release。
+# 触发：推 v* 标签，或在 Actions 页手动跑。
+#
+# macOS 签名（可选，没配就是 ad-hoc，朋友第一次打开要 xattr -cr）：
+#   APPLE_CERTIFICATE           自签证书导出的 .p12，base64 后的内容
+#   APPLE_CERTIFICATE_PASSWORD  导出 .p12 时设的密码
+#   APPLE_SIGNING_IDENTITY      证书名（钥匙串里显示的那个）
+# 签名身份固定，朋友授过的系统权限才不会随更新失效。不做公证（要付费开发者账号）。
+# Windows 首版不签：自签对 SmartScreen 基本没用，首次运行点「更多信息 → 仍要运行」。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - platform: windows-latest
+            args: ""
+            rust_targets: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm typecheck
+
+      # 只有配了证书才把签名变量放进环境；空变量会让打包去导入一个空证书而失败
+      - name: macOS 签名变量
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PW: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [ -n "$CERT" ] && [ -n "$IDENTITY" ]; then
+            {
+              echo "APPLE_CERTIFICATE<<EOF_CERT"; echo "$CERT"; echo "EOF_CERT"
+              echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PW"
+              echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+            } >> "$GITHUB_ENV"
+            echo "用自签证书签名"
+          else
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "没配证书，ad-hoc 签名"
+          fi
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: C2 Desktop v__VERSION__
+          releaseBody: |
+            第一次打开：
+            - macOS：把 C2 Desktop 拖进「应用程序」，终端跑一次 `xattr -cr "/Applications/C2 Desktop.app"`，再打开。
+            - Windows：SmartScreen 拦的话点「更多信息 → 仍要运行」。
+            需要先装好官方 C2 Cloud（0.1.47 以上），C2 Desktop 会自动连上它。
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

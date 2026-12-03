@@ -1,0 +1,496 @@
+// C2 对话事件 → 时间线条目。规则照搬原版 app.js 的 render()（见 ../c2-frontend/app.js 约 1018 行）：
+// 两段回复之间的思考、工具调用归进同一个「步骤」折叠组；stats 事件表示一轮结束，折叠组收起并记下用时。
+// 每次改动都换掉被改的那个条目对象，React 只重画变了的条目。
+
+import { finishStep, notesSync, parseStep, resumeText, stepDoneId, type CloudStep } from "./cloud/steps";
+
+export type Step =
+  | CloudStep
+  | { k: "think"; text: string; live: boolean }
+  | { k: "tool"; name: string; raw: string; result: string; err: boolean; live: boolean; image?: string }
+  | { k: "agent"; id: string; desc: string; prompt: string; log: { text: string; done: boolean }[]; running: boolean; err: boolean }
+  | { k: "web"; q: string };
+
+export interface TurnStats { tokens: number; ms: number; costUsd: number }
+
+export type Item =
+  // mark：从这条重来时接在哪里（上一轮最后一条的 Claude Code id）；null 是对话开头；undefined 是不知道，不能重来
+  | { k: "user"; id: number; text: string; at: number; images?: string[]; mark?: string | null; fresh?: boolean }
+  | { k: "ai"; id: number; text: string; streaming: boolean; at: number; turnStats?: TurnStats }
+  | { k: "steps"; id: number; steps: Step[]; closed: boolean; ms?: number }
+  | { k: "card"; id: number; kind: "question" | "plan" | "approve"; data: any; answer?: any; expired?: boolean; session: string }
+  // 下面两条只有 C2 Cloud 有：交过来的文件（在云端容器里，path 是容器里的路径）；额度重置后自动继续（live 的能取消）
+  | { k: "file"; id: number; path: string; name: string; size: number; note: string }
+  | { k: "resume"; id: number; text: string; live: boolean; canceled?: boolean; session: string }
+  // more：任务到了单次上限，带「继续」；handoff：带「带摘要开新对话」
+  | { k: "note"; id: number; text: string; tone?: "err" | "warn" | "starting"; more?: boolean; handoff?: boolean };
+
+export interface ChatEvent { kind: string; text: string; at?: number; id?: number }
+
+/** 当前会话的逐轮 stats 累计汇总（供右侧面板「会话详情」页展示，与逐条 stats 事件一致）。 */
+export interface SessionStats {
+  turns: number;
+  steps: number;
+  agents: number;
+  ms: number;
+  requests: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  costUsd: number;
+  context: number;
+}
+
+export const emptyStats = (): SessionStats => ({
+  turns: 0, steps: 0, agents: 0, ms: 0, requests: 0,
+  input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, context: 0,
+});
+
+let seq = 1;
+const nid = () => seq++;
+
+/** 判断新旧两条时间线条目是否内容完全一致（用于历史回包覆盖缓存页时复用旧对象引用和 key，避免整页闪烁重建 DOM）。 */
+function sameStep(a: Step, b: Step): boolean {
+  if (a.k !== b.k) return false;
+  switch (a.k) {
+    case "think": return b.k === "think" && a.live === b.live && a.text === b.text;
+    case "tool": return b.k === "tool" && a.name === b.name && a.live === b.live && a.err === b.err && a.raw === b.raw && a.result === b.result && a.image === b.image;
+    case "agent": return b.k === "agent" && a.id === b.id && a.running === b.running && a.err === b.err && a.log.length === b.log.length && a.desc === b.desc;
+    case "web": return b.k === "web" && a.q === b.q;
+    case "cc": return b.k === "cc" && a.id === b.id && a.title === b.title && a.running === b.running && a.done === b.done && a.err === b.err && a.text === b.text && a.summary === b.summary;
+  }
+}
+function sameItem(a: Item, b: Item): boolean {
+  if (a.k !== b.k) return false;
+  switch (a.k) {
+    case "user": return b.k === "user" && a.text === b.text && a.mark === b.mark && a.at === b.at;
+    case "ai": return b.k === "ai" && a.text === b.text && a.streaming === b.streaming && a.turnStats?.tokens === b.turnStats?.tokens && a.turnStats?.ms === b.turnStats?.ms;
+    case "steps": return b.k === "steps" && a.closed === b.closed && a.ms === b.ms && a.steps.length === b.steps.length && a.steps.every((s, i) => sameStep(s, b.steps[i]));
+    case "card": return b.k === "card" && a.kind === b.kind && String(a.data?.id) === String(b.data?.id) && a.expired === b.expired && Boolean(a.answer) === Boolean(b.answer);
+    case "note": return b.k === "note" && a.text === b.text && a.tone === b.tone;
+    case "file": return b.k === "file" && a.path === b.path && a.size === b.size && a.note === b.note;
+    case "resume": return b.k === "resume" && a.text === b.text && a.live === b.live && a.canceled === b.canceled;
+  }
+}
+/** 模型自己发出来的事件（不含工具结果）。 */
+const MODEL_OUTPUT = new Set(["thinking_delta", "thinking", "delta", "text", "tool_call", "web_search", "agent", "question", "plan", "step", "approve"]);
+
+export class Timeline {
+  items: Item[] = [];
+  todos: { content: string; status: string; activeForm?: string }[] = [];
+  context = 0;
+  /** 压缩过、还没拿到压缩后的用量时，记下压缩前的 token 数；拿到了就回到 null。
+   *  C2 只在一轮结束时报一次用量（stats.context），压缩事件只带「压缩前多少」，所以中间这段只能如实说「已压缩」。 */
+  compactedFrom: number | null = null;
+  /** 压缩之后模型又发过请求：这一轮结束时报上来的用量就是压缩后的。手动 /compact 那一轮没有，报的还是压缩前的。 */
+  private outputSinceCompact = false;
+  stats: SessionStats = emptyStats();
+  private streaming: number | null = null; // ai 条目下标
+  private group: number | null = null; // steps 条目下标
+  private thinking: [number, number] | null = null;
+  private lastTool: [number, number] | null = null;
+  private agents = new Map<string, [number, number]>();
+  /** 云端的步骤按 id 回填：step_done 可能在这组收起之后才到。 */
+  private cc = new Map<string, [number, number]>();
+  private inTurn = false;
+  private mcpOff = new Set<string>();
+  /** 最近一个 mark 事件（原版 app.js 的 lastMark）。 */
+  private lastMark: string | null | undefined;
+  /** loadPage 批量重放期间原地修改数组，避免 O(N^2) 拷贝。 */
+  private batching = false;
+
+  /** startMark：全新的对话传 null（第一条前面什么都没有）；重来出来的对话和加载历史时不传。 */
+  constructor(readonly session: string, startMark?: null) { this.lastMark = startMark; }
+
+  private push(it: Item) {
+    if (this.batching) { this.items.push(it); return this.items.length - 1; }
+    this.items = [...this.items, it];
+    return this.items.length - 1;
+  }
+  private set(i: number, it: Item) {
+    if (this.batching) { this.items[i] = it; return; }
+    const a = this.items.slice();
+    a[i] = it;
+    this.items = a;
+  }
+  private setStep(g: number, s: number, fn: (st: any) => Step) {
+    const grp = this.items[g] as Extract<Item, { k: "steps" }>;
+    if (this.batching) {
+      grp.steps[s] = fn({ ...grp.steps[s] });
+      return;
+    }
+    const steps = grp.steps.slice();
+    steps[s] = fn({ ...steps[s] });
+    this.set(g, { ...grp, steps });
+  }
+  private newTurn() { this.closeTurn(); this.inTurn = true; this.streaming = this.group = null; this.thinking = this.lastTool = null; }
+  /** 回答开始写了：上一组步骤收起（Claude Code Desktop 的做法；原版要等一轮结束才收）。 */
+  private endGroup() {
+    if (this.group === null) return;
+    const g = this.items[this.group];
+    if (g.k === "steps" && !g.closed) this.set(this.group, { ...g, closed: true, steps: g.steps.map((s) => ("live" in s ? { ...s, live: false } : s)) as Step[] });
+    this.group = null;
+  }
+  private ensureGroup() {
+    if (!this.inTurn) this.newTurn();
+    if (this.group === null) this.group = this.push({ k: "steps", id: nid(), steps: [], closed: false });
+    return this.group;
+  }
+  private addStep(st: Step) {
+    const g = this.ensureGroup();
+    const grp = this.items[g] as Extract<Item, { k: "steps" }>;
+    if (this.batching) {
+      for (let i = 0; i < grp.steps.length; i++) {
+        const x = grp.steps[i];
+        if ("live" in x && x.live) grp.steps[i] = { ...x, live: false } as Step;
+      }
+      grp.steps.push(st);
+      return [g, grp.steps.length - 1] as [number, number];
+    }
+    // 同一时间只有一步在「进行中」
+    const steps = grp.steps.map((x) => ("live" in x && x.live ? { ...x, live: false } : x)) as Step[];
+    steps.push(st);
+    this.set(g, { ...grp, steps });
+    return [g, steps.length - 1] as [number, number];
+  }
+  closeTurn(ms?: number, turnStats?: TurnStats) {
+    if (!this.inTurn && ms === undefined) return;
+    this.items.forEach((it, i) => {
+      if (it.k === "steps" && !it.closed) this.set(i, { ...it, closed: true, ms, steps: it.steps.map((s) => ("live" in s ? { ...s, live: false } : s)) as Step[] });
+      // 一轮结束还没等到结果的云端步骤：不再算运行中（之后真到了照样填上）
+      const now = this.items[i];
+      if (now.k === "steps" && now.steps.some((s) => s.k === "cc" && s.running)) this.set(i, { ...now, steps: now.steps.map((s) => (s.k === "cc" && s.running ? { ...s, running: false } : s)) });
+    });
+    // 一轮的总用时记在这一轮最后一组步骤上，本轮用量记在最后一条回答上
+    if (ms) for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      if (it.k === "user") break;
+      if (it.k === "steps") { if (it.ms === undefined) this.set(i, { ...it, ms }); break; }
+    }
+    if (turnStats) for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      if (it.k === "user") break;
+      if (it.k === "ai") { this.set(i, { ...it, streaming: false, turnStats }); break; }
+    }
+    this.inTurn = false;
+    this.streaming = this.group = null;
+    this.thinking = this.lastTool = null;
+  }
+  note(text: string, tone?: "err" | "warn" | "starting", handoff?: boolean) { this.push({ k: "note", id: nid(), text, tone, handoff }); }
+  removeStarting() { if (this.items.some((i) => i.k === "note" && i.tone === "starting")) this.items = this.items.filter((i) => !(i.k === "note" && i.tone === "starting")); }
+  cancelResume(id: number) {
+    const i = this.items.findIndex((it) => it.k === "resume" && it.id === id);
+    if (i >= 0) this.set(i, { ...(this.items[i] as Extract<Item, { k: "resume" }>), canceled: true });
+  }
+  expireCards() {
+    this.items.forEach((it, i) => { if (it.k === "card" && !it.answer && !it.expired) this.set(i, { ...it, expired: true }); });
+  }
+
+  apply(kind: string, text: string, at = Date.now() / 1000, replaying = false) {
+    text = text ?? "";
+    if ((kind === "error" || kind === "text") && /^\s*\[Request interrupted by user/.test(text)) return;
+    if (this.compactedFrom !== null && MODEL_OUTPUT.has(kind)) this.outputSinceCompact = true;
+    switch (kind) {
+      case "user":
+        this.newTurn();
+        this.stats = { ...this.stats, turns: this.stats.turns + 1 };
+        this.push({ k: "user", id: nid(), text, at, mark: this.lastMark, fresh: !replaying });
+        return;
+      case "attach":
+        this.note(`（附带了 ${text} 张图片）`);
+        return;
+      case "delta": {
+        if (!this.inTurn) this.newTurn();
+        this.endGroup();
+        if (this.streaming === null) this.streaming = this.push({ k: "ai", id: nid(), text: "", streaming: true, at });
+        const m = this.items[this.streaming] as Extract<Item, { k: "ai" }>;
+        this.set(this.streaming, { ...m, text: m.text + text });
+        return;
+      }
+      case "text": {
+        if (!this.inTurn) this.newTurn();
+        this.endGroup();
+        if (this.streaming !== null) this.set(this.streaming, { ...(this.items[this.streaming] as any), text, streaming: false });
+        else this.push({ k: "ai", id: nid(), text, streaming: false, at });
+        this.streaming = null;
+        return;
+      }
+      case "thinking_delta":
+        if (!this.thinking) this.thinking = this.addStep({ k: "think", text: "", live: true });
+        this.setStep(...this.thinking, (s) => ({ ...s, text: s.text + text }));
+        return;
+      case "thinking":
+        if (!this.thinking) this.thinking = this.addStep({ k: "think", text: "", live: false });
+        this.setStep(...this.thinking, (s) => ({ ...s, text, live: false }));
+        this.thinking = null;
+        return;
+      case "tool_call": {
+        const name = (text.match(/^([\w-]+)\(/) || [])[1] || "";
+        this.stats = { ...this.stats, steps: this.stats.steps + 1 };
+        this.lastTool = this.addStep({ k: "tool", name, raw: text, result: "", err: false, live: true });
+        return;
+      }
+      case "step": {
+        const st = { ...parseStep(text), at: at * 1000 };
+        this.stats = { ...this.stats, steps: this.stats.steps + 1 };
+        const pos = this.addStep(st);
+        if (st.id) this.cc.set(st.id, pos);
+        return;
+      }
+      case "step_done": {
+        const id = stepDoneId(text), pos = this.cc.get(id);
+        if (!pos) return;
+        this.cc.delete(id);
+        this.setStep(...pos, (s) => finishStep(s, text));
+        return;
+      }
+      case "todos": {
+        try { const v = JSON.parse(text); this.todos = Array.isArray(v.todos) ? v.todos : []; } catch { /* */ }
+        return;
+      }
+      case "web_search": {
+        let q = ""; try { q = JSON.parse(text).query || ""; } catch { /* */ }
+        this.addStep({ k: "web", q });
+        return;
+      }
+      case "agent": {
+        let a: any = {}; try { a = JSON.parse(text); } catch { /* */ }
+        this.stats = { ...this.stats, agents: this.stats.agents + 1 };
+        const pos = this.addStep({ k: "agent", id: a.id, desc: a.description || a.type || "", prompt: a.prompt || "", log: [], running: true, err: false });
+        this.agents.set(a.id, pos);
+        return;
+      }
+      case "agent_text": case "agent_done": {
+        let a: any = {}; try { a = JSON.parse(text); } catch { /* */ }
+        const pos = this.agents.get(a.id);
+        if (!pos) return;
+        const done = kind === "agent_done";
+        this.setStep(...pos, (s) => ({ ...s, log: [...s.log, { text: a.text || "", done }], running: !done && s.running, err: s.err || (done && !!a.error) }));
+        if (done) this.agents.delete(a.id);
+        return;
+      }
+      case "tool_image": {
+        let im: any = {}; try { im = JSON.parse(text); } catch { /* */ }
+        if (this.lastTool && im.data) this.setStep(...this.lastTool, (s) => ({ ...s, image: `data:${im.media_type};base64,${im.data}` }));
+        return;
+      }
+      case "tool_result": case "tool_error": {
+        let err = kind === "tool_error";
+        if (err && /the device disconnected during this call/.test(text)) { err = false; text = "这一步执行时设备断开了，已重新连上。"; }
+        if (this.lastTool) {
+          this.setStep(...this.lastTool, (s) => ({ ...s, result: s.result ? s.result + "\n\n" + text : text, err: s.err || err, live: false }));
+          this.lastTool = null;
+        } else this.note(text, err ? "err" : undefined);
+        return;
+      }
+      case "stats": {
+        let s: any = {}; try { s = JSON.parse(text); } catch { /* */ }
+        // 压缩后模型还没发过请求（手动 /compact 那一轮）：这次的 context 还是压缩前的，不拿
+        const stale = this.compactedFrom !== null && !this.outputSinceCompact;
+        if (s.context && !stale) this.context = s.context;
+        if (!stale) this.compactedFrom = null;
+        const input = Number(s.input) || 0;
+        const output = Number(s.output) || 0;
+        const cacheRead = Number(s.cache_read) || 0;
+        const cacheWrite = Number(s.cache_write) || 0;
+        const costUsd = Number(s.cost_usd) || 0;
+        const ms = Number(s.ms) || 0;
+        this.stats = {
+          ...this.stats,
+          ms: this.stats.ms + ms,
+          requests: this.stats.requests + (Number(s.requests) || 0),
+          input: this.stats.input + input,
+          output: this.stats.output + output,
+          cacheRead: this.stats.cacheRead + cacheRead,
+          cacheWrite: this.stats.cacheWrite + cacheWrite,
+          costUsd: this.stats.costUsd + costUsd,
+          context: (!stale && Number(s.context)) || this.stats.context,
+        };
+        const tokens = input + output + cacheRead + cacheWrite;
+        this.closeTurn(ms, { tokens, ms, costUsd });
+        return;
+      }
+      case "question": case "plan": case "approve": {
+        let data: any = null; try { data = JSON.parse(text); } catch { return; }
+        if (!this.inTurn) this.newTurn();
+        this.endGroup(); this.streaming = null;
+        this.push({ k: "card", id: nid(), kind, data, session: this.session });
+        return;
+      }
+      case "answer": {
+        let v: any = {}; try { v = JSON.parse(text); } catch { return; }
+        const i = this.items.findIndex((it) => it.k === "card" && String(it.data?.id) === String(v.id));
+        if (i >= 0) this.set(i, { ...(this.items[i] as any), answer: v });
+        return;
+      }
+      case "file": {
+        let v: any = {}; try { v = JSON.parse(text); } catch { return; }
+        if (!v?.path) return;
+        if (!this.inTurn) this.newTurn();
+        this.endGroup(); this.streaming = null;
+        const path = String(v.path);
+        this.push({ k: "file", id: nid(), path, name: String(v.name || path.slice(path.lastIndexOf("/") + 1)), size: Number(v.size) || 0, note: String(v.note || "") });
+        return;
+      }
+      case "notes_sync": {
+        const n = notesSync(text);
+        if (n) this.note(n.text, n.err ? "err" : undefined);
+        return;
+      }
+      case "resume_at": {
+        if (!Number(text)) return;
+        this.push({ k: "resume", id: nid(), text: resumeText(Number(text)), live: !replaying, session: this.session });
+        return;
+      }
+      case "compaction": {
+        const before = Number((text.match(/\((\d+) tokens before\)/) || [])[1]) || this.context;
+        this.compactedFrom = before || 1;
+        this.outputSinceCompact = false;
+        this.note("之前的对话已压缩为摘要，以节省上下文");
+        return;
+      }
+      case "mark": this.lastMark = text; return;
+      case "mcp_off": {
+        let v: any = {}; try { v = JSON.parse(text); } catch { /* */ }
+        const n = v.server || "?";
+        if (this.mcpOff.has(n)) return;
+        this.mcpOff.add(n);
+        this.note(`本机的 MCP 服务 ${n} 没在运行，这一轮用不了它的工具。`);
+        return;
+      }
+      case "auto_model":
+        if (text === "haiku") this.note("自动选择了 Haiku（简单任务，更省）。要用更强的模型，可以在下面手动选。");
+        if (text === "fable_off") this.note("订阅里的 Fable 额度现在用不了，这条改用默认模型。");
+        if (text === "fable_refused") this.note("这条用 Fable 要额外花钱，没有发出去；重发一次会改用默认模型。", "warn");
+        return;
+      case "turn_warn": return;
+      case "turn_cap": this.push({ k: "note", id: nid(), text: "这个任务步骤比较多，先暂停一下。", tone: "warn", more: !replaying }); return;
+      case "error": case "budget": case "locked":
+        this.note(text, "err");
+        return;
+      default: return;
+    }
+  }
+
+  /** 一页历史：整段重放。older=true 时是更早的一页，放到最前面。
+   *  对话还在运行时最后一轮不收：接下来推过来的工具结果要接在它的步骤上。 */
+  loadPage(events: ChatEvent[], older: boolean, running = false, more = false) {
+    if (!older) {
+      const prevItems = this.items;
+      this.items = []; this.todos = []; this.context = 0; this.compactedFrom = null; this.outputSinceCompact = false; this.stats = emptyStats(); this.inTurn = false;
+      this.lastMark = more ? undefined : null; // 整个对话都在这一页时，开头是已知的
+      this.streaming = this.group = null; this.thinking = this.lastTool = null; this.agents.clear(); this.cc.clear();
+      this.batching = true;
+      try {
+        for (const r of events) this.apply(r.kind, r.text, r.at, true);
+        if (!running) this.closeTurn();
+        // 缓存先画后再收服务器回包：相同前缀直接复用旧 Item 对象与 id，React 跳过重渲染且不闪屏
+        if (prevItems.length) {
+          const lim = Math.min(prevItems.length, this.items.length);
+          for (let i = 0; i < lim; i++) {
+            if (sameItem(prevItems[i], this.items[i])) this.items[i] = prevItems[i];
+            else break;
+          }
+        }
+      } finally {
+        this.batching = false;
+      }
+      return;
+    }
+    const sub = new Timeline(this.session);
+    if (!more) sub.lastMark = null;
+    sub.batching = true;
+    try {
+      for (const r of events) sub.apply(r.kind, r.text, r.at, true);
+      sub.closeTurn();
+    } finally {
+      sub.batching = false;
+    }
+    // 合并更早一页的统计（context 仍取最新一页的）
+    this.stats = {
+      turns: sub.stats.turns + this.stats.turns,
+      steps: sub.stats.steps + this.stats.steps,
+      agents: sub.stats.agents + this.stats.agents,
+      ms: sub.stats.ms + this.stats.ms,
+      requests: sub.stats.requests + this.stats.requests,
+      input: sub.stats.input + this.stats.input,
+      output: sub.stats.output + this.stats.output,
+      cacheRead: sub.stats.cacheRead + this.stats.cacheRead,
+      cacheWrite: sub.stats.cacheWrite + this.stats.cacheWrite,
+      costUsd: sub.stats.costUsd + this.stats.costUsd,
+      context: this.stats.context || sub.stats.context,
+    };
+    // 原来这一页的第一条用户消息：现在知道它前面是哪个 mark 了
+    const fu = this.items.findIndex((it) => it.k === "user");
+    const known = typeof sub.lastMark === "string" || (sub.lastMark === null && !sub.items.some((it) => it.k === "user"));
+    if (fu >= 0 && known) {
+      const u = this.items[fu] as Extract<Item, { k: "user" }>;
+      if (u.mark === undefined) this.set(fu, { ...u, mark: sub.lastMark });
+    }
+    // 现在的下标都要往后挪
+    const n = sub.items.length;
+    const shift = (p: [number, number] | null) => (p ? [p[0] + n, p[1]] as [number, number] : null);
+    this.items = [...sub.items, ...this.items];
+    if (this.streaming !== null) this.streaming += n;
+    if (this.group !== null) this.group += n;
+    this.thinking = shift(this.thinking); this.lastTool = shift(this.lastTool);
+    for (const [k, v] of this.agents) this.agents.set(k, shift(v)!);
+    for (const [k, v] of this.cc) this.cc.set(k, shift(v)!);
+  }
+}
+
+import { previewSnapshot, tabLabel } from "./preview";
+
+// ---- 工具调用的一行说明（原版 toolLine 的中文） ----
+export function toolLine(raw: string) {
+  const m = raw.match(/^([\w-]+)\(([\s\S]*)\)$/);
+  if (!m) return raw;
+  let a: any = {}; try { a = JSON.parse(m[2]); } catch { /* */ }
+  if (m[1].includes("__")) {
+    const parts = m[1].split("__");
+    const tool = parts[parts.length - 1];
+    const srv = parts.slice(0, -1).join("__");
+    if (/(?:^|__)(?:c2[_-]preview|device)$/i.test(srv) && /^preview_(?:tabs|console|snapshot|text|click|fill|eval)$/.test(tool)) {
+      const hit = typeof a.tabId === "string" ? previewSnapshot().tabs.find((t) => t.id === a.tabId) : undefined;
+      const tab = hit ? `${tabLabel(hit)} (${hit.url.replace(/^https?:\/\//, "")})` : (a.tabId ? `标签 ${a.tabId}` : "当前项目预览标签");
+      if (tool === "preview_tabs") return "读取预览：标签列表";
+      if (tool === "preview_console") return `读取预览控制台（${tab}）`;
+      if (tool === "preview_snapshot") return a.selector ? `读取预览截图（${tab} · ${a.selector}）` : `读取预览截图（${tab}）`;
+      if (tool === "preview_text") return `读取预览页面文字（${tab}）`;
+      if (tool === "preview_click") return `在预览里点击 ${a.selector ?? ""}（${tab}）`;
+      if (tool === "preview_fill") return `在预览里填写 ${a.selector ?? ""}（${tab}）`;
+      if (tool === "preview_eval") {
+        const code = typeof a.code === "string" ? a.code.replace(/\s+/g, " ").trim() : "";
+        return `在预览里执行 JS：${code.length > 60 ? code.slice(0, 60) + "…" : code}（${tab}）`;
+      }
+    }
+    return `MCP ${srv}：${tool}`;
+  }
+  const p = a.path || "";
+  switch (m[1]) {
+    case "fs_read": return a.offset ? `读取 ${p}（从第 ${a.offset} 行）` : `读取 ${p}`;
+    case "fs_edit": return `修改 ${p}`;
+    case "fs_write": return `写入 ${p}`;
+    case "fs_search": return p ? `在 ${p} 中搜索“${a.pattern || ""}”` : `搜索“${a.pattern || ""}”`;
+    case "fs_glob": return p ? `在 ${p} 中查找文件 ${a.pattern || ""}` : `查找文件 ${a.pattern || ""}`;
+    case "fs_list": return `列出 ${p || "."}`;
+    case "exec": return `${a.background ? "后台运行" : "运行"} ${a.command || [a.cmd].concat(a.args || []).join(" ")}`;
+    case "read_bytes": return `查看 ${p}`;
+    case "browser_open": return `打开网页 ${a.url || ""}`;
+    case "browser_read": return a.scroll ? "滚动并读取网页" : "读取网页";
+    case "browser_click": return `点击网页元素 [${a.ref}]`;
+    case "browser_type": return `在 [${a.ref}] 输入“${String(a.text || "").slice(0, 40)}”`;
+    case "browser_screenshot": return "网页截图";
+    case "browser_close": return "关闭浏览器";
+    case "screen_capture": return "查看屏幕";
+    case "job_output": return `查看后台任务 ${a.job}`;
+    case "job_kill": return `停止后台任务 ${a.job}`;
+    default: return m[1];
+  }
+}
+
+export function toolKind(name: string) {
+  return /^fs_(read|list|search|glob)$|^read_bytes$/.test(name) ? "read" : /^fs_(edit|write)$/.test(name) ? "edit"
+    : /^(exec|job_)/.test(name) ? "run" : /^browser_/.test(name) ? "web" : name === "screen_capture" ? "screen" : name.includes("__") ? "mcp" : "other";
+}

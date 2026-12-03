@@ -1,0 +1,208 @@
+// 顺序 10：右侧分屏对话窗格（独立时间线、独立实时流、会话切换弹层、互换左右、紧凑单行发送框）。
+import { WaitDots } from "./WaitDots";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { baseName, keys } from "../paths";
+import { useC2 } from "../store";
+import { codeWrap, md } from "../markdown";
+import { Steps } from "./Steps";
+import { Sweep } from "./Motion";
+import { CardView } from "./Cards";
+import { FolderIcon, PopItem, Popover, menuKeys } from "./ui";
+import { hydrateLocalImages } from "../localpath";
+import { useLocalLinks } from "./LocalLinks";
+import { splitMessage } from "../attach/format";
+import { SentAttachments } from "./Attach";
+import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
+
+export function SplitPane() {
+  const s = useC2(useShallow((st) => ({
+    id: st.splitSession,
+    items: st.splitItems,
+    hasMore: st.splitHasMore,
+    loading: st.splitLoading,
+    sessions: st.sessions,
+    conn: st.conn,
+    current: st.current,
+    viewMode: st.viewMode,
+  })));
+  const { openSplit, closeSplit, swapSplit, loadOlderSplit, sendSplit, stopSplit } = useC2.getState();
+
+  const [pickOpen, setPickOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const pickBtn = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const follow = useRef(true);
+
+  const session = s.sessions.find((c) => c.id === s.id);
+  const running = !!session?.running;
+
+  useEffect(() => { follow.current = true; }, [s.id]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [s.items]);
+  useEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }, [text]);
+  const local = useLocalLinks();
+  useLayoutEffect(() => { hydrateLocalImages(box.current); }, [s.items]);
+
+  if (!s.id) return null;
+
+  const go = async () => {
+    const t = text.trim();
+    if (!t || sending || s.conn !== "ready") return;
+    setSending(true);
+    setText("");
+    try { await sendSplit(t); } catch { setText((x) => x || t); /* 原因已写在对话里 */ } finally { setSending(false); }
+  };
+
+  const onCodeClick = (e: React.MouseEvent) => {
+    if (local.onClick(e)) return;
+    const target = e.target as HTMLElement;
+    if (target.closest(".code-wrap")) { codeWrap.set(!codeWrap.get()); return; }
+    const art = target.closest<HTMLElement>(".code-art");
+    if (art) { void import("./ArtifactView").then((m) => m.previewCodeBlock(art, useC2.getState().splitSession)); return; }
+    const b = target.closest(".code-copy");
+    if (!b) return;
+    const code = b.closest(".code")?.querySelector("code")?.textContent || "";
+    navigator.clipboard.writeText(code).then(() => { b.textContent = "已复制"; setTimeout(() => { b.textContent = "复制"; }, 1500); });
+  };
+
+  const choices = s.sessions.filter((c) => !c.archived).sort((a, b) => b.updated_at - a.updated_at);
+
+  return (
+    <section className="split-pane" aria-label="分屏对话窗格">
+      <header className="split-head">
+        <button
+          ref={pickBtn}
+          type="button"
+          className={"split-title-btn" + (pickOpen ? " open" : "")}
+          aria-haspopup="menu"
+          aria-expanded={pickOpen}
+          title="切换右侧分屏显示的对话"
+          onClick={() => setPickOpen(!pickOpen)}
+        >
+          <span className="split-title">{session?.title || "（无标题）"}</span>
+          {running && <span className="run" aria-label="运行中" />}
+          <svg className="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 4.5 6 7.5 9 4.5" />
+          </svg>
+        </button>
+        <Popover open={pickOpen} onClose={() => setPickOpen(false)} anchor={pickBtn} side="below-left" className="model-pop" label="选择分屏对话">
+          <div role="menu" className="pop-body" onKeyDown={menuKeys}>
+            <div className="pop-label">切换分屏对话</div>
+            {choices.slice(0, 16).map((c) => (
+              <PopItem
+                key={c.id}
+                tick={c.id === s.id}
+                desc={c.folder ? baseName(c.folder) : undefined}
+                onClick={() => { setPickOpen(false); openSplit(c.id); }}
+              >
+                {c.title || "（无标题）"}
+              </PopItem>
+            ))}
+          </div>
+        </Popover>
+        {session?.folder && <span className="meta folder-tag" title={session.folder}><FolderIcon size={12} />{baseName(session.folder)}</span>}
+        <span className="grow" />
+        {s.current && s.current !== s.id && (
+          <button type="button" className="ghost icon" onClick={swapSplit} title="互换左右对话" aria-label="互换左右对话">
+            ⇄
+          </button>
+        )}
+        <button type="button" className="ghost icon" onClick={closeSplit} title={keys("关闭分屏（Cmd+\\）")} aria-label="关闭分屏">
+          ×
+        </button>
+      </header>
+
+      {local.overlay}
+      <div
+        className={"split-chat" + (s.viewMode === "trace" ? " is-trace" : "")}
+        ref={box}
+        onClick={onCodeClick}
+        onContextMenu={local.onContextMenu}
+        onKeyDown={local.onKeyDown}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        <div className="col split-col">
+          {s.hasMore && (
+            <button type="button" className="more" disabled={s.loading} onClick={() => { follow.current = false; loadOlderSplit(); }}>
+              {s.loading ? "加载中…" : "加载更早的内容"}
+            </button>
+          )}
+          {s.items.map((it) => {
+            if (it.k === "user") {
+              const sp = splitMessage(it.text);
+              return (
+                <div key={it.id} className="m user">
+                  {sp.attachments.length > 0 && <SentAttachments list={sp.attachments} />}
+                  {sp.uploads.length > 0 && <UploadTags list={sp.uploads} />}
+                  {(sp.rest || !(sp.attachments.length || sp.uploads.length)) && <div className="bubble">{sp.rest}</div>}
+                </div>
+              );
+            }
+            if (it.k === "ai") return <div key={it.id} className={"m ai" + (it.streaming ? " streaming" : "")}><div className="prose" dangerouslySetInnerHTML={{ __html: md(it.text, it.streaming) }} /></div>;
+            if (it.k === "steps") return <Steps key={it.id} item={it} />;
+            if (it.k === "card") return <CardView key={it.id} item={it} />;
+            if (it.k === "file") return <FileCard key={it.id} item={it} />;
+            if (it.k === "resume") return <ResumeNote key={it.id} item={it} />;
+            return <NoteRow key={it.id} item={it} session={s.id} />;
+          })}
+          <LocalNote id={s.id} />
+          {running && (
+            <div className="working" role="status">
+              <WaitDots />
+              <Sweep className="wait-phrase" text="分屏对话运行中…" />
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="split-dock">
+        <div className={"composer inline no-mascot" + (!text.trim() ? " draft-empty" : "")}>
+          <div className="input-box">
+            <textarea
+              ref={ta}
+              rows={1}
+              value={text}
+              placeholder={s.conn === "ready" ? `发消息给「${session?.title || "右侧对话"}」…` : "等待连接…"}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); }
+                else if (e.key === "Escape" && running) { e.preventDefault(); stopSplit(); }
+              }}
+            />
+            <div className="inline-actions">
+              {running && <button type="button" className="inline-stop" onClick={stopSplit} title="停止右侧对话（Esc）" aria-label="停止" />}
+              {(!running || !!text.trim()) && (
+                <button
+                  type="button"
+                  className="inline-send"
+                  disabled={!text.trim() || sending || s.conn !== "ready"}
+                  onClick={go}
+                  title="发送到右侧对话（Enter）"
+                  aria-label="发送"
+                >
+                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="miter" aria-hidden="true">
+                    <path d="M8 3.75h5.25v7H3M6 7.75l-3 3 3 3" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

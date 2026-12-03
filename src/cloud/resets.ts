@@ -1,0 +1,91 @@
+// C2 Cloud：免费限额重置（limit_resets / limit_reset_use）、到期日剩余时间、消耗速度预测、新对话快捷模板（对应原版 app.js）。
+import { create } from "zustand";
+import { control } from "../bridge";
+
+export interface ResetGrant {
+  id: string;
+  label?: string;
+  ends_at?: string;
+  left: number;
+  total: number;
+  paused?: boolean;
+  usable_now?: boolean;
+  needs_limit?: boolean;
+}
+
+interface ResetsState {
+  grants: ResetGrant[];
+  busy: boolean;
+}
+
+export const useResets = create<ResetsState>(() => ({ grants: [], busy: false }));
+
+const USED_MSG: Record<string, string> = {
+  reset: "已重置，额度已恢复。",
+  already_used: "这次重置已经用过了。",
+  not_limited: "额度还没用到上限，现在不需要重置。",
+  cooldown: "刚重置过，稍后才能再用。",
+  ineligible: "这个账户现在不能用免费重置。",
+};
+
+export const isResetEvent = (kind: unknown) => kind === "limit_resets" || kind === "limit_resets_error";
+
+export function onResetEvent(kind: string, text: string, notify: (msg: string, tone?: "err") => void) {
+  useResets.setState({ busy: false });
+  if (kind === "limit_resets_error") return;
+  let data: any;
+  try { data = JSON.parse(text); } catch { return; }
+  const grants: ResetGrant[] = Array.isArray(data?.grants) ? data.grants : [];
+  useResets.setState({ grants });
+  const used = data?.used?.result;
+  if (used) {
+    const msg = USED_MSG[used] || "官方暂时不让用这次重置，请稍后再试。";
+    notify(msg, used === "reset" ? undefined : "err");
+  }
+}
+
+export function fetchResets() {
+  control({ t: "limit_resets" }).catch(() => {});
+}
+
+export function useGrant(grantId: string) {
+  useResets.setState({ busy: true });
+  control({ t: "limit_reset_use", grant_id: grantId }).catch(() => useResets.setState({ busy: false }));
+}
+
+export function resetResets() {
+  useResets.setState({ grants: [], busy: false });
+}
+
+/** 账号到期日后面显示的「剩 X 天 / 剩 X 小时 Y 分 / 已到期」（照原版 app.js:615）。 */
+export function expiryLeft(expiresAt: number, now = Date.now()): { text: string; tone: "" | "warn" | "bad" } {
+  const s = expiresAt - now / 1000;
+  if (s <= 0) return { text: "已到期", tone: "bad" };
+  const tone = s < 7 * 86400 ? "warn" : "";
+  if (s >= 2 * 86400) return { text: `剩 ${Math.floor(s / 86400)} 天`, tone };
+  return { text: `剩 ${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`, tone };
+}
+
+const WEEKDAY = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+/** 5 小时窗口的消耗速度预测：同一天写 HH:MM，跨天写 周X HH:MM。 */
+export function paceText(forecastSec: number, now = Date.now()): string {
+  if (!forecastSec || forecastSec * 1000 <= now) return "";
+  const at = new Date(forecastSec * 1000);
+  const cur = new Date(now);
+  const hh = String(at.getHours()).padStart(2, "0");
+  const mm = String(at.getMinutes()).padStart(2, "0");
+  const same = at.toDateString() === cur.toDateString();
+  const when = same ? `${hh}:${mm}` : `${WEEKDAY[at.getDay()]} ${hh}:${mm}`;
+  return `照现在的速度，约 ${when} 用完`;
+}
+
+/** 新对话空白页快捷模板（C2 Cloud，照原版 app.js:2116）。点一下放进输入框，并选中第一个【…】。 */
+export const CLOUD_TEMPLATES: [string, string][] = [
+  ["写周报", "帮我写一份本周工作周报。我这周做了：【在这里列出要点】。按“完成 / 进行中 / 下周计划 / 需要协助”分段，语气简洁专业。"],
+  ["修网站问题", "我的网站有个问题：【描述看到的现象，附上网址或项目文件夹】。请先找出原因，告诉我打算怎么改，等我同意后再动手。"],
+  ["做一个网页", "帮我做一个单页网站，用来【用途，比如个人作品集 / 活动报名】。要好看，手机上也好用，做完告诉我怎么预览。"],
+  ["分析表格", "我上传了一个表格【文件名】。请读懂它，告诉我关键数字和趋势，画几张图，把结果存成一个文件给我。"],
+  ["整理文件", "帮我整理【文件夹】里的文件：按类型和日期归类，重名或重复的告诉我，不要删除任何东西。先给我看整理计划。"],
+  ["审查代码", "请审查这个项目最近的改动：找出 bug、安全问题和可以简化的地方，按严重程度排序。先不要改代码。"],
+];

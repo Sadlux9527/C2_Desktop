@@ -1,0 +1,481 @@
+// 阶段 4.4：改后自检。
+// - 每个项目一个开关（存在 localStorage），默认关闭。
+// - 按「项目 + 会话」独立维护基线、静默计时器和重跑队列：
+//   * 打开历史会话或切会话时只建立基线，绝不误触发；
+//   * 无关的 UI 状态更新不会重置 2 秒静默计时器，只有真正的新文件改动才会重置并合并；
+//   * 并发运行锁在 loadChecks() 之前即刻占用；PTY 输出按目标 id 滚动截断，超时杀进程组；
+//   * 报告按启动时锁定的目标会话投递（localNoteFor），中途切会话绝不串时间线。
+import { useSyncExternalStore } from "react";
+import * as native from "./native";
+import { transport } from "./bridge";
+import { isChangeRecord } from "./activity";
+import { detectPackageManager, readMaybe, shq, stripAnsi, stripJsonc } from "./devserver";
+import { IS_WIN, joinPath } from "./paths";
+import { folderOf, useC2 } from "./store";
+
+export interface CheckDef {
+  name: string;
+  command: string;
+  cwd?: string;
+  source: "launch.json" | "package.json";
+  engine: "unknown" | "chromium" | "webkit";
+}
+
+export interface CheckStepResult {
+  name: string;
+  command: string;
+  ok: boolean;
+  code: number;
+  ms: number;
+  output: string;
+  engine: CheckDef["engine"];
+}
+
+export interface SelfCheckReport {
+  id: string;
+  folder: string;
+  session: string | null;
+  at: number;
+  ok: boolean;
+  ms: number;
+  engineNote: string;
+  steps: CheckStepResult[];
+}
+
+export interface SelfCheckState {
+  enabled: Record<string, boolean>;
+  running: Record<string, boolean>;
+  reports: Record<string, SelfCheckReport>;
+}
+
+const LS_ENABLED = "c2-refresh-selfcheck-enabled";
+export const SILENCE_MS = 2000;
+const STEP_TIMEOUT_MS = 120_000;
+const MAX_STEP_OUT = 12 * 1024;
+const MAX_RAW_BUF = 32 * 1024;
+
+function loadEnabled(): Record<string, boolean> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_ENABLED) || "{}");
+    return raw && typeof raw === "object" ? raw as Record<string, boolean> : {};
+  } catch {
+    return {};
+  }
+}
+
+let st: SelfCheckState = { enabled: loadEnabled(), running: {}, reports: {} };
+const subs = new Set<() => void>();
+function emit(save = false) {
+  st = { enabled: { ...st.enabled }, running: { ...st.running }, reports: { ...st.reports } };
+  if (save) {
+    try { localStorage.setItem(LS_ENABLED, JSON.stringify(st.enabled)); } catch { /* */ }
+  }
+  subs.forEach((f) => f());
+}
+
+export const selfCheckSnapshot = () => st;
+export function useSelfCheck() {
+  return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => st);
+}
+export function isSelfCheckEnabled(folder: string): boolean {
+  return !!folder && !!st.enabled[folder];
+}
+export function setSelfCheckEnabled(folder: string, on: boolean) {
+  if (!folder) return;
+  st.enabled[folder] = on;
+  emit(true);
+}
+
+// ---- 检查命令发现（.claude/launch.json → package.json，向上找 monorepo 锁文件） ----
+
+function detectEngine(cmd: string, explicit?: unknown): CheckDef["engine"] {
+  if (explicit === "chromium" || explicit === "webkit") return explicit;
+  if (explicit === "command" || explicit === "unknown") return "unknown";
+  const s = cmd.toLowerCase();
+  if (/--browser[= ]webkit|--project[= ]webkit/.test(s)) return "webkit";
+  if (/--browser[= ]chromium|--project[= ]chromium|--browser[= ]chrome/.test(s)) return "chromium";
+  return "unknown";
+}
+
+export function describeEngine(steps: { engine: CheckDef["engine"] }[]): string {
+  const set = new Set(steps.map((s) => s.engine));
+  if (set.has("chromium") && set.has("webkit")) return "引擎：Chromium + WebKit（Chromium 与 C2 预览的 WebKit 渲染可能有差异）";
+  if (set.has("chromium")) return "引擎：Chromium（和 C2 预览里看到的 WebKit 渲染可能不一样）";
+  if (set.has("webkit")) return "引擎：WebKit（与 C2 预览一致）";
+  return "引擎：未报告（项目命令检查）";
+}
+
+export async function loadChecks(folder: string): Promise<CheckDef[]> {
+  if (!folder) return [];
+  const raw = await readMaybe(joinPath(folder, ".claude/launch.json"));
+  if (raw != null) {
+    try {
+      const j = JSON.parse(stripJsonc(raw));
+      const out: CheckDef[] = [];
+      const arr: unknown[] = Array.isArray(j?.checks) ? j.checks : [];
+      for (let i = 0; i < arr.length; i++) {
+        const it = arr[i];
+        if (typeof it === "string" && it.trim()) {
+          out.push({ name: `检查 ${i + 1}`, command: it.trim(), cwd: folder, source: "launch.json", engine: detectEngine(it) });
+        } else if (it && typeof it === "object") {
+          const c = it as Record<string, unknown>;
+          let cmd = typeof c.command === "string" ? c.command.trim() : "";
+          if (!cmd && typeof c.runtimeExecutable === "string" && c.runtimeExecutable.trim()) {
+            const args = Array.isArray(c.runtimeArgs) ? c.runtimeArgs.map(String) : [];
+            cmd = [c.runtimeExecutable.trim(), ...args].map(shq).join(" ");
+          }
+          if (!cmd) continue;
+          const cwd = typeof c.cwd === "string" && c.cwd.trim() && c.cwd.trim() !== "." ? joinPath(folder, c.cwd.trim()) : folder;
+          out.push({
+            name: typeof c.name === "string" && c.name.trim() ? c.name.trim().slice(0, 40) : `检查 ${out.length + 1}`,
+            command: cmd,
+            cwd,
+            source: "launch.json",
+            engine: detectEngine(cmd, c.engine),
+          });
+        }
+      }
+      if (!out.length && Array.isArray(j?.configurations)) {
+        for (const c of j.configurations as Record<string, unknown>[]) {
+          if (!c || (c.kind !== "check" && c.type !== "check")) continue;
+          if (typeof c.runtimeExecutable !== "string" || !c.runtimeExecutable.trim()) continue;
+          const args = Array.isArray(c.runtimeArgs) ? c.runtimeArgs.map(String) : [];
+          const cmd = [c.runtimeExecutable.trim(), ...args].map(shq).join(" ");
+          const cwd = typeof c.cwd === "string" && c.cwd.trim() && c.cwd.trim() !== "." ? joinPath(folder, c.cwd.trim()) : folder;
+          out.push({
+            name: String(c.name || c.runtimeExecutable).slice(0, 40),
+            command: cmd,
+            cwd,
+            source: "launch.json",
+            engine: detectEngine(cmd, c.engine),
+          });
+        }
+      }
+      if (out.length) return out;
+    } catch { /* launch.json 语法错时退回 package.json */ }
+  }
+
+  const pkgRaw = await readMaybe(joinPath(folder, "package.json"));
+  if (pkgRaw == null) return [];
+  let scripts: Record<string, string> = {};
+  try { scripts = JSON.parse(pkgRaw)?.scripts || {}; } catch { return []; }
+  const pm = await detectPackageManager(folder);
+  const run = (s: string) => (pm === "pnpm" ? `pnpm ${s}` : pm === "yarn" ? `yarn ${s}` : pm === "bun" ? `bun run ${s}` : `npm run ${s}`);
+  const out: CheckDef[] = [];
+  for (const s of ["typecheck", "lint", "test"]) {
+    const sc = scripts[s];
+    if (typeof sc !== "string" || !sc.trim()) continue;
+    if (s === "test" && /no test specified/i.test(sc)) continue;
+    out.push({ name: s, command: run(s), cwd: folder, source: "package.json", engine: detectEngine(sc) });
+  }
+  return out;
+}
+
+// ---- 单步执行（优先原生 PTY，只缓存目标 PTY 且实时滚动截断；超时杀进程组） ----
+
+interface RollingBuf { dec: TextDecoder; text: string }
+
+function appendRolling(map: Map<number, RollingBuf>, id: number, b64: string) {
+  let b = map.get(id);
+  if (!b) map.set(id, (b = { dec: new TextDecoder(), text: "" }));
+  b.text += b.dec.decode(native.b64ToBytes(b64), { stream: true });
+  if (b.text.length > MAX_RAW_BUF) b.text = b.text.slice(-MAX_RAW_BUF);
+}
+
+async function runCmdPty(command: string, cwd: string, timeoutMs = STEP_TIMEOUT_MS): Promise<{ code: number; output: string }> {
+  const bufs = new Map<number, RollingBuf>();
+  const exits = new Map<number, number>();
+  let want = -1;
+  let done: ((v: { code: number; output: string }) => void) | null = null;
+  let timer = 0;
+
+  const readOut = (id: number) => {
+    const b = bufs.get(id);
+    const raw = b ? b.text + b.dec.decode() : "";
+    const cleaned = stripAnsi(raw.replace(/\r\n/g, "\n")).trim();
+    return cleaned.length > MAX_STEP_OUT ? cleaned.slice(-MAX_STEP_OUT) : cleaned;
+  };
+  const finish = () => {
+    if (!done || want < 0 || !exits.has(want)) return;
+    if (timer) { clearTimeout(timer); timer = 0; }
+    done({ code: exits.get(want)!, output: readOut(want) });
+    done = null;
+  };
+  const offData = native.on("pty.data", (ev) => {
+    if (want >= 0 && ev.id !== want) return;
+    appendRolling(bufs, ev.id, ev.b64);
+  });
+  const offExit = native.on("pty.exit", (ev) => {
+    if (want >= 0 && ev.id !== want) return;
+    exits.set(ev.id, ev.code);
+    finish();
+  });
+  try {
+    const r = await native.call<{ id: number }>("pty.open", {
+      // Windows：整条命令放进环境变量让 cmd 自己展开，引号就不会被多转义一层；用 cmd 是因为 npm / pnpm 都是 .cmd
+      ...(IS_WIN
+        ? { argv: ["cmd.exe", "/d", "/c", "%C2_CHECK_CMD%"], env: { C2_CHECK_CMD: command } }
+        : { argv: ["/bin/zsh", "-f", "-l", "-c", command] }),
+      cwd,
+      rows: 40,
+      cols: 160,
+    });
+    want = r.id;
+    // 清掉 pty.open 期间可能收到的其它 PTY 缓存
+    for (const k of [...bufs.keys()]) if (k !== want) bufs.delete(k);
+    return await new Promise((resolve) => {
+      done = resolve;
+      finish();
+      if (!done) return;
+      timer = window.setTimeout(() => {
+        if (!done) return;
+        done = null;
+        // c2native.m 的 pty.kill 会向整个进程组 -pid 发 SIGKILL
+        void native.call("pty.kill", { id: r.id, sig: 9 }).catch(() => {});
+        const out = readOut(r.id);
+        resolve({ code: 124, output: (out ? `${out}\n[检查超时]` : "[检查超时]").slice(-MAX_STEP_OUT) });
+      }, timeoutMs);
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+    offData();
+    offExit();
+  }
+}
+
+async function execStep(def: CheckDef, folder: string): Promise<CheckStepResult> {
+  const cwd = def.cwd || folder;
+  const t0 = performance.now();
+  let code = -1;
+  let output = "";
+  try {
+    if (await native.has("pty.open")) {
+      const r = await runCmdPty(def.command, cwd);
+      code = r.code;
+      output = r.output;
+    } else {
+      const r = await transport.invoke<{ code: number | null; out: string }>("run_shell", { root: cwd, command: def.command }, STEP_TIMEOUT_MS);
+      code = r?.code ?? -1;
+      output = stripAnsi(String(r?.out || "")).trim().slice(-MAX_STEP_OUT);
+    }
+  } catch (e) {
+    code = -1;
+    output = `启动检查失败：${e instanceof Error ? e.message : String(e)}`;
+  }
+  return { name: def.name, command: def.command, ok: code === 0, code, ms: Math.round(performance.now() - t0), output, engine: def.engine };
+}
+
+export function formatReportForChat(r: SelfCheckReport): string {
+  const head = r.ok
+    ? `改后自检通过（${r.steps.length} 项，${r.ms} ms）· ${r.engineNote}`
+    : `改后自检失败（${r.steps.filter((s) => !s.ok).length}/${r.steps.length} 项未通过，${r.ms} ms）· ${r.engineNote}`;
+  const lines = [head];
+  for (const s of r.steps) {
+    lines.push(`${s.ok ? "✓" : "✗"} ${s.name}（\`${s.command}\`，退出码 ${s.code}，${s.ms} ms）`);
+    if (!s.ok && s.output) {
+      const tail = s.output.length > 1500 ? "…\n" + s.output.slice(-1500) : s.output;
+      lines.push("```text\n" + tail + "\n```");
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatFailurePrompt(r: SelfCheckReport): string {
+  const failed = r.steps.filter((s) => !s.ok);
+  const body = failed.map((s) => `步骤「${s.name}」（${s.command}，退出码 ${s.code}）：\n\`\`\`\n${s.output.slice(-2000)}\n\`\`\``).join("\n\n");
+  return `改后自检失败（${r.engineNote}），请根据下面输出定位并修复：\n\n${body}`;
+}
+
+let seq = 0;
+const rerunQueued = new Map<string, Array<{ session: string | null; postToChat: boolean }>>();
+
+/** 立即跑一次项目的自检，锁在 loadChecks 之前同步占用；报告按 targetSession 投递绝不串会话。 */
+export async function runSelfCheck(
+  folder: string,
+  opts: { session?: string | null; postToChat?: boolean; defs?: CheckDef[] } = {},
+): Promise<SelfCheckReport | null> {
+  if (!folder) return null;
+  const targetSession = opts.session !== undefined ? opts.session : (useC2.getState().current ?? null);
+  const postToChat = opts.postToChat !== false;
+
+  if (st.running[folder]) {
+    let q = rerunQueued.get(folder);
+    if (!q) rerunQueued.set(folder, (q = []));
+    const idx = q.findIndex((x) => x.session === targetSession);
+    if (idx >= 0) q[idx] = { session: targetSession, postToChat: q[idx].postToChat || postToChat };
+    else q.push({ session: targetSession, postToChat });
+    return null;
+  }
+  // 同步占锁（在任何 await 之前），防止并发调用同时穿过检查
+  st.running[folder] = true;
+  emit();
+
+  let report: SelfCheckReport | null = null;
+  try {
+    const defs = opts.defs ?? (await loadChecks(folder));
+    if (defs.length) {
+      const t0 = performance.now();
+      const steps: CheckStepResult[] = [];
+      for (const def of defs) {
+        steps.push(await execStep(def, folder));
+      }
+      report = {
+        id: `sc${Date.now().toString(36)}${++seq}`,
+        folder,
+        session: targetSession,
+        at: Date.now(),
+        ok: steps.every((s) => s.ok),
+        ms: Math.round(performance.now() - t0),
+        engineNote: describeEngine(steps),
+        steps,
+      };
+      st.reports[folder] = report;
+    }
+  } finally {
+    st.running[folder] = false;
+    emit();
+    const q = rerunQueued.get(folder);
+    const next = q?.shift();
+    if (q && !q.length) rerunQueued.delete(folder);
+    if (next) {
+      queueMicrotask(() => { void runSelfCheck(folder, { session: next.session, postToChat: next.postToChat }); });
+    }
+  }
+
+  if (report && postToChat) {
+    useC2.getState().localNoteFor(targetSession, formatReportForChat(report), report.ok ? undefined : "err");
+  }
+  return report;
+}
+
+// ---- 自动触发器：按「项目 + 会话」独立维护基线与计时器 ----
+
+interface WatchEntry {
+  baselineMs: number;
+  running: boolean;
+  armed: boolean;
+  scheduledForMs: number;
+  timer: number;
+}
+
+let watcherUnsub: (() => void) | null = null;
+const entries = new Map<string, WatchEntry>();
+
+const watchKey = (folder: string, session: string | null) => `${folder}::${session || "__new__"}`;
+
+function latestChangeMs(folder: string, session: string | null): number {
+  const acts = useC2.getState().activities;
+  let max = 0;
+  for (const a of acts) {
+    if (!isChangeRecord(a) || a.ok === false || a.undone) continue;
+    if (a.root && a.root !== folder) continue;
+    if (session && a.conv && a.conv !== session) continue;
+    if (a.at > max) max = a.at;
+  }
+  return max;
+}
+
+function clearEntryTimer(e: WatchEntry) {
+  if (e.timer) { clearTimeout(e.timer); e.timer = 0; }
+  e.scheduledForMs = 0;
+}
+
+function scheduleEntry(folder: string, session: string | null, e: WatchEntry, latest: number, silenceMs: number) {
+  // 关键：若已经在计时，只有出现比已排期更新的改动才重置计时器；无关刷新或撤销导致时间戳回退都不重置
+  if (e.timer && latest <= e.scheduledForMs) return;
+  clearEntryTimer(e);
+  e.scheduledForMs = latest;
+  e.timer = window.setTimeout(() => {
+    e.timer = 0;
+    const targetMs = e.scheduledForMs;
+    e.scheduledForMs = 0;
+    if (!isSelfCheckEnabled(folder)) return;
+    const s = useC2.getState();
+    const curRun = !!(session && s.sessions.find((c) => c.id === session)?.running);
+    if (curRun) return;
+    const nowLatest = latestChangeMs(folder, session);
+    if (nowLatest <= e.baselineMs) return;
+    if (nowLatest > targetMs) {
+      scheduleEntry(folder, session, e, nowLatest, silenceMs);
+      return;
+    }
+    e.baselineMs = nowLatest;
+    e.armed = false;
+    void runSelfCheck(folder, { session, postToChat: true });
+  }, silenceMs);
+}
+
+/** 挂到全局 store 上，按规则自动触发改后自检（幂等）。 */
+export function startSelfCheckWatcher(silenceMs = SILENCE_MS): () => void {
+  if (watcherUnsub) return watcherUnsub;
+
+  const ensureEntry = (folder: string, session: string | null, isRunning: boolean): WatchEntry => {
+    const k = watchKey(folder, session);
+    let e = entries.get(k);
+    if (!e) {
+      // 首次看到某个「项目 + 会话」（如打开历史会话或刚切过来）：只建基线，绝不因历史活动误触发
+      e = { baselineMs: latestChangeMs(folder, session), running: isRunning, armed: false, scheduledForMs: 0, timer: 0 };
+      entries.set(k, e);
+    }
+    return e;
+  };
+
+  // 初始化当前会话基线
+  const init = useC2.getState();
+  const initFolder = folderOf(init);
+  if (initFolder) {
+    const curRun = !!(init.current && init.sessions.find((c) => c.id === init.current)?.running);
+    ensureEntry(initFolder, init.current, curRun);
+  }
+
+  watcherUnsub = useC2.subscribe((s, prev) => {
+    if (s.activities === prev.activities && s.current === prev.current && s.sessions === prev.sessions) return;
+    const folder = folderOf(s);
+    if (!folder) return;
+    const session = s.current;
+    const isRunning = !!(session && s.sessions.find((c) => c.id === session)?.running);
+    const k = watchKey(folder, session);
+    const isFirstSeen = !entries.has(k);
+    const e = ensureEntry(folder, session, isRunning);
+    if (isFirstSeen) return;
+
+    const prevRunning = e.running;
+    e.running = isRunning;
+    const latest = latestChangeMs(folder, session);
+
+    if (!isSelfCheckEnabled(folder)) {
+      clearEntryTimer(e);
+      // 开关关闭期间发生的改动推进基线，避免之后一开开关就误跑旧改动
+      if (latest > e.baselineMs) e.baselineMs = latest;
+      e.armed = false;
+      return;
+    }
+
+    if (isRunning) {
+      clearEntryTimer(e);
+      if (latest > e.baselineMs) e.armed = true;
+      return;
+    }
+
+    if (latest <= e.baselineMs) {
+      clearEntryTimer(e);
+      e.armed = false;
+      return;
+    }
+
+    // 回答刚结束，或已处于 armed / 计时状态又出现比上次更新的文件改动
+    if (prevRunning || e.armed || (e.timer && latest > e.scheduledForMs)) {
+      e.armed = true;
+      scheduleEntry(folder, session, e, latest, silenceMs);
+    }
+  });
+  return watcherUnsub;
+}
+
+export function stopSelfCheckWatcher() {
+  watcherUnsub?.();
+  watcherUnsub = null;
+  for (const e of entries.values()) clearEntryTimer(e);
+  entries.clear();
+  rerunQueued.clear();
+}

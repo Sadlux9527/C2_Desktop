@@ -1,0 +1,1001 @@
+// 浮动输入框：自动增高、Enter 发送 / Shift+Enter 换行、Esc 停止、↑↓ 翻历史、Ctrl+R 搜历史、粘贴或拖入图片；
+// 弹出补全：开头的 / 是命令（内置 + 项目命令 + 技能），@ 是项目文件，; 是片段；开头的 ! 在项目文件夹跑命令。
+// 底栏：项目文件夹（只对新对话）、模型、思考强度、计划模式、发送 / 停止。吉祥物站在上沿。
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { isEmbedded, transport } from "../bridge";
+import { CODE_REVIEW_PROMPT } from "../devflow";
+import { clearGoal, fmtSince, runGoal, useGoal } from "../goal";
+import { cloudOn, convCloud, folderOf, useC2 } from "../store";
+import { addUpload, clearScope, dropUpload, retryUpload, scopeUploads, uploadsState, useUploads, type Upload } from "../cloud/upload";
+import { FILES_MARK, sz } from "../cloud/steps";
+import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
+import { Mascot, useAttentionPrefs } from "./Mascot";
+import { ask, askText } from "./ui";
+import { armFlight, disarmFlight } from "../send-flight";
+import { attachCaret } from "../caret";
+import { ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
+import * as native from "../native";
+import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, parseSpec, renderPages, slideImages, unsupportedHint, type Att } from "../attach/extract";
+import { IS_WIN, baseName, keys } from "../paths";
+import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
+import { AttachCard, PickedCard, SentAttachments, fmtChars, pptxImageCount, stopOcr } from "./Attach";
+import { useProjectCards } from "../project/cards";
+import { buildPickBlock, clearPickedCards, pickScopeKey, removePickedCard, updatePickedCard, usePickedCards } from "../pick";
+import type { RestoreJournal, SnapshotRecord } from "../rewind";
+
+let rewindModP: Promise<typeof import("../rewind")> | null = null;
+const loadRewind = () => (rewindModP ??= import("../rewind"));
+
+/** 这份附件勾了附图时要占几张图片名额。 */
+const imagesWanted = (x: Att) => {
+  if (!x.withImages) return 0;
+  const sel = parseSpec(x.pageSpec ?? "", x.pageCount ?? 0) ?? [];
+  return x.kind === "pptx" ? pptxImageCount(x, sel) : sel.length;
+};
+const dropData = (id: string) => { books.delete(id); decks.delete(id); };
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const base = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+const HIST_KEY = "c2-refresh-history";
+const HIST_MAX = 300;
+const fmtTok = (n: number) => (n >= 1_000_000 ? (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n));
+const UP_HELD = "有文件没传上去，消息还没发送。点文件上的「重试」，或去掉它，再发送。";
+
+/** 一个正在传到云端容器的文件：名字、进度，没传上去时可以重试，× 去掉。 */
+function UploadChip({ u }: { u: Upload }) {
+  const pct = u.size ? Math.floor((u.sent / u.size) * 100) : 0;
+  return (
+    <div className={"upchip" + (u.state === "error" ? " is-err" : u.state === "done" ? " is-done" : "")} data-up={u.state}
+      title={u.state === "error" ? u.error : u.state === "done" ? u.remote : u.path || u.name}>
+      <svg className="upchip-ic" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true"><path d="M9.5 2H4.5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5z M9.5 2v3h3" /></svg>
+      <span className="upchip-name">{u.name}</span>
+      <span className="upchip-st" role="status">
+        {u.state === "done" ? `${sz(u.size)} ✓` : u.state === "error" ? "没传上去" : u.state === "waiting" ? "等待中" : `${pct}% · ${sz(u.size)}`}
+      </span>
+      {u.state === "sending" && <progress className="upchip-bar" max={100} value={pct} aria-label={`${u.name} 上传进度`} />}
+      {u.state === "error" && <button type="button" className="upchip-retry" onClick={() => retryUpload(u.id)}>重试</button>}
+      <button type="button" className="upchip-x" aria-label={`去掉 ${u.name}`} onClick={() => dropUpload(u.id)}>×</button>
+    </div>
+  );
+}
+
+const fmtSec = (ms: number) => (ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`);
+
+/** 新界面自己处理的命令；其余（/compact 和项目命令）交给 Claude Code。 */
+const SLASH: [string, string][] = [
+  ["/compact", "压缩上下文：把前面的对话浓缩成摘要，省 token"],
+  ["/clear", "新对话"], ["/new", "新对话"],
+  ["/context", "上下文用量"],
+  ["/plan", "切换计划模式（先出方案、确认后再动手）"],
+  ["/model", "切换模型：/model opus | sonnet | haiku | fable | default"],
+  ["/mcp", "打开 MCP 扩展设置与状态"],
+  ["/memory", "编辑长期指令（全局 CLAUDE.md）"],
+  ["/cost", "查看账号与用量统计"],
+  ["/settings", keys("打开设置中心（Cmd+,）")],
+  ["/code-review", "审查当前项目最近改动并生成可跳转审查卡片"],
+  ["/goal", "定一个完成条件，Claude 一直干到满足为止：/goal <条件> · /goal 看状态 · /goal clear 取消（同一时间只跑一个）"],
+  ["/btw", keys("旁路提问（Cmd+;）：带当前摘要开临时会话问一句")],
+  ["/ref", "引用其他对话记录或跨会话发消息"],
+  ["/help", "命令和快捷键"],
+];
+/** 只有 C2 Cloud 才有的命令 */
+const CLOUD_SLASH: [string, string][] = [["/handoff", "接力：写一份交接摘要，带着它开新对话"]];
+const slashFor = (cloud: boolean) => (cloud ? [...CLOUD_SLASH, ...SLASH] : SLASH);
+const helpFor = (cloud: boolean) => slashFor(cloud).map(([c, d]) => `${c}  ${d}`).join("\n") +
+  "\n\n! 开头：在项目文件夹里跑命令，输出附在下一条消息里\n@ 文件名：提到项目里的文件\n; 片段名：插入 C2 设置里的片段\n↑↓ 翻历史 · Ctrl+R 搜历史 · Shift+Tab 计划模式 · Esc 停止";
+
+type Img = { media_type: string; data: string; url: string };
+type Opt = { v: string | null; n: string; d: string };
+type Pop = { kind: "slash" | "at" | "snip" | "hist"; start: number; word: string; items: Opt[]; idx: number };
+
+function ctxNote(n: number, compactedFrom: number | null) {
+  const k0 = (x: number) => (x >= 1_000_000 ? (x / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M" : Math.round(x / 1000) + "k");
+  if (compactedFrom !== null) return `上下文刚压缩过（压缩前约 ${k0(compactedFrom)}）。压缩后的用量要等这一轮结束、或下一条消息回完才报上来。`;
+  if (!n) return "这段对话还没有用量数据，发一条消息后再看。";
+  const w = n > 200_000 ? 1_000_000 : 200_000;
+  const k = (x: number) => (x >= 1_000_000 ? (x / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M" : Math.round(x / 1000) + "k");
+  return `上下文约 ${k(n)}，占窗口 ${k(w)} 的 ${Math.min(100, Math.round((100 * n) / w))}%。快满时 Claude Code 会自动压缩；想早点省 token，可以先用 /compact。`;
+}
+
+/** 光标所在的词：开头的 /（后面没有别的内容）、@、;（有片段时）。 */
+function wordAt(v: string, at: number, snippets: boolean): { start: number; w: string; kind: Pop["kind"] } | null {
+  const start = Math.max(v.lastIndexOf(" ", at - 1), v.lastIndexOf("\n", at - 1)) + 1;
+  const w = v.slice(start, at);
+  if (w.startsWith("@")) return { start, w, kind: "at" };
+  if (w.startsWith(";") && snippets) return { start, w, kind: "snip" };
+  if (start === 0 && w.startsWith("/") && !v.slice(at).trim()) return { start, w, kind: "slash" };
+  return null;
+}
+
+export function Composer({ home }: { home?: boolean }) {
+  const s = useC2(useShallow((s) => ({
+    current: s.current, model: s.model, effort: s.effort, folder: s.folder, prefs: s.prefs, planBy: s.planBy, conn: s.conn,
+    running: !!s.sessions.find((c) => c.id === s.current)?.running, todos: s.todos, consents: s.consents.length,
+    rewind: s.rewind, shell: s.shell, context: s.context, compactedFrom: s.compactedFrom, stats: s.stats, where: folderOf(s),
+    draftInsert: s.draftInsert,
+    refining: s.refining, refineResult: s.refineResult,
+  })));
+  const {
+    send, stop, setPick, togglePlan, localNote, runShell, dropShell, cancelRewind, changesSince, restoreSince,
+    refineDraft, clearRefine, createWorktree, addAllowedFolder,
+  } = useC2.getState();
+  const [text, setText] = useState("");
+  const [refineUndo, setRefineUndo] = useState<string | null>(null);
+  const attn = useAttentionPrefs();
+  // 按「账号 + 会话」隔离待发附件、图片与回退带回卡片，避免在 A 拖入附件未发、切到已有会话 B 后误带过去
+  const draftScope = `${s.prefs.active || ""}::${s.current || "__new__"}`;
+  const draftScopeRef = useRef(draftScope); draftScopeRef.current = draftScope;
+  type DraftBucket = { imgs: Img[]; atts: Att[]; carried: SentAttachment[] };
+  const EMPTY_BUCKET: DraftBucket = useRef<DraftBucket>({ imgs: [], atts: [], carried: [] }).current;
+  const [drafts, setDrafts] = useState<Record<string, DraftBucket>>({});
+  const draftsRef = useRef(drafts); draftsRef.current = drafts;
+  const curDraft = drafts[draftScope] ?? EMPTY_BUCKET;
+  const imgs = curDraft.imgs;
+  const atts = curDraft.atts;
+  const carried = curDraft.carried;
+  const patchBucket = (scope: string, fn: (b: DraftBucket) => DraftBucket) => {
+    setDrafts((prev) => {
+      const cur = prev[scope] ?? { imgs: [], atts: [], carried: [] };
+      const next = fn(cur);
+      const out = { ...prev, [scope]: next };
+      draftsRef.current = out;
+      return out;
+    });
+  };
+  const setImgsFor = (scope: string, u: Img[] | ((arr: Img[]) => Img[])) =>
+    patchBucket(scope, (b) => ({ ...b, imgs: typeof u === "function" ? u(b.imgs) : u }));
+  const setAttsFor = (scope: string, u: Att[] | ((arr: Att[]) => Att[])) =>
+    patchBucket(scope, (b) => ({ ...b, atts: typeof u === "function" ? u(b.atts) : u }));
+  const setCarriedFor = (scope: string, u: SentAttachment[] | ((arr: SentAttachment[]) => SentAttachment[])) =>
+    patchBucket(scope, (b) => ({ ...b, carried: typeof u === "function" ? u(b.carried) : u }));
+  const setImgs = (u: Img[] | ((arr: Img[]) => Img[])) => setImgsFor(draftScopeRef.current, u);
+  const setAtts = (u: Att[] | ((arr: Att[]) => Att[])) => setAttsFor(draftScopeRef.current, u);
+  const setCarried = (u: SentAttachment[] | ((arr: SentAttachment[]) => SentAttachment[])) => setCarriedFor(draftScopeRef.current, u);
+  const pickScope = pickScopeKey(s.prefs.active, s.where, s.current);
+  const picked = usePickedCards(pickScope);
+  const hasAtt = atts.length > 0 || carried.length > 0 || picked.length > 0;
+  // C2 Cloud：云端对话的文件先传到容器，消息里写它在哪；传完才发
+  const cloudAcct = useC2(cloudOn);
+  const cloudConv = useC2(convCloud);
+  const ups = useUploads(useShallow((st) => scopeUploads(st.list, draftScope)));
+  const upState = uploadsState(ups);
+  const holdFor = useRef<string | null>(null); // 点了发送但文件还没传完：传完自动发
+  // 项目卡片：新对话带上约定和决定，打字时检索固定资料（阶段 3）
+  const pc = useProjectCards(s.where, !s.current && !s.rewind, text);
+  const projBlocks = pc.cards.map((c) => ({ text: c.raw }));
+  const [drop, setDrop] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [rwSnap, setRwSnap] = useState<{ rec: SnapshotRecord; skipSummary: string } | null>(null);
+  const [rwInterrupted, setRwInterrupted] = useState<RestoreJournal | null>(null);
+  const [rwBusy, setRwBusy] = useState(false);
+  // 发出去到清空之间：草稿已经交给飞行替身，输入框里那份字先藏起来
+  const [launching, setLaunching] = useState(false);
+  const [pop, setPop] = useState<Pop | null>(null);
+  const [restoreFiles, setRestoreFiles] = useState(false);
+  const goal = useGoal((g) => g.goal);
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => {
+    if (!goal) return;
+    setClock(Date.now());
+    const t = setInterval(() => setClock(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, [goal]);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const hist = useRef<string[]>((() => { try { return JSON.parse(localStorage.getItem(HIST_KEY) || "[]"); } catch { return []; } })());
+  const histAt = useRef(-1);
+  const histDraft = useRef("");
+  const histBefore = useRef("");
+  const caret = useRef<number | [number, number] | null>(null); // 下一次渲染后把光标或选区放到这里
+  const popSeq = useRef(0);
+  const plan = !!s.planBy[s.current || ""];
+  const bang = text.startsWith("!") && !imgs.length && !hasAtt && !ups.length;
+
+  useEffect(() => { const el = ta.current; if (!el) return; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 260) + "px"; }, [text]);
+  useEffect(() => { ta.current?.focus(); }, [s.current]);
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (el && caret.current != null) {
+      if (Array.isArray(caret.current)) el.setSelectionRange(caret.current[0], caret.current[1]);
+      else el.selectionStart = el.selectionEnd = caret.current;
+      caret.current = null;
+    }
+    drawn.current?.queue();
+  }, [text, s.current]);
+  // 画出来的光标（换位置时滑过去）
+  const drawn = useRef<ReturnType<typeof attachCaret> | null>(null);
+  useEffect(() => {
+    const el = ta.current; if (!el) return;
+    const c = attachCaret(el); drawn.current = c;
+    return () => { c.dispose(); drawn.current = null; };
+  }, []);
+  // 点了「从这里重来」：把那条消息放进输入框，并重置恢复文件勾选 + 查找该轮对应的工作区快照
+  // 带附件的消息：附件块变回卡片，输入框里只放打的字
+  useEffect(() => {
+    if (!s.rewind) { setRwSnap(null); setRwInterrupted(null); return; }
+    setRestoreFiles(false);
+    const sp = splitMessage(s.rewind.text);
+    setCarried(sp.attachments); put([sp.rest, sp.tail].filter(Boolean).join("\n\n")); ta.current?.focus();
+    let dead = false;
+    const dir = s.where;
+    if (dir) {
+      const rw = s.rewind;
+      void loadRewind().then((m) => {
+        if (dead) return;
+        m.findSnapshotForRewind(dir, rw.session, rw.atMs, rw.at)
+          .then((snap) => { if (!dead) setRwSnap(snap ? { rec: snap, skipSummary: m.formatSnapshotSkipSummary(snap) } : null); })
+          .catch(() => { if (!dead) setRwSnap(null); });
+        m.readInterruptedRestore(dir)
+          .then((j) => { if (!dead) setRwInterrupted(j); })
+          .catch(() => { if (!dead) setRwInterrupted(null); });
+      });
+    } else {
+      setRwSnap(null);
+      setRwInterrupted(null);
+    }
+    return () => { dead = true; };
+  }, [s.rewind?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 放进来的字的说明：字清掉（发出）或换了对话就没了
+  const [tip, setTip] = useState<{ scope: string; text: string } | null>(null);
+  useEffect(() => { if (!text.trim()) setTip(null); }, [text]);
+  // 从右侧文件面板点「加到输入框（@路径）」时插入到光标处
+  useEffect(() => {
+    if (!s.draftInsert) return;
+    const { text: ins, lost, note, replace, select } = s.draftInsert;
+    useC2.setState({ draftInsert: null }); // 用过就清：之后新挂上的输入框不会再放一遍
+    if (note) setTip({ scope: draftScope, text: note });
+    if (lost) {
+      const busy = !!text.trim();
+      if (!busy) put(ins);
+      localNote(busy ? `${lost}，请再发一次：\n${ins}` : `${lost}，文字已放回输入框，请再发一次。`, "err");
+      return;
+    }
+    const el = ta.current;
+    if (replace) {
+      put(ins, select ?? ins.length);
+      el?.focus();
+      return;
+    }
+    const pos = el ? el.selectionStart : text.length;
+    const end = el ? el.selectionEnd : text.length;
+    const next = text.slice(0, pos) + ins + text.slice(end);
+    put(next, pos + ins.length);
+    el?.focus();
+  }, [s.draftInsert?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 内嵌在 C2.app 里时，Tauri 默认原生拖放会拦截 HTML5 onDrop，改为听 tauri://drag-drop + read_attachment
+  useEffect(() => {
+    if (!isEmbedded) return;
+    const offEnter = transport.on("tauri://drag-enter", () => setDrop(true));
+    const offLeave = transport.on("tauri://drag-leave", () => setDrop(false));
+    const offDrop = transport.on("tauri://drag-drop", async (p: any) => {
+      setDrop(false);
+      const paths: string[] = Array.isArray(p?.paths) ? p.paths : [];
+      addPaths(paths);
+    });
+    return () => { offEnter(); offLeave(); offDrop(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const put = (v: string, at: number | [number, number] = v.length) => { caret.current = at; setText(v); };
+
+  // ---- 文件附件 ----
+  const updateAtt = (id: string) => (fn: (a: Att) => Att) => setAtts((arr) => arr.map((x) => (x.id === id ? fn(x) : x)));
+  const removeAtt = (id: string) => { stopOcr(id); dropData(id); setAtts((arr) => arr.filter((x) => x.id !== id)); };
+  const startAtt = (a: Att, src: { path?: string; file?: File }, scope = draftScopeRef.current) => {
+    const curAtts = draftsRef.current[scope]?.atts ?? [];
+    if (a.path && curAtts.some((x) => x.path === a.path)) return; // 同一个文件不重复加
+    setAttsFor(scope, (arr) => [...arr, a]);
+    extract(a, src).then((done) => setAttsFor(scope, (arr) => arr.map((x) => (x.id === a.id ? { ...done, pageSpec: x.pageSpec ?? done.pageSpec } : x))));
+  };
+  const addImagePath = async (filePath: string, scope = draftScopeRef.current) => {
+    try {
+      const a = await transport.invoke<{ media_type: string; data: string }>("read_attachment", { path: filePath });
+      if (a?.media_type && a?.data && IMAGE_TYPES.includes(a.media_type)) {
+        setImgsFor(scope, (arr) => (arr.length >= IMAGE_LIMIT ? arr : [...arr, { media_type: a.media_type, data: a.data, url: `data:${a.media_type};base64,${a.data}` }]));
+      }
+    } catch {
+      // 云端对话：读不了的图片（太大）当文件传上去
+      if (convCloud(useC2.getState())) { void addUpload(scope, { path: filePath }); return; }
+      localNote(`${baseName(filePath)}：图片读不了（可能超过 5 MB）。`);
+    }
+  };
+  /** 拖进来或「+」选的本机路径：图片照旧做缩略图，文档和表格做成附件卡，其余说明原因。 */
+  const addPaths = async (paths: string[]) => {
+    const scope = draftScopeRef.current;
+    const cloud = convCloud(useC2.getState());
+    for (const p of paths) {
+      const name = baseName(p), k = kindOf(name);
+      // 云端对话：图片满了以后和别的文件都传到容器（不在这里抽文字），消息里写它在哪
+      if (cloud && (k !== "image" || (draftsRef.current[scope]?.imgs.length ?? 0) >= IMAGE_LIMIT)) { void addUpload(scope, { path: p }); continue; }
+      if (k === "image") { void addImagePath(p, scope); continue; }
+      let size = 0;
+      try {
+        const st = await native.stat(p);
+        if (st.type === "dir") { localNote(`${name}：文件夹不能直接附上，请选里面的文件。`); continue; }
+        size = st.size ?? 0;
+      } catch { /* 读不到信息交给 extract 报错 */ }
+      if (!k) { localNote(unsupportedHint(name)); continue; }
+      startAtt({ id: newId(), name, path: p, kind: k, size, status: "reading", notes: [] }, { path: p }, scope);
+    }
+  };
+  const pickFiles = async () => {
+    try {
+      const r = await native.call<{ paths?: string[]; cancelled?: boolean }>("dlg.open", { multiple: true, title: "选择要附上的文件" }, 600_000);
+      if (r.paths?.length) addPaths(r.paths);
+    } catch (e) {
+      // 没有原生通道（浏览器里开发）时退回网页的文件选择
+      if (e instanceof native.NativeError && /不可用/.test(e.message)) fileInput.current?.click();
+      else localNote("打不开选文件窗口：" + (e instanceof Error ? e.message : String(e)));
+    }
+  };
+
+  const addFile = (f: File) => {
+    const scope = draftScopeRef.current;
+    const k = kindOf(f.name);
+    if (convCloud(useC2.getState())) {
+      const img = IMAGE_TYPES.includes(f.type) && f.size <= 5 * 1024 * 1024 && (draftsRef.current[scope]?.imgs.length ?? 0) < IMAGE_LIMIT;
+      if (!img) { void addUpload(scope, { file: f }); return; }
+    }
+    if (k && k !== "image") { startAtt({ id: newId(), name: f.name, kind: k, size: f.size, status: "reading", notes: [] }, { file: f }, scope); return; }
+    if (!k && !IMAGE_TYPES.includes(f.type)) { localNote(unsupportedHint(f.name)); return; }
+    if (!IMAGE_TYPES.includes(f.type) || f.size > 5 * 1024 * 1024) return;
+    const r = new FileReader();
+    r.onload = () => { const url = String(r.result); setImgsFor(scope, (a) => (a.length >= 6 ? a : [...a, { media_type: f.type, data: url.slice(url.indexOf(",") + 1), url }])); };
+    r.readAsDataURL(f);
+  };
+
+  const remember = (t: string) => {
+    if (!t) return;
+    hist.current = [...hist.current.filter((h) => h !== t), t].slice(-HIST_MAX);
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(hist.current)); } catch { /* 存不下就算了 */ }
+    histAt.current = -1;
+  };
+
+  // ---- 弹出补全 ----
+  const refresh = async (v: string, at: number) => {
+    const pw = wordAt(v, at, s.prefs.snippets.length > 0);
+    const seq = ++popSeq.current;
+    if (!pw) { setPop((p) => (p?.kind === "hist" ? p : null)); return; }
+    let items: Opt[] = [];
+    if (pw.kind === "slash") {
+      const q = pw.w.toLowerCase();
+      items = slashFor(cloudAcct).filter(([c]) => c.startsWith(q)).map(([c, d]) => ({ v: c + " ", n: c, d }));
+      const own = await customCommands(s.where);
+      if (seq !== popSeq.current) return;
+      items = items.concat(own.filter((c) => ("/" + c.name).toLowerCase().startsWith(q))
+        .map((c) => ({ v: "/" + c.name + " ", n: "/" + c.name, d: (c.kind === "skill" ? "技能" : "项目命令") + (c.desc ? " · " + c.desc : "") })));
+    } else if (pw.kind === "snip") {
+      const q = pw.w.slice(1).toLowerCase();
+      items = s.prefs.snippets.filter((sn) => sn.n.toLowerCase().includes(q)).slice(0, 12)
+        .map((sn) => ({ v: sn.v, n: sn.n, d: sn.v.replace(/\s+/g, " ").slice(0, 60) }));
+    } else {
+      if (!s.where) { setPop(null); return; }
+      const q = pw.w.slice(1);
+      const files = await crawl(s.where);
+      if (seq !== popSeq.current) return;
+      items = matchFiles(files, q).map((p) => ({ v: "@" + p + " ", n: p.split("/").pop()!, d: p }));
+      if (!items.length && q) items = [{ v: null, n: "文件夹里没有匹配的文件", d: "" }];
+    }
+    setPop(items.length ? { kind: pw.kind, start: pw.start, word: pw.w, items, idx: 0 } : null);
+  };
+
+  const histItems = (q: string) => {
+    q = q.trim().toLowerCase();
+    const seen = new Set<string>();
+    return hist.current.slice().reverse().filter((h) => !seen.has(h) && (seen.add(h), !q || h.toLowerCase().includes(q))).slice(0, 12)
+      .map((h) => ({ v: h, n: h.replace(/\s+/g, " ").slice(0, 120), d: "" }));
+  };
+  const openHist = (q: string, idx = 0) => setPop({ kind: "hist", start: 0, word: "", items: histItems(q), idx });
+
+  const pick = (i: number) => {
+    const p = pop; setPop(null);
+    if (!p) return;
+    const it = p.items[i];
+    if (p.kind === "hist") { put(it ? it.v! : histBefore.current); return; }
+    if (!it || it.v == null) return;
+    const el = ta.current!;
+    const end = el.selectionStart;
+    put(text.slice(0, p.start) + it.v + text.slice(end), p.start + it.v.length);
+  };
+
+  // ---- 发送 ----
+  /** 文件还在传：记下来传完再发；有没传上去的：不发。返回 true 就是这次先不发。 */
+  const holdForUploads = () => {
+    if (upState === "busy") { holdFor.current = draftScope; localNote("文件还在上传，传完后会自动发送。"); return true; }
+    if (upState === "error") { localNote(UP_HELD, "err"); return true; }
+    return false;
+  };
+  /** 消息末尾那一行 `[uploaded files] a | b`：告诉 Claude 文件在容器里的哪里（服务器认这个标记）。 */
+  const withUploads = (out: string) => {
+    const remotes = ups.map((u) => u.remote).filter(Boolean);
+    return remotes.length ? out + (out ? "\n\n" : "") + FILES_MARK + " " + remotes.join(" | ") : out;
+  };
+  const go = async () => {
+    const t = text.trim();
+    if ((!t && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready") return;
+    setPop(null);
+    if (ups.length && holdForUploads()) return;
+    if (hasAtt) { await goWithFiles(t); return; }
+    if (bang) {
+      const cmd = t.slice(1).trim();
+      if (!cmd) return;
+      remember(t); put("");
+      await runShell(cmd);
+      return;
+    }
+    const [cmd, ...rest] = t.split(/\s+/), arg = rest.join(" ").toLowerCase();
+    const done = () => { remember(t); put(""); };
+    if (cmd === "/clear" || cmd === "/new") { useC2.getState().newChat(); done(); return; }
+    if (cmd === "/plan" && !rest.length) { togglePlan(); done(); return; }
+    if (cmd === "/help") { localNote(helpFor(cloudAcct)); done(); return; }
+    if (cmd === "/context") { localNote(ctxNote(s.context, s.compactedFrom)); done(); return; }
+    if (cmd === "/mcp") { useC2.getState().openSettings("mcp"); done(); return; }
+    if (cmd === "/memory") { useC2.getState().openSettings("instructions"); done(); return; }
+    if (cmd === "/cost") { useC2.getState().openSettings("account"); done(); return; }
+    if (cmd === "/settings") { useC2.getState().openSettings("general"); done(); return; }
+    if (cmd === "/btw") {
+      const q = rest.join(" ").trim();
+      done();
+      if (q) useC2.getState().startBtw(q).catch(() => {});
+      else useC2.getState().setBtwOpen(true);
+      return;
+    }
+    if (cmd === "/handoff" && cloudAcct) { done(); void useC2.getState().startHandoff(); return; }
+    if (cmd === "/ref") { useC2.getState().setCrossOpen("ref"); done(); return; }
+    if (cmd === "/goal") {
+      setSending(true);
+      try { await runGoal(t.slice(cmd.length)); done(); } catch { /* store 已经提示 */ } finally { setSending(false); }
+      return;
+    }
+    if (cmd === "/code-review") {
+      done();
+      setSending(true);
+      try { await send(CODE_REVIEW_PROMPT, []); } catch { /* */ } finally { setSending(false); }
+      return;
+    }
+    if (cmd === "/model") {
+      const m = arg === "default" ? "" : arg;
+      const ok = !!arg && MODELS.some((x) => x.id === m);
+      if (ok) setPick({ model: m });
+      localNote((arg && !ok ? `没有「${arg}」这个模型。` : "") + `当前模型：${MODELS.find((x) => x.id === (ok ? m : s.model))?.name || "默认模型"}`);
+      done(); return;
+    }
+    const startSession = useC2.getState().current;
+    const startFolder = folderOf(useC2.getState());
+    const startDraftScope = draftScopeRef.current;
+    setSending(true);
+    try {
+      if (!await restoreIfAsked()) { setSending(false); return; }
+      let out = t;
+      if (t.startsWith("/")) { try { out = (await expandCustom(t, startFolder)) ?? t; } catch { /* 读不了命令文件就原样发 */ } }
+      const curSt = useC2.getState();
+      if (curSt.current !== startSession || folderOf(curSt) !== startFolder) {
+        disarmFlight();
+        curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
+        return;
+      }
+      if (!imgs.length && curSt.messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".composer.hero-card") ?? ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); }
+      if (projBlocks.length) {
+        const full = joinMessage(out, projBlocks);
+        if (full.length > SEND_LIMIT) { localNote(`加上项目卡片一共 ${fmtChars(full.length)}，超过一次 10 万字的上限。去掉几张卡片再发。`); disarmFlight(); return; }
+        out = full;
+      }
+      await send(withUploads(out), imgs.map(({ media_type, data }) => ({ media_type, data })), startSession);
+      remember(t);
+      setImgsFor(startDraftScope, []);
+      clearScope(startDraftScope);
+      if (useC2.getState().current === startSession) {
+        put(""); setRestoreFiles(false); pc.reset();
+      }
+    } catch { disarmFlight(); /* store 已经提示 */ } finally { setSending(false); setLaunching(false); }
+  };
+
+  /** 按快照预览 diff 并让用户确认后执行恢复（与 chat_rewind 状态独立：失败就停在此步）。 */
+  const runSnapshotRestore = async (target: SnapshotRecord, onlyFiles: boolean): Promise<boolean> => {
+    if (!s.where || !s.rewind) return false;
+    setRwBusy(true);
+    try {
+      const rwSession = s.rewind.session;
+      const rwAtMs = s.rewind.atMs;
+      const acts = useC2.getState().activities;
+      const claudeTouched = [...new Set(
+        acts
+          .filter((a) => a.conv === rwSession && a.at >= rwAtMs && (a.tool === "fs_edit" || a.tool === "fs_write") && a.path)
+          .map((a) => a.path as string),
+      )];
+      const otherSessionPaths = [...new Set(
+        acts
+          .filter((a) => a.conv && a.conv !== rwSession && a.root === s.where && a.at >= rwAtMs && (a.tool === "fs_edit" || a.tool === "fs_write") && a.path)
+          .map((a) => a.path as string),
+      )];
+      const rwMod = await loadRewind();
+      const preview = await rwMod.previewRestore(s.where, target.id, { claudeTouchedPaths: claudeTouched, otherSessionPaths });
+      if (preview.protectedConflicts.length > 0) {
+        useC2.getState().localNoteFor(rwSession, rwMod.formatRestoreConfirmBody(preview), "err");
+        return false;
+      }
+      const ok = await ask({
+        title: onlyFiles ? "仅恢复工作区文件到该轮快照？" : "重来前恢复工作区文件？",
+        body: rwMod.formatRestoreConfirmBody(preview),
+        ok: onlyFiles ? "仅恢复文件" : "恢复并重来",
+        danger: true,
+      });
+      if (!ok) return false;
+      const res = await rwMod.restoreToSnapshot(s.where, target.id, { expectedCurrentTree: preview.currentTree });
+      if (!res.ok) {
+        useC2.getState().localNoteFor(rwSession, `文件恢复停在 ${res.stage} 阶段：${res.error || "未知错误"}（未重发对话）`, "err");
+        setRwInterrupted(await rwMod.readInterruptedRestore(s.where).catch(() => null));
+        return false;
+      }
+      setRwInterrupted(null);
+      useC2.getState().localNoteFor(
+        rwSession,
+        `已恢复工作区到该轮快照（还原 ${res.restoredCount ?? 0} 个文件，清理 ${res.removedCount ?? 0} 个新增文件；恢复前现场已备份为 ${res.preRestoreId}）`,
+      );
+      return true;
+    } catch (e: any) {
+      useC2.getState().localNoteFor(s.rewind?.session ?? null, `准备文件恢复失败：${e?.message || String(e)}（未重发对话）`, "err");
+      return false;
+    } finally {
+      setRwBusy(false);
+    }
+  };
+
+  /** 重来时勾了「同时恢复改动」：优先走快照恢复（覆盖命令与脚本改的文件），无快照时回退到改动记录。点了取消或失败返回 false。 */
+  const restoreIfAsked = async () => {
+    if (!s.rewind || !restoreFiles) return true;
+    if (rwSnap && s.where) {
+      return runSnapshotRestore(rwSnap.rec, false);
+    }
+    const list = changesSince(s.rewind.session, s.rewind.atMs);
+    if (!list.length) return true;
+    const files = [...new Set(list.map((a) => a.path).filter(Boolean))];
+    const ok = await ask({
+      title: "重来前恢复文件？",
+      body: `将按倒序撤销之后的 ${list.length} 处改动（涉及 ${files.length} 个文件）：\n${files.slice(0, 8).join("\n")}${files.length > 8 ? "\n…" : ""}`,
+      ok: "恢复并重来",
+      danger: true,
+    });
+    if (!ok) return false;
+    await restoreSince(s.rewind.session, s.rewind.atMs);
+    return true;
+  };
+
+  // 带文件附件的发送：不走斜杠命令和 ! 命令，附件块在前、打的字在后
+  const goWithFiles = async (t: string) => {
+    const startSession = useC2.getState().current;
+    const startFolder = folderOf(useC2.getState());
+    const startDraftScope = draftScopeRef.current;
+    if (atts.some((a) => a.status === "reading")) { localNote("还有附件在提取，等卡片显示完成再发。"); return; }
+    if (atts.some((a) => a.ocrBusy)) { localNote("还在识别扫描件的文字，等识别完或点「停止」再发。"); return; }
+    const built = atts.map((a) => ({ a, b: buildBlock(a) }));
+    const empty = built.filter((x) => !x.b.text);
+    if (empty.length) {
+      const ok = await ask({
+        title: empty.length === atts.length && !carried.length && !t ? "附件里没有可发的文字" : "有附件不会发出去",
+        body: empty.map((x) => `${x.a.name}：${x.b.error}`).join("\n") + (empty.length < atts.length || carried.length || t ? "\n\n其余内容照常发送。" : ""),
+        ok: "照常发送",
+      });
+      if (!ok || (empty.length === atts.length && !carried.length && !t)) return;
+    }
+    const out = joinMessage(t, [
+      ...projBlocks,
+      ...carried.map((c) => ({ text: c.raw })),
+      ...picked.map((p) => ({ text: buildPickBlock(p).raw })),
+      ...built.map((x) => x.b),
+    ]);
+    if (out.length > SEND_LIMIT) { localNote(`这次一共 ${fmtChars(out.length)}，超过一次 10 万字的上限。点附件卡片缩小范围（页码、段落或区域）再发。`); return; }
+    setSending(true);
+    try {
+      if (!await restoreIfAsked()) return;
+      // 「同时附上这几页的图」：和输入框里的图片、点选截图共用 6 张的上限
+      const pics = imgs.map(({ media_type, data }) => ({ media_type, data }));
+      for (const p of picked) {
+        if (p.withImage && p.png && pics.length < IMAGE_LIMIT) pics.push({ media_type: "image/png", data: p.png });
+      }
+      const skipped: string[] = [];
+      for (const { a, b } of built) {
+        if (!a.withImages || !b.text) continue;
+        const room = IMAGE_LIMIT - pics.length;
+        if (a.kind === "pptx") {
+          const r = await slideImages(a, Math.max(0, room));
+          pics.push(...r.images);
+          if (r.skipped) skipped.push(`${a.name}：${r.skipped} 张`);
+          continue;
+        }
+        if (a.kind !== "pdf" || !a.path) continue;
+        const want = parseSpec(a.pageSpec ?? "", a.pageCount ?? 0) ?? [];
+        if (room > 0 && want.length) pics.push(...await renderPages(a.path, want.slice(0, room)));
+      }
+      const curSt = useC2.getState();
+      if (curSt.current !== startSession || folderOf(curSt) !== startFolder) {
+        curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
+        return;
+      }
+      await send(withUploads(out), pics, startSession);
+      remember(t);
+      clearScope(startDraftScope);
+      if (skipped.length) useC2.getState().localNoteFor(startSession, `有图片没附上（超出 ${IMAGE_LIMIT} 张上限、太小或格式不支持）：${skipped.join("；")}`);
+      atts.forEach((a) => dropData(a.id));
+      clearPickedCards(pickScope);
+      patchBucket(startDraftScope, () => ({ imgs: [], atts: [], carried: [] }));
+      if (useC2.getState().current === startSession) {
+        put(""); setRestoreFiles(false); pc.reset();
+      }
+    } catch { /* store 已经提示 */ } finally { setSending(false); }
+  };
+
+  // 等文件的那次发送：文件都到了就发；有没传上去的就不发，说怎么办（照原版 uploadsSettled）
+  useEffect(() => {
+    if (!holdFor.current || upState === "busy") return;
+    const mine = holdFor.current === draftScope;
+    holdFor.current = null;
+    if (!mine) return;
+    if (upState === "error") { localNote(UP_HELD, "err"); return; }
+    void go();
+  }, [upState, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const el = e.currentTarget;
+    // Ctrl+R：历史搜索；再按一次跳到下一条
+    if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "r" || e.key === "R")) {
+      e.preventDefault();
+      if (pop?.kind === "hist") setPop({ ...pop, idx: (pop.idx + 1) % Math.max(1, pop.items.length) });
+      else { histBefore.current = text; openHist(text); }
+      return;
+    }
+    if (pop) {
+      const n = pop.items.length;
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n) {
+        e.preventDefault();
+        setPop({ ...pop, idx: (pop.idx + (e.key === "ArrowDown" ? 1 : n - 1)) % n }); return;
+      }
+      if (e.key === "Escape") { e.preventDefault(); if (pop.kind === "hist") put(histBefore.current); setPop(null); return; }
+      if (e.key === "Enter" && !e.shiftKey && pop.kind === "slash" && pop.items.some((it) => it.n.toLowerCase() === pop.word.toLowerCase())) {
+        // 命令已经打全了：Enter 直接发，不再补一遍
+        setPop(null);
+      } else if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pick(pop.idx); return; }
+    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); return; }
+    if (e.key === "Escape" && bang) { e.preventDefault(); put(text.slice(1), 0); return; }
+    if (e.key === "Escape" && s.running) { e.preventDefault(); stop(); return; }
+    if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); togglePlan(); return; }
+    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    // ↑ 在第一行（或空框）往回翻；↓ 在最后一行往前，翻过最新一条回到原来打的字
+    if (e.key === "ArrowUp" && !text.slice(0, el.selectionStart).includes("\n") && hist.current.length) {
+      if (histAt.current === -1) { histDraft.current = text; histAt.current = hist.current.length; }
+      if (histAt.current === 0) return;
+      e.preventDefault(); histAt.current--; put(hist.current[histAt.current]);
+    } else if (e.key === "ArrowDown" && histAt.current !== -1 && !text.slice(el.selectionEnd).includes("\n")) {
+      e.preventDefault(); histAt.current++;
+      if (histAt.current >= hist.current.length) { histAt.current = -1; put(histDraft.current); } else put(hist.current[histAt.current]);
+    }
+  };
+
+  const left = s.todos.filter((x) => x.status !== "completed").length;
+  const goalHere = goal && (goal.session === s.current || (goal.session === "__new__" && !s.current)) ? goal : null;
+  const now = s.todos.find((x) => x.status === "in_progress");
+  const listId = "composer-pop";
+
+  return (
+    <div className={"composer-wrap" + (home ? " is-home" : "")}>
+      {goalHere && (
+        <div className={"goalbar" + (s.running ? " live" : "")} title={goalHere.cond}>
+          <span className="goal-mark" aria-hidden="true">◎</span>
+          <span className="goal-state">/goal {s.running ? "进行中" : "已停下"} · {fmtSince(clock - goalHere.since)}</span>
+          <span className="goal-cond">{goalHere.cond}</span>
+          {!s.running && s.current && <button type="button" className="act" onClick={() => runGoal("")} title="问 Claude Code 目标现在的状态（达成、还在等、还是被清掉了）">看状态</button>}
+          <button type="button" className="act" onClick={() => clearGoal()}>清除</button>
+        </div>
+      )}
+      {s.todos.length > 0 && left > 0 && (
+        <details className="todos">
+          {/* 这一轮已经结束还有没勾掉的：不能再写「正在…」，写停在哪一项 */}
+          <summary>任务 {s.todos.length - left}/{s.todos.length}{s.running ? (now ? ` · ${now.activeForm || now.content}` : "") : now ? ` · 已停，停在「${now.content}」` : ` · 已停，还有 ${left} 项没勾`}</summary>
+          <ol>{s.todos.map((x, i) => <li key={i} className={x.status}>{x.content}</li>)}</ol>
+        </details>
+      )}
+      {s.shell.length > 0 && (
+        <div className="shellruns">
+          {s.shell.map((r) => (
+            <details key={r.id} className={"shellrun" + (r.running ? " live" : r.code || r.never ? " err" : "")} data-cloud={r.cloud || undefined} data-never={r.never || undefined} open>
+              <summary><code>! {r.command}</code><span className="grow" />
+                {r.cloud && <span className="shellrun-where">云端</span>}
+                {!r.running && <button className="act" onClick={(e) => { e.preventDefault(); dropShell(r.id); }} title={r.never ? "关掉这条" : "不附在下一条消息里"}>移除</button>}
+              </summary>
+              <pre>{r.running ? "运行中…" : r.never ? `没有运行：${r.out}` : (r.out || "（没有输出）") + (r.code ? `\n\n退出码 ${r.code}` : "")}</pre>
+            </details>
+          ))}
+          {s.shell.some((r) => !r.running && !r.never) && <p className="shellhint">命令和输出会附在你的下一条消息里，一起交给 Claude。</p>}
+        </div>
+      )}
+      <div className={"composer" + (home ? " hero-card" : " inline") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasAtt ? " has-imgs" : "") + (!text.trim() && !imgs.length && !hasAtt ? " draft-empty" : "") + (launching ? " launching" : "")}
+        onDragOver={(e) => { e.preventDefault(); setDrop(true); }} onDragLeave={() => setDrop(false)}
+        onDrop={(e) => { e.preventDefault(); setDrop(false); [...e.dataTransfer.files].forEach(addFile); }}>
+        <Mascot />
+        {s.rewind && (() => {
+          const rwChanges = changesSince(s.rewind.session, s.rewind.atMs);
+          const rwFiles = [...new Set(rwChanges.map((a) => a.path).filter(Boolean))];
+          const skipSummary = rwSnap?.skipSummary || "";
+          return (
+            <div className="cbar rewindbar">
+              <span>↶ 发送后会开一个新对话，从这条消息重新开始；原对话保持不变。</span>
+              {rwSnap ? (
+                <>
+                  <label className="rwcheck" title={skipSummary || "包含命令与脚本修改的文件"}>
+                    <input type="checkbox" checked={restoreFiles} disabled={rwBusy} onChange={(e) => setRestoreFiles(e.target.checked)} />
+                    <span>同时恢复工作区快照（含脚本改动{rwSnap.rec.skippedLarge.length ? ` · 跳过 ${rwSnap.rec.skippedLarge.length} 个大文件` : ""}）</span>
+                  </label>
+                  <button type="button" className="act" disabled={rwBusy} onClick={() => runSnapshotRestore(rwSnap.rec, true)}>
+                    {rwBusy ? "计算差异…" : "仅恢复文件"}
+                  </button>
+                  {rwInterrupted && (
+                    <button type="button" className="act" disabled={rwBusy} onClick={async () => {
+                      if (!s.where) return;
+                      setRwBusy(true);
+                      try {
+                        const rwMod = await loadRewind();
+                        const preview = await rwMod.previewRestore(s.where, rwInterrupted.targetId);
+                        if (preview.protectedConflicts.length > 0) {
+                          localNote(rwMod.formatRestoreConfirmBody(preview), "err");
+                          return;
+                        }
+                        const ok = await ask({
+                          title: "继续完成上次中断的文件恢复？",
+                          body: rwMod.formatRestoreConfirmBody(preview),
+                          ok: "确认继续恢复",
+                          danger: true,
+                        });
+                        if (!ok) return;
+                        const r = await rwMod.restoreToSnapshot(s.where, rwInterrupted.targetId, { expectedCurrentTree: preview.currentTree });
+                        if (r.ok) {
+                          setRwInterrupted(null);
+                          localNote(`已继续完成上次中断的文件恢复（还原 ${r.restoredCount ?? 0} 个文件，清理 ${r.removedCount ?? 0} 个新增文件）`);
+                        } else {
+                          localNote(`继续恢复失败（${r.stage}）：${r.error || "未知错误"}`, "err");
+                        }
+                      } finally { setRwBusy(false); }
+                    }}>继续上次中断的恢复</button>
+                  )}
+                </>
+              ) : rwChanges.length > 0 && (
+                <>
+                  <label className="rwcheck">
+                    <input type="checkbox" checked={restoreFiles} onChange={(e) => setRestoreFiles(e.target.checked)} />
+                    <span>同时恢复之后的 {rwChanges.length} 处改动（{rwFiles.length} 个文件）</span>
+                  </label>
+                  <button type="button" className="act" onClick={async () => {
+                    const ok = await ask({
+                      title: "仅恢复这些文件？",
+                      body: `将按倒序撤销 ${rwChanges.length} 处改动（${rwFiles.length} 个文件），不重发对话：\n${rwFiles.slice(0, 8).join("\n")}${rwFiles.length > 8 ? "\n…" : ""}`,
+                      ok: "仅恢复文件",
+                      danger: true,
+                    });
+                    if (ok) await restoreSince(s.rewind!.session, s.rewind!.atMs);
+                  }}>仅恢复文件</button>
+                </>
+              )}
+              <button className="act" onClick={() => { cancelRewind(); setRestoreFiles(false); setCarried([]); put(""); }}>取消</button>
+            </div>
+          );
+        })()}
+        {tip && tip.scope === draftScope && <div className="cbar tipbar" role="status" data-cloud="draft-tip"><span>{tip.text}</span></div>}
+        {bang && (
+          <div className="cbar bangbar">
+            {cloudConv ? "! 这条会作为命令在你的云端容器里运行（工作文件夹，最长 2 分钟）· Esc 取消"
+              : s.where ? `! 这条会作为命令在你的电脑上运行（文件夹 ${base(s.where)}）· Esc 取消` : "先选一个项目文件夹，命令会在那里运行。"}
+          </div>
+        )}
+        {s.refineResult && (
+          <div className={"refine-card" + (s.refineResult.verdict === "failed" ? " is-err" : "")}>
+            <div className="refine-head">
+              <span>{s.refineResult.note || "草稿润色建议"}</span>
+              <div className="refine-acts">
+                {(s.refineResult.verdict === "refined" || s.refineResult.verdict === "missing") && (
+                  <button
+                    type="button"
+                    className="p-btn primary"
+                    onClick={() => {
+                      setRefineUndo(text);
+                      put(s.refineResult!.refined);
+                      clearRefine();
+                      ta.current?.focus();
+                    }}
+                  >
+                    应用润色
+                  </button>
+                )}
+                <button type="button" className="p-btn" onClick={clearRefine}>关闭</button>
+              </div>
+            </div>
+            {(s.refineResult.verdict === "refined" || s.refineResult.verdict === "missing") && (
+              <div className="refine-diff">
+                <div className="refine-old">{s.refineResult.original}</div>
+                <div className="refine-new">{s.refineResult.refined}</div>
+              </div>
+            )}
+          </div>
+        )}
+        {refineUndo !== null && !s.refineResult && (
+          <div className="cbar rewindbar">
+            <span>已应用润色草稿</span>
+            <button type="button" className="act" onClick={() => { put(refineUndo); setRefineUndo(null); ta.current?.focus(); }}>撤回原稿</button>
+            <button type="button" className="act" onClick={() => setRefineUndo(null)}>隐藏</button>
+          </div>
+        )}
+        {hasAtt && (() => {
+          const total = joinMessage(text.trim(), [...projBlocks, ...carried.map((c) => ({ text: c.raw })), ...picked.map((p) => ({ text: buildPickBlock(p).raw })), ...atts.map(buildBlock)]).length;
+          return total > SEND_LIMIT ? (
+            <div className="cbar bangbar att-over" role="status">
+              <span>这次一共 {fmtChars(total)}，超过一次 10 万字的上限。点附件卡片缩小范围（页码、段落或区域）。</span>
+            </div>
+          ) : null;
+        })()}
+        <div className="composer-stage">
+          {(imgs.length > 0 || hasAtt || pc.cards.length > 0 || ups.length > 0) && (
+            <div className="thumbs">
+              {ups.map((u) => <UploadChip key={u.id} u={u} />)}
+              {pc.cards.length > 0 && <SentAttachments list={pc.cards} onRemove={pc.remove} note="项目资料，会随这条消息发出；点 × 去掉" />}
+              {carried.length > 0 && <SentAttachments list={carried} onRemove={(i) => setCarried(carried.filter((_, j) => j !== i))} />}
+              {atts.map((a) => (
+                <AttachCard key={a.id} a={a} update={updateAtt(a.id)} onRemove={() => removeAtt(a.id)}
+                  imageRoom={Math.max(0, IMAGE_LIMIT - imgs.length - picked.filter((p) => p.withImage && p.png).length - atts.filter((x) => x.id !== a.id).reduce((n, x) => n + imagesWanted(x), 0))} />
+              ))}
+              {picked.map((p) => (
+                <PickedCard key={p.id} p={p} update={(patch) => updatePickedCard(p.id, patch, pickScope)} onRemove={() => removePickedCard(p.id, pickScope)} />
+              ))}
+              {imgs.map((a, i) => <div key={i} className="thumb"><img src={a.url} alt="" /><button type="button" onClick={() => setImgs(imgs.filter((_, j) => j !== i))}>×</button></div>)}
+            </div>
+          )}
+          {pop && (
+            <div className={"popup" + (pop.kind === "hist" ? " histpop" : "")} id={listId} role="listbox" aria-label={pop.kind === "hist" ? "历史消息" : "补全"}>
+              {pop.kind === "hist" && <div className="pophead">历史搜索：继续输入可筛选，↑↓ 选择，Enter 选用，Esc 关闭</div>}
+              {pop.kind === "hist" && !pop.items.length && <div className="pophead">没有匹配的历史消息</div>}
+              {pop.items.map((it, i) => (
+                <div key={i} id={`${listId}-${i}`} role="option" aria-selected={i === pop.idx} aria-disabled={it.v == null || undefined}
+                  className={"opt" + (i === pop.idx ? " cur" : "") + (it.v == null ? " none" : "")}
+                  onMouseDown={(e) => { e.preventDefault(); pick(i); }}>
+                  <span>{it.n}</span>{it.d && <small>{it.d}</small>}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="input-box">
+            <textarea ref={ta} rows={1} value={text}
+              role="combobox" aria-autocomplete="list" aria-expanded={!!pop} aria-controls={pop ? listId : undefined}
+              aria-activedescendant={pop && pop.items.length ? `${listId}-${pop.idx}` : undefined}
+              placeholder={s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "正在回答中，可继续输入排队插话…" : "输入 / 以使用命令") : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开" : s.conn === "restarting" ? "正在重启 C2…" : s.conn === "switching" ? "正在切换账号…" : "正在连接 C2…"}
+              onChange={(e) => {
+                const v = e.target.value;
+                setText(v);
+                if (histAt.current >= 0 && hist.current[histAt.current] !== v) histAt.current = -1;
+                if (pop?.kind === "hist") openHist(v); else refresh(v, e.target.selectionStart);
+              }}
+              onKeyDown={onKey}
+              onBlur={() => setTimeout(() => setPop(null), 150)}
+              onPaste={(e) => { const fs = [...e.clipboardData.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean) as File[]; if (fs.length) { e.preventDefault(); fs.forEach(addFile); } }} />
+            {!home && (
+              <div className="inline-actions">
+                {s.running && !bang && (
+                  <button type="button" className="inline-stop" onClick={stop} title="停止（Esc）" aria-label="停止" />
+                )}
+                {(!s.running || bang || !!text.trim() || imgs.length > 0 || hasAtt || ups.length > 0) && (
+                  <button
+                    type="button"
+                    className={"inline-send" + (bang ? " run" : "")}
+                    disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"}
+                    onClick={go}
+                    title={bang ? "运行（Enter）" : s.running ? "排队插话（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
+                    aria-label="发送"
+                  >
+                    {bang ? (
+                      <span className="bang-glyph">!</span>
+                    ) : (
+                      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="miter" aria-hidden="true">
+                        <path d="M8 3.75h5.25v7H3M6 7.75l-3 3 3 3" />
+                      </svg>
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <input ref={fileInput} type="file" accept={cloudConv ? undefined : ["image/png", "image/jpeg", "image/gif", "image/webp", ...ACCEPT_EXTS.map((e) => "." + e)].join(",")} multiple hidden
+            onChange={(e) => { [...(e.target.files || [])].forEach(addFile); e.target.value = ""; }} />
+        </div>
+        <div className={"bar" + (home ? "" : " inline-bar")}>
+          <div className="bar-left">
+            {/* DSH 的顺序：权限在前，+ 在后 */}
+            <PermPicker />
+            <PlusMenu
+              plan={plan}
+              hasSnippets={s.prefs.snippets.length > 0}
+              canRefine={text.trim().length > 0 && !bang}
+              refining={s.refining}
+              hasFolder={!!s.where}
+              onPickImages={() => fileInput.current?.click()}
+              onPickFiles={pickFiles}
+              onTogglePlan={togglePlan}
+              onRefine={() => refineDraft(text)}
+              onWorktree={() => createWorktree(s.where)}
+              onAddFolder={async () => {
+                const p = (await askText({ title: "添加项目文件夹", body: `输入本机文件夹的绝对路径（例如 ${IS_WIN ? "C:\\Users\\…\\my-repo" : "/Users/…/my-repo"}）`, ok: "添加" }))?.trim();
+                if (p) await addAllowedFolder(p);
+              }}
+              onInsert={(prefix) => {
+                const next = prefix === "/" ? "/" : (text && !/\s$/.test(text) ? text + " " + prefix : text + prefix);
+                put(next, next.length);
+                ta.current?.focus();
+                refresh(next, next.length);
+              }}
+            />
+            {cloudAcct && <PlaceChip />}
+            {!s.current && !(cloudAcct && cloudConv) && (
+              <FolderPicker
+                folder={s.folder}
+                folders={s.prefs.folders}
+                onSelect={(f) => setPick({ folder: f })}
+                onWorktree={() => createWorktree(s.folder)}
+                onAddFolder={async () => {
+                  const p = (await askText({ title: "添加项目文件夹", body: `输入本机文件夹的绝对路径（例如 ${IS_WIN ? "C:\\Users\\…\\my-repo" : "/Users/…/my-repo"}）`, ok: "添加" }))?.trim();
+                  if (p) await addAllowedFolder(p);
+                }}
+              />
+            )}
+            {plan && (
+              <button type="button" className="chip planchip on" onClick={togglePlan} title="点击退出计划模式（Shift+Tab）">计划模式 ×</button>
+            )}
+            {text.trim().length >= 6 && !bang && (
+              <button
+                type="button"
+                className="chip refine-chip"
+                disabled={s.refining}
+                title="AI 润色当前草稿（先对比再替换）"
+                onClick={() => refineDraft(text)}
+              >
+                ✦ {s.refining ? "润色中…" : "润色"}
+              </button>
+            )}
+          </div>
+          <div className="bar-right">
+            <ModelPicker value={s.model} onChange={(v) => setPick({ model: v })} />
+            <EffortPicker value={s.effort} onChange={(v) => setPick({ effort: v })} />
+            <ContextRing
+              context={s.context}
+              compactedFrom={s.compactedFrom}
+              canCompact={!!s.current && !s.running && s.conn === "ready"}
+              onCompact={() => { send("/compact", []).catch(() => {}); }}
+              onHandoff={cloudAcct && s.current && !s.running && s.conn === "ready" ? () => void useC2.getState().startHandoff() : undefined}
+            />
+            {home && (
+              s.running && !bang
+                ? <button type="button" className="sendbtn stop" onClick={stop} title="停止（Esc）"><i /></button>
+                : <button type="button" className={"sendbtn" + (bang ? " run" : "")} disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"} onClick={go} title={bang ? "运行（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}>{bang ? "!" : "↑"}</button>
+            )}
+          </div>
+        </div>
+      </div>
+      {!home && s.current && s.stats.turns > 0 && (() => {
+        const totalTok = s.stats.input + s.stats.output + s.stats.cacheRead + s.stats.cacheWrite;
+        const parts = [
+          `${s.stats.turns} 回合`,
+          s.stats.steps ? `${s.stats.steps} 步` : "",
+          totalTok ? `${fmtTok(totalTok)} tok` : "",
+          s.stats.costUsd >= 0.005 ? `$${s.stats.costUsd.toFixed(2)}` : "",
+          s.stats.ms ? fmtSec(s.stats.ms) : "",
+        ].filter(Boolean);
+        return (
+          <button
+            type="button"
+            className="stats-line"
+            title="点击打开右侧「详情」查看完整统计与 Token 用量"
+            onClick={() => { useC2.getState().setPanelTab("details"); useC2.getState().setPanel(true); }}
+          >
+            {parts.join(" · ")}
+          </button>
+        );
+      })()}
+    </div>
+  );
+}

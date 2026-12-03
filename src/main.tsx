@@ -1,0 +1,36 @@
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import { applyTheme, loadTheme } from "./theme";
+import { announce } from "./native";
+import { bootMark, warmHistoryDb } from "./history-cache";
+import { isPopout, popoutTab } from "./popout-link";
+import "katex/dist/katex.min.css";
+import "./tokens.css";
+import "./styles.css";
+import "./styles/sidebar.css";
+
+// 在 Claude.app（shell/）的原生窗口里：顶部 28pt 是标题栏（红绿灯 + 拖动条），内容往下让
+if (navigator.userAgent.includes("C2Refresh")) document.documentElement.classList.add("shell");
+
+applyTheme(loadTheme(), false, false);
+const root = createRoot(document.getElementById("root")!);
+
+if (isPopout) {
+  // 弹出窗口（原生子窗口）：只渲染一个面板，store 是主窗口的镜像，不直接碰 __TAURI__
+  document.documentElement.classList.add("popout");
+  void Promise.all([import("./popout"), import("./components/Panel"), import("./components/ui")]).then(([pop, panel, ui]) => {
+    pop.startChildMirror();
+    const tab = (pop.POPPABLE.has(popoutTab as never) ? popoutTab : "files") as Parameters<typeof panel.PopoutPanel>[0]["tab"];
+    root.render(<><panel.PopoutPanel tab={tab} /><ui.DialogHost /></>);
+  });
+} else {
+  root.render(<App />);
+  requestAnimationFrame(() => requestAnimationFrame(() => { bootMark("新界面首帧"); warmHistoryDb(); }));
+  void announce();
+  void import("./winchrome").then((m) => m.initWinChrome());
+  void import("./popout").then((m) => m.restorePopouts());
+  void import("./terminal").then((m) => m.initTerminals());
+  void import("./preview-bus").then((m) => m.startPreviewBus());
+  void import("./selfcheck").then((m) => m.startSelfCheckWatcher());
+  void import("./kernels").then((m) => m.initKernels());
+}
