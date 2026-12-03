@@ -189,6 +189,45 @@ test('激活：同意条款前不连，乱填有提示，码属于另一台服�
   assert.deepEqual(leaks(home1, ['C2TS-TEST', 'CODE-FOR', 'c2ly1.']), []);
 });
 
+test('慢快照：发送立即有提示，超时仍能发送且不会补记快照', async () => {
+  const work = join(home1, 'slow-snapshot');
+  mkdirSync(work);
+  writeFileSync(join(work, 'note.txt'), '快照基线');
+  const baseline = await js(`return app.takeSnapshot(${q(work)}, { skipPrune: true })`);
+  const repo = dataFile(home1, `snapshots/${baseline.projectId}.git`);
+  const started = join(repo, 'filter-started'), release = join(repo, 'filter-release');
+  // 让真实 git add 等待测试放行，不依赖机器本身的文件系统速度。
+  execFileSync('/usr/bin/git', ['--git-dir', repo, 'config', 'filter.slow-test.clean',
+    'touch "$GIT_DIR/filter-started"; while test ! -f "$GIT_DIR/filter-release"; do sleep 0.1; done; cat']);
+  writeFileSync(join(work, '.gitattributes'), 'note.txt filter=slow-test\n');
+  writeFileSync(join(work, 'note.txt'), '触发慢快照');
+  const count = B.count('chat_send');
+  B.on.chat_send = (m) => B.event('accepted', m.id);
+  try {
+    await js(`app.useC2.getState().newChat(); app.useC2.getState().setPick({ folder: ${q(work)} });`);
+    await until('输入框可用', () => js('return !!document.querySelector(".composer textarea")'));
+    await js(`const input = document.querySelector('.composer textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '快照慢时也发出');
+      input.dispatchEvent(new Event('input', { bubbles: true }));`);
+    await until('点发送', () => js(`const btn = document.querySelector('.composer .sendbtn:not(:disabled)');
+      if (!btn) return false;
+      btn.click(); return true;`));
+    await sees(/正在准备发送/, 2500);
+    await until('Git 正在扫描', () => existsSync(started), 4000);
+    assert.equal(B.count('chat_send'), count);
+    await until('慢快照时消息仍发出', () => B.count('chat_send') === count + 1, 8000);
+    assert.equal(B.last('chat_send').text, '快照慢时也发出');
+    await sees(/工作区快照超时/);
+  } finally {
+    writeFileSync(release, '');
+    delete B.on.chat_send;
+  }
+  const followup = await js(`return app.takeSnapshot(${q(work)}, { skipPrune: true })`);
+  const snapshots = await js(`return app.listSnapshots(${q(work)})`);
+  assert.deepEqual(snapshots.map((x) => x.id).sort(), [baseline.id, followup.id].sort());
+  await js('app.useC2.getState().setPick({ folder: "" }); app.useC2.getState().newChat();');
+});
+
 test('停连原因：逐个触发，停下不再试，中文说清楚，手动能连回来', async () => {
   for (const [said, zh] of [
     ['this device is disabled', /已不在这个账号下/], ['this account has been blocked', /被拦下了/],

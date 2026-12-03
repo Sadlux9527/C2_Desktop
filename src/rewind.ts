@@ -99,8 +99,10 @@ export interface SnapshotOptions {
   maxSnapshots?: number;
   maxRepoBytes?: number;
   skipPrune?: boolean;
-  /** 发消息时传 true：拍完快照立刻返回，淘汰与 git gc 放到项目串行锁的后台队列执行，不拖慢发送。 */
+  /** 让当前快照先返回。淘汰与 git gc 在后台继续占用同一项目锁。 */
   backgroundPrune?: boolean;
+  /** 自动快照最多让发送等多久，包括等项目锁的时间。手动快照和恢复不设这个期限。 */
+  maxWaitMs?: number;
 }
 
 export interface RestoreOptions {
@@ -286,6 +288,7 @@ async function findLargeNonIgnored(
   prevLarge: string[],
   ignoredSet: Set<string>,
   maxFileBytes: number,
+  checkDeadline?: () => void,
 ): Promise<SkippedLargeFile[]> {
   if (!hasIndex) {
     const { files: list } = await native.call<{ files: SkippedLargeFile[] }>("fs.large", { path: workTree, minBytes: maxFileBytes });
@@ -309,6 +312,7 @@ async function findLargeNonIgnored(
   const toCheck = [...candidates].filter((rel) => rel && !ignoredSet.has(rel) && !rel.startsWith(".git/"));
   const large: SkippedLargeFile[] = [];
   for (let i = 0; i < toCheck.length; i += 32) {
+    checkDeadline?.();
     const chunk = toCheck.slice(i, i + 32);
     const stats = await Promise.all(chunk.map((rel) => native.stat(`${workTree}/${rel}`).catch(() => null)));
     for (let j = 0; j < chunk.length; j++) {
@@ -392,6 +396,7 @@ async function captureWorktree(
   prevLarge: string[],
   maxFileBytes: number,
   indexPath?: string,
+  checkDeadline?: () => void,
 ): Promise<{
   tree: string;
   fileCount: number;
@@ -409,6 +414,7 @@ async function captureWorktree(
     writeSnapExclude(pid, [], []),
   ]);
   const hasIndex = !!idxSt?.exists;
+  checkDeadline?.();
 
   // 若工作区本身是 Git 仓库，并行读取快照与真实仓库的 --exclude-standard，把仅在真实仓库本地排除的文件同步到快照 exclude
   const [ignRes, realIgn] = await Promise.all([
@@ -430,18 +436,23 @@ async function captureWorktree(
   }
   const ignoredList = [...ignoredSet];
 
-  const skippedLarge = await findLargeNonIgnored(workTree, repoDir, env, hasIndex, prevLarge, ignoredSet, maxFileBytes);
+  checkDeadline?.();
+  const skippedLarge = await findLargeNonIgnored(workTree, repoDir, env, hasIndex, prevLarge, ignoredSet, maxFileBytes, checkDeadline);
+  checkDeadline?.();
   await writeSnapExclude(pid, skippedLarge, realLocalOnlyIgnored);
 
   // 如果之前已跟踪的小文件后来变大超过上限，或后来被加入 .git/info/exclude，仅从快照 index 移除（不动工作区文件）
   const toEvict = [...skippedLarge.map((x) => x.path), ...realLocalOnlyIgnored];
   if (toEvict.length && hasIndex) {
     for (let i = 0; i < toEvict.length; i += 200) {
+      checkDeadline?.();
       await native.runGit(["rm", "--cached", "--ignore-unmatch", "-f", "--", ...toEvict.slice(i, i + 200)], { cwd: workTree, env });
     }
   }
 
+  checkDeadline?.();
   const addRes = await native.runGit(["add", "-A", "."], { cwd: workTree, env, timeoutMs: 120_000 });
+  checkDeadline?.();
   if (addRes.code !== 0) {
     throw new Error(`写入快照索引失败：${addRes.stderr.trim() || `exit ${addRes.code}`}`);
   }
@@ -450,6 +461,7 @@ async function captureWorktree(
     throw new Error(`生成快照树失败：${treeRes.stderr.trim() || `exit ${treeRes.code}`}`);
   }
   const tree = treeRes.stdout.trim();
+  checkDeadline?.();
   const lsRes = await native.runGit(["ls-files", "-z"], { cwd: workTree, env, maxOutput: 8 * 1024 * 1024 });
   const fileCount = lsRes.code === 0 && lsRes.stdout ? lsRes.stdout.split("\0").filter(Boolean).length : 0;
 
@@ -559,12 +571,32 @@ async function pruneUnlocked(
  * 磁盘空间不足时直接报错返回，不破坏仓库。
  */
 export async function takeSnapshot(folder: string, opts: SnapshotOptions = {}): Promise<SnapshotRecord> {
+  if (opts.maxWaitMs === undefined) return captureSnapshot(folder, opts);
+  const waitMs = opts.maxWaitMs;
+  const deadline = performance.now() + waitMs;
+  const timeoutError = new Error("工作区快照超时");
+  const checkDeadline = () => {
+    if (performance.now() >= deadline) throw timeoutError;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(timeoutError), waitMs); });
+  try {
+    return await Promise.race([captureSnapshot(folder, opts, checkDeadline), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function captureSnapshot(folder: string, opts: SnapshotOptions, checkDeadline?: () => void): Promise<SnapshotRecord> {
   const ctx = await resolveWorkTree(folder);
+  checkDeadline?.();
   if (!ctx.ok) throw new Error(ctx.error);
   const minFreeBytes = opts.minFreeBytes ?? DEFAULT_MIN_FREE_BYTES;
   const maxFileBytes = opts.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
 
   return withSnapLock(ctx.projectId, async () => {
+    // 超时后仍持有项目锁，等正在执行的 Git 操作结束再让下一次快照使用索引。
+    checkDeadline?.();
     const t0 = performance.now();
     const { freeBytes } = await checkDiskAndRepoSize(ctx.dataDir);
     if (freeBytes < minFreeBytes) {
@@ -573,9 +605,12 @@ export async function takeSnapshot(folder: string, opts: SnapshotOptions = {}): 
       throw new Error(`磁盘空间不足：剩余 ${mb} MB，低于安全阈值 ${needMb} MB，已取消快照`);
     }
 
+    checkDeadline?.();
     const repoDir = await ensureBareRepo(ctx.dataDir, ctx.projectId);
     const meta = await readMeta(ctx.dataDir, ctx.projectId, ctx.real);
-    const cap = await captureWorktree(ctx.real, repoDir, ctx.projectId, meta.lastLarge, maxFileBytes);
+    checkDeadline?.();
+    const cap = await captureWorktree(ctx.real, repoDir, ctx.projectId, meta.lastLarge, maxFileBytes, undefined, checkDeadline);
+    checkDeadline?.();
     const atMs = opts.atMs ?? Date.now();
     const id = `snap-${atMs}-${Math.random().toString(36).slice(2, 7)}`;
     const kind = opts.kind ?? "turn";
@@ -601,10 +636,23 @@ export async function takeSnapshot(folder: string, opts: SnapshotOptions = {}): 
       label: opts.label ? opts.label.slice(0, 60) : undefined,
     };
 
-    meta.snapshots.push(rec);
-    meta.lastLarge = cap.skippedLarge.map((x) => x.path);
-    meta.snapsSinceGc += 1;
-    await writeMeta(meta);
+    let published = false;
+    try {
+      checkDeadline?.();
+      await writeMeta({
+        ...meta,
+        snapshots: [...meta.snapshots, rec],
+        lastLarge: cap.skippedLarge.map((x) => x.path),
+        snapsSinceGc: meta.snapsSinceGc + 1,
+      });
+      published = true;
+      checkDeadline?.();
+    } catch (error) {
+      // 元数据写入若赶上期限，仍在项目锁内撤下本轮记录再清理 ref。
+      if (published) await writeMeta(meta);
+      await native.runGit(["update-ref", "-d", `refs/c2/snaps/${id}`], { cwd: ctx.real, env: gitEnv(repoDir, ctx.real) }).catch(() => {});
+      throw error;
+    }
 
     if (!opts.skipPrune && !opts.backgroundPrune) {
       await pruneUnlocked(ctx.real, ctx.dataDir, ctx.projectId, {
@@ -662,7 +710,7 @@ export async function bindPendingSnapshot(folder: string, sessionId: string): Pr
  * 一轮对话结束（running -> false）时记录该轮末工作区树，
  * 以便恢复预览时精准识别你在对话停下之后「手动改过的文件」。
  */
-export async function markTurnEnd(folder: string, sessionId: string | null): Promise<string | null> {
+export async function markTurnEnd(folder: string, sessionId: string | null, snapId?: string): Promise<string | null> {
   if (!folder || !sessionId) return null;
   const ctx = await resolveWorkTree(folder);
   if (!ctx.ok) return null;
@@ -670,12 +718,12 @@ export async function markTurnEnd(folder: string, sessionId: string | null): Pro
     const meta = await readMeta(ctx.dataDir, ctx.projectId, ctx.real);
     let target: SnapshotRecord | null = null;
     for (let i = meta.snapshots.length - 1; i >= 0; i--) {
-      if (meta.snapshots[i].session === sessionId && meta.snapshots[i].kind === "turn") {
+      if (meta.snapshots[i].session === sessionId && meta.snapshots[i].kind === "turn" && (!snapId || meta.snapshots[i].id === snapId)) {
         target = meta.snapshots[i];
         break;
       }
     }
-    if (!target) return null;
+    if (!target || target.afterTurnTree) return null;
     const repoDir = await ensureBareRepo(ctx.dataDir, ctx.projectId);
     const cap = await captureWorktree(ctx.real, repoDir, ctx.projectId, meta.lastLarge, target.maxFileBytes || DEFAULT_MAX_FILE_BYTES);
     // 用单独 ref 钉住 afterTurnTree，防止 gc 回收

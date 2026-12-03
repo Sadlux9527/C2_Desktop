@@ -251,6 +251,9 @@ let splitEchoText: string | null = null;
 let wantNew = false;
 let echoText: string | null = null;
 let pendingSendSnap: { folder: string; snapId: string } | null = null;
+// null 表示本轮未保存快照，结束时不把这一轮的改动记到上一轮。
+const turnSnapshots = new Map<string, string | null>();
+const SEND_SNAPSHOT_WAIT_MS = 5000;
 let oldestId: number | undefined;
 /** 先用本机缓存画出来的那一页（服务器回包到了就清掉）；以及这次打开是什么时候点的，记耗时用 */
 let cacheShown: { session: string; events: ChatEvent[] } | null = null;
@@ -670,6 +673,7 @@ export const useC2 = create<S>((set, get) => {
   /** 换账号：上一个账号的对话、额度、弹窗都清掉 */
   const forgetAccount = (more: Partial<S>) => {
     get().newChat();
+    turnSnapshots.clear();
     localList = []; sessionsFromServer = false; resetsAsked = false;
     resetCloudSet(); resetBilling(); resetHandoff(); resetShare(); resetBackup(); resetLocalBackup(); resetNet(); resetResets();
     set({ sessions: [], consents: [], usage: null, member: "", accountInfo: null, cloudState: null, handoff: null, ...more });
@@ -878,6 +882,7 @@ export const useC2 = create<S>((set, get) => {
     }
     if (kind === "created") {
       if (wantNew || !s.current) {
+        const sentHere = wantNew;
         wantNew = false;
         resetStream();
         tl = new Timeline(v.session, rewinding ? undefined : null);
@@ -888,10 +893,11 @@ export const useC2 = create<S>((set, get) => {
           planBy: { ...st.planBy, [v.session]: st.planBy[""] || false, "": false },
           items: tl!.items, todos: tl!.todos, context: tl!.context, compactedFrom: tl!.compactedFrom, stats: tl!.stats,
         }));
-        const bound = pendingSendSnap;
+        const bound = sentHere ? pendingSendSnap : null;
         pendingSendSnap = null;
+        if (sentHere) turnSnapshots.set(v.session, bound?.snapId ?? null);
         if (bound) void loadRewind().then((rw) => rw.bindSnapshotById(bound.folder, bound.snapId, v.session)).catch(() => {});
-        else {
+        else if (!sentHere) {
           const dir = folderOf(get());
           if (dir) void loadRewind().then((rw) => rw.bindPendingSnapshot(dir, v.session)).catch(() => {});
         }
@@ -920,7 +926,11 @@ export const useC2 = create<S>((set, get) => {
         if (v.session === s.current) { flushStream(); tl?.expireCards(); sync(); }
         if (v.session === s.splitSession) { flushSplitStream(); splitTl?.expireCards(); syncSplit(); }
         const dir = target?.folder || (v.session === s.current ? folderOf(get()) : "");
-        if (dir) void loadRewind().then((rw) => rw.markTurnEnd(dir, v.session)).catch(() => {});
+        const snapId = turnSnapshots.get(v.session);
+        if (snapId !== null) {
+          turnSnapshots.delete(v.session);
+          if (dir) void loadRewind().then((rw) => rw.markTurnEnd(dir, v.session, snapId)).catch(() => {});
+        }
       }
       return;
     }
@@ -1321,7 +1331,7 @@ export const useC2 = create<S>((set, get) => {
       const createsNewSession = !cur || !!rw;
       const snapDir = folderOf(s);
       let takenSnap: { folder: string; snapId: string } | null = null;
-      if (snapDir && await native.available()) {
+      if (snapDir) {
         try {
           const rwMod = await loadRewind();
           // 新会话和 chat_rewind 都会创建新分支会话：先暂不绑定到旧会话 cur，等 created 拿到新 sessionId 后精确绑定
@@ -1330,22 +1340,24 @@ export const useC2 = create<S>((set, get) => {
             label: typed.slice(0, 60),
             kind: "turn",
             backgroundPrune: true,
+            maxWaitMs: SEND_SNAPSHOT_WAIT_MS,
           });
-          if (createsNewSession) takenSnap = { folder: snapDir, snapId: snap.id };
+          takenSnap = { folder: snapDir, snapId: snap.id };
           const skip = rwMod.formatSnapshotSkipSummary(snap);
           if (snap.skippedLarge.length > 0 && skip) {
             get().localNoteFor(cur, `本轮快照已保存（${skip}）`, "warn");
           }
         } catch (e: any) {
           const msg = e?.message || String(e);
-          if (!/不适合作为快照工作区/.test(msg)) {
+          if (msg !== "原生通道不可用" && !/不适合作为快照工作区/.test(msg)) {
             get().localNoteFor(cur, `本轮未拍下文件快照（${msg}），消息将继续发送`, "warn");
           }
         }
-        // 等待拍快照期间若切换了会话，立刻中止以免发错会话
-        if (get().current !== cur) {
-          get().localNoteFor(cur, "拍快照期间切换了会话，已取消本次发送以免发错会话", "warn");
-          throw new Error("session changed");
+        // 等待快照期间可能切换会话、账号或工作区。
+        const current = get();
+        if (current.current !== cur || current.prefs.active !== s.prefs.active || folderOf(current) !== snapDir) {
+          get().localNoteFor(cur, "发送准备期间会话、账号或工作区发生变化，已取消发送", "warn");
+          throw new Error("send target changed");
         }
       }
       // ! 跑过的命令和输出放在前面（格式同 Claude Code 和原版 cli.js）
@@ -1354,6 +1366,9 @@ export const useC2 = create<S>((set, get) => {
       const notes = done.filter((r) => !r.never).map((r) => `<bash-input>${r.command}</bash-input>\n<bash-stdout>${r.out}</bash-stdout>` + (r.code ? `\n<bash-exit-code>${r.code}</bash-exit-code>` : "")).join("\n\n");
       const text = notes ? notes + "\n\n" + typed : typed;
       if (createsNewSession) { wantNew = true; echoText = text; pendingSendSnap = takenSnap; }
+      const snapshotSession = createsNewSession ? null : cur;
+      const previousSnap = snapshotSession ? turnSnapshots.get(snapshotSession) : undefined;
+      if (snapshotSession) turnSnapshots.set(snapshotSession, takenSnap?.snapId ?? null);
       try {
         touch("send"); // 等待行从这一刻算「轮到模型」
         if (rw) {
@@ -1366,9 +1381,13 @@ export const useC2 = create<S>((set, get) => {
             folder: !cur ? s.folder || null : null, plan: !!s.planBy[cur || ""] }, typed, "main");
         }
         if (done.length) set((st) => ({ shell: st.shell.filter((r) => !done.includes(r)) }));
-      } catch (e: any) {
+      } catch (e) {
         wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null;
-        if (tl) { tl.note(`没有发出：${e.message}`, "err"); sync(); } else set({ error: `没有发出：${e.message}` });
+        if (snapshotSession) {
+          if (previousSnap === undefined) turnSnapshots.delete(snapshotSession);
+          else turnSnapshots.set(snapshotSession, previousSnap);
+        }
+        get().localNoteFor(cur, `没有发出：${e instanceof Error ? e.message : String(e)}`, "err");
         throw e;
       }
     },

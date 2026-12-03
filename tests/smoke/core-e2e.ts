@@ -8,11 +8,12 @@ import { HOME_SERVER } from "../../src/core/invite";
 import * as auto from "../../src/core/auto";
 import * as backup from "../../src/core/local-backup";
 import { readParentPrefs, writeParentPrefs } from "../../src/bridge";
+import { listSnapshots, takeSnapshot } from "../../src/rewind";
 
 const shown = (e: Element) => !!(e as HTMLElement).offsetParent || e.closest("dialog[open], .dlg-host") !== null;
 const top = () => document.querySelector("dialog[open]") || document.querySelector(".dlg-host:not([data-leaving]) .dlg") || document.body;
 const app = {
-  invoke, native, useC2, useConn, conn, auto, backup, readParentPrefs, writeParentPrefs,
+  invoke, native, useC2, useConn, conn, auto, backup, readParentPrefs, writeParentPrefs, listSnapshots, takeSnapshot,
   useTestHome(url: string, pin: string) {
     if (new URL(url).hostname !== "127.0.0.1") throw new Error("测试主服必须在回环地址");
     Object.assign(HOME_SERVER, { u: url, p: pin, a: "" });

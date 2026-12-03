@@ -911,6 +911,7 @@ export function Composer({ home }: { home?: boolean }) {
           <input ref={fileInput} type="file" accept={cloudConv ? undefined : ["image/png", "image/jpeg", "image/gif", "image/webp", ...ACCEPT_EXTS.map((e) => "." + e)].join(",")} multiple hidden
             onChange={(e) => { [...(e.target.files || [])].forEach(addFile); e.target.value = ""; }} />
         </div>
+        <div className="composer-send-status" role="status">{sending ? "正在准备发送…" : ""}</div>
         <div className={"bar" + (home ? "" : " inline-bar")}>
           <div className="bar-left">
             {/* DSH 的顺序：权限在前，+ 在后 */}

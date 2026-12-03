@@ -835,6 +835,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 .att-sent-body { display: flex; flex-direction: column; gap: 4px; width: min(560px, 100%); }
 .thumbs > .att-sent, .thumbs > .att-sent > .att-tray { display: contents; }
 .thumbs > .att-sent > .att-sent-body { flex-basis: 100%; }
+.composer-send-status { color: var(--ink-3); font-size: 12px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
 .bar.inline-bar { height: 28px; padding: 0 4px; margin-top: 6px; background: transparent; }
 .bar-left { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; min-width: 0; }
