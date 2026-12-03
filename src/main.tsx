@@ -11,6 +11,7 @@ import { bootMark, warmHistoryDb } from "./history-cache";
 import { isPopout, popoutTab } from "./popout-link";
 import "katex/dist/katex.min.css";
 import "./tokens.css";
+import "./styles/palette-urd.css";
 import "./styles.css";
 import "./styles/sidebar.css";
 

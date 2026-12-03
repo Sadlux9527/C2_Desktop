@@ -44,6 +44,7 @@
   --border-3: var(--dsw-alias-border-l3);
   --divider: var(--dsh-claude-divider);        /* 只分隔、不是边：比最浅的边框还轻一档 */
   --accent: var(--dsw-alias-brand-primary);
+  --accent-2: var(--accent);                   /* 点缀：等待小点、落定线、天鹅气泡；Urd 配色里是金色 */
   --accent-hover: var(--dsw-alias-button-primary-hover);
   --on-accent: var(--dsw-alias-brand-text);
   --accent-soft: var(--dsw-alias-state-business-tertiary);
@@ -273,7 +274,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .m.user .bubble.flying { visibility: hidden; }
 .send-ghost { position: fixed; z-index: 900; pointer-events: none; box-sizing: border-box; overflow: hidden; white-space: pre-wrap; word-break: break-word; will-change: left, top, width, height; }
 .composer.launching textarea { color: transparent; }
-.m.user.turn-landed::after { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; animation: turn-land var(--dsh-claude-period-landed) var(--dsh-claude-ease-out) forwards; }
+.m.user.turn-landed::after { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 2px; border-radius: 1px; background: var(--accent-2); pointer-events: none; animation: turn-land var(--dsh-claude-period-landed) var(--dsh-claude-ease-out) forwards; }
 :root[data-motion="reduced"] .m.user.turn-landed::after { animation: none; }
 .bubble { background: var(--bubble); padding: 10px 16px; border-radius: 18px; white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.6; }
 .bubble.folded { max-height: 15em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); }
@@ -482,7 +483,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .wait-dots { position: relative; display: inline-block; flex: none; width: 18px; height: 14px; }
 .wait-dots .wl-lane { position: absolute; inset: 0; }
 .wait-dots .wl-lane.is-resting { display: none; }
-.wait-dots .wl-dot { position: absolute; bottom: 0; left: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+.wait-dots .wl-dot { position: absolute; bottom: 0; left: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--accent-2);
   transform-origin: 50% 50%; translate: 0 0; scale: 1; opacity: 0;
   --wl-centre: 0px; --wl-line-x: 0; --wl-line-y: -1;
   --wl-end-x: calc(var(--wl-centre) + var(--wl-line-x) * var(--dsh-claude-distance-travel));
@@ -970,9 +971,9 @@ select.dlg-input.att-input { padding-right: 6px; }
 /* 底部统计栏 */
 .stats-line { align-self: flex-end; padding: 2px 6px; border-radius: var(--r-xs); font-size: 11.5px; color: var(--ink-4); font-variant-numeric: tabular-nums; transition: color var(--dur-feedback), background var(--dur-feedback); }
 .stats-line:hover { color: var(--ink-2); background: var(--hover); }
-.sendbtn { width: 32px; height: 32px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 17px; font-weight: 600; display: grid; place-items: center; margin-left: 4px; transition: opacity var(--dur-feedback), transform var(--dur-feedback); }
+.sendbtn { width: 32px; height: 32px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 17px; font-weight: 600; display: grid; place-items: center; margin-left: 4px; transition: opacity var(--dur-feedback), transform var(--dur-feedback); }
 .sendbtn:not(:disabled):hover { transform: scale(1.04); }
-.sendbtn:disabled { background: var(--border-3); opacity: 1; }
+.sendbtn:disabled { background: var(--border-3); color: #fff; opacity: 1; }
 .sendbtn.stop { background: var(--ink); }
 .sendbtn.stop i { width: 10px; height: 10px; border-radius: 2px; background: var(--canvas); }
 /* /goal：输入框上方的 ◎ 条 */
@@ -1004,10 +1005,10 @@ select.dlg-input.att-input { padding-right: 6px; }
   display: none; grid-template-columns: auto auto; column-gap: 8px; row-gap: 4px;
   padding: 6px 9px; background: var(--card); color: var(--ink);
   box-shadow:
-    0 -2px 0 0 var(--accent),
-    0 2px 0 0 var(--accent),
-    -2px 0 0 0 var(--accent),
-    2px 0 0 0 var(--accent);
+    0 -2px 0 0 var(--accent-2),
+    0 2px 0 0 var(--accent-2),
+    -2px 0 0 0 var(--accent-2),
+    2px 0 0 0 var(--accent-2);
   font-family: var(--font-pixel), var(--font-code);
   font-size: 12px; line-height: 12px; font-weight: 400;
   font-synthesis: none; -webkit-font-smoothing: none;
@@ -1018,12 +1019,12 @@ select.dlg-input.att-input { padding-right: 6px; }
 .mascot-bubble[data-open] { display: grid; }
 .mascot-bubble::after {
   content: ""; position: absolute; top: calc(100% + 2px); left: 36px;
-  width: 2px; height: 2px; background: var(--accent);
-  box-shadow: 2px 0 0 0 var(--accent), 4px 0 0 0 var(--accent), 2px 2px 0 0 var(--accent);
+  width: 2px; height: 2px; background: var(--accent-2);
+  box-shadow: 2px 0 0 0 var(--accent-2), 4px 0 0 0 var(--accent-2), 2px 2px 0 0 var(--accent-2);
 }
 .mascot.is-right .mascot-bubble::after {
   left: auto; right: 36px;
-  box-shadow: -2px 0 0 0 var(--accent), -4px 0 0 0 var(--accent), -2px 2px 0 0 var(--accent);
+  box-shadow: -2px 0 0 0 var(--accent-2), -4px 0 0 0 var(--accent-2), -2px 2px 0 0 var(--accent-2);
 }
 .mb-row { display: contents; }
 .mb-k { grid-column: 1; }
