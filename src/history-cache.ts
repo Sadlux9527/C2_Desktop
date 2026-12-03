@@ -102,6 +102,7 @@ export function readSessionsCache<T>(active?: string): T[] | null {
 /** 服务器回来的首页存一份。写盘在后台做，失败就算了。 */
 export function savePage(session: string, events: ChatEvent[], more: boolean) {
   const page: CachedPage = { session, events, more, at: Date.now() };
+  mem.delete(session); // 重新放到最后：先丢的是最久没打开的，不是最早放进来的
   mem.set(session, page);
   if (mem.size > MAX_SESSIONS) mem.delete(mem.keys().next().value!);
   let size = 0;
