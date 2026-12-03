@@ -1301,10 +1301,7 @@ export const useC2 = create<S>((set, get) => {
             backgroundPrune: true,
           });
           if (createsNewSession) takenSnap = { folder: snapDir, snapId: snap.id };
-          const skip = rwMod.formatSnapshotSkipSummary(snap);
-          if (snap.skippedLarge.length > 0 && skip) {
-            get().localNoteFor(cur, `本轮快照已保存（${skip}）`, "warn");
-          }
+          // 跳过了哪些文件不在这里提示，回退确认框里会列出来
         } catch (e: any) {
           const msg = e?.message || String(e);
           if (!/不适合作为快照工作区/.test(msg)) {
