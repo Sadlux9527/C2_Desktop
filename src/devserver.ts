@@ -326,7 +326,7 @@ async function shOncePty(script: string, timeoutMs: number): Promise<{ code: num
 
 // ---------------------------------------------------------------- Windows：没有 zsh / lsof / ps，用 PowerShell
 
-/** 跑一段 PowerShell，收齐输出（Foldlane 壳的 proc.run 不限程序）。 */
+/** 跑一段 PowerShell，收齐输出（Urd 壳的 proc.run 不限程序）。 */
 async function psOnce(script: string, timeoutMs = 8000): Promise<{ code: number; out: string }> {
   const r = await native.runProc("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], { timeoutMs });
   if (r.timedOut) throw new Error("查询超时");

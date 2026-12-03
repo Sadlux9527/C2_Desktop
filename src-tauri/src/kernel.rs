@@ -208,7 +208,7 @@ mod tests {
     fn only_the_official_program_counts_as_running() {
         assert!(is_kernel_exe("\"C2 Cloud.exe\",\"12\",\"Console\",\"1\",\"9 K\"\r\n"));
         assert!(is_kernel_exe("\"c2ly-desktop.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
-        assert!(!is_kernel_exe("\"foldlane.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
+        assert!(!is_kernel_exe("\"urd-desktop.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
         assert!(!is_kernel_exe("INFO: No tasks are running which match the specified criteria."));
         #[cfg(target_os = "macos")]
         assert!(!is_kernel(std::process::id(), DEFAULT_ID)); // pid 活着，但不是官方程序

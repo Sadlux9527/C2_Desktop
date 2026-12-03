@@ -609,7 +609,7 @@ export function Sidebar({
           : wsGroups.length > 0);
 
   const brandMode = brandTheme.brandMode || "default";
-  const brandName = (brandMode === "custom" && brandTheme.brandName) || "Foldlane";
+  const brandName = (brandMode === "custom" && brandTheme.brandName) || "Urd";
 
   return (
     <aside

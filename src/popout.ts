@@ -184,7 +184,7 @@ export async function popOut(tab: PanelTab): Promise<void> {
   hookHost();
   const r = await native.call<{ id: number }>("win.open", {
     path: `/claude/index.html?popout=${encodeURIComponent(tab)}`,
-    title: `Foldlane · ${PANEL_TITLES[tab]}`,
+    title: `Urd Desktop · ${PANEL_TITLES[tab]}`,
     w: 560, h: 760,
   });
   pops.set(r.id, { id: r.id, tab, ready: false });

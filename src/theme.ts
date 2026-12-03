@@ -46,7 +46,7 @@ export interface Theme {
   proseFont: ProseFont;
   codeFont: CodeFont;
   custom: CustomColors;
-  /** 品牌栏：默认 Foldlane、隐藏、或自定义名称与图标（DSH brand） */
+  /** 品牌栏：默认 Urd、隐藏、或自定义名称与图标（DSH brand） */
   brandMode?: BrandMode;
   brandName?: string;
   brandIcon?: string;

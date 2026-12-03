@@ -358,7 +358,7 @@ export function HomeView() {
       <div className="home-stack">
         <div className="home-hero-head">
           <h1 className="home-greeting">
-            <img className="home-mark" src="./foldlane.svg" alt="" />
+            <img className="home-mark" src="./urd.svg" alt="" />
             <span className="home-greeting-text">{greeting(member)}</span>
           </h1>
         </div>

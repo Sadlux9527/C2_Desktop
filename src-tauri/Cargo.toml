@@ -1,13 +1,13 @@
 [package]
-name = "foldlane"
+name = "urd-desktop"
 version = "0.2.0"
-description = "C2 Cloud 的第三方桌面客户端（自用）"
+description = "兼容 C2 Cloud 的第三方桌面客户端"
 license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.92"
 
 [lib]
-name = "foldlane_lib"
+name = "urd_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

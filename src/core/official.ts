@@ -1,5 +1,5 @@
 // 第一次用内置核心：把官方 C2 Cloud 里存的设置搬过来。只搬下面列出的字段，邀请码那几项不搬。
-// 纯函数，读官方和落盘在 import.ts。之后以 Foldlane 自己存的为准，不再回头看官方。
+// 纯函数，读官方和落盘在 import.ts。之后以 Urd 自己存的为准，不再回头看官方。
 import { officialPrefs } from "../kernel-prefs.ts";
 import type { ConnRec } from "./conn-state.ts";
 

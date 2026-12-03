@@ -1,6 +1,6 @@
 {
-  "identifier": "io.foldlane.desktop.coretest",
-  "productName": "Foldlane Core Test",
+  "identifier": "io.urd.desktop.coretest",
+  "productName": "Urd Desktop Core Test",
   "build": {
     "beforeBuildCommand": "pnpm exec vite build",
     "beforeDevCommand": "pnpm exec vite --host 127.0.0.1 --port 5199 --strictPort",

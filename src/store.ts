@@ -609,7 +609,7 @@ export const useC2 = create<S>((set, get) => {
     set({ update: { notice, current: notice.current, dismissed: dismissedVer === notice.version, job: null } });
   };
   on("c2ly-update", (payload: any) => {
-    if (isCoreMode) { if (payload?.version) get().localNote(`官方核心有新版 ${payload.version}，等 Foldlane 更新后就会用上。`); return; }
+    if (isCoreMode) { if (payload?.version) get().localNote(`官方核心有新版 ${payload.version}，等 Urd 更新后就会用上。`); return; }
     if (!isEmbedded) { setTimeout(() => get().refreshUpdate(), 400); return; }
     takeUpdate(payload);
   });
@@ -1550,7 +1550,7 @@ export const useC2 = create<S>((set, get) => {
       if (isShell) {
         // 壳里以单账号为主：账号在官方 C2 Cloud 窗口里切，这里只把它叫出来
         const name = get().prefs.accounts.find((a) => a.id === id)?.name || id;
-        set({ switchJob: { id, name, phase: "failed", detail: "Foldlane 里请在 C2 Cloud 窗口切换账号，已把它叫出来", ok: false } });
+        set({ switchJob: { id, name, phase: "failed", detail: "Urd 里请在 C2 Cloud 窗口切换账号，已把它叫出来", ok: false } });
         void kernelCtl("window").catch(() => undefined);
         return;
       }

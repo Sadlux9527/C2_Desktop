@@ -34,7 +34,7 @@ const app = {
 };
 const port = new URLSearchParams(location.search).get("port");
 if (native.hello && port) void native.hello().then((h) => {
-  if (h?.bundleId !== "io.foldlane.desktop.coretest") return;
+  if (h?.bundleId !== "io.urd.desktop.coretest") return;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
   ws.onmessage = async ({ data }) => {
     const { id, js } = JSON.parse(data);

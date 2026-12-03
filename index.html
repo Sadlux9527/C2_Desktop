@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="./foldlane.svg" />
-    <title>Foldlane</title>
+    <link rel="icon" href="./urd.svg" />
+    <title>Urd Desktop</title>
   </head>
   <body>
     <div id="root"></div>
@@ -33,8 +33,8 @@
           box.appendChild(h); box.appendChild(pre); box.appendChild(btn);
           root.appendChild(box);
         }
-        window.addEventListener("error", function (e) { showBootError("Foldlane 启动出错", (e && (e.error && e.error.stack || e.message)) || "未知脚本错误"); });
-        window.addEventListener("unhandledrejection", function (e) { showBootError("Foldlane 启动出错", (e && e.reason && (e.reason.stack || e.reason.message || e.reason)) || "未处理的异步错误"); });
+        window.addEventListener("error", function (e) { showBootError("Urd 启动出错", (e && (e.error && e.error.stack || e.message)) || "未知脚本错误"); });
+        window.addEventListener("unhandledrejection", function (e) { showBootError("Urd 启动出错", (e && e.reason && (e.reason.stack || e.reason.message || e.reason)) || "未处理的异步错误"); });
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>

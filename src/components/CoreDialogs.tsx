@@ -89,7 +89,7 @@ function Phone({ svg, url, until }: { svg: string; url: string; until: string })
   return (
     <Modal title="用手机扫码" onClose={close}>
       <img className="core-qr" alt="绑定手机用的二维码" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(/xmlns=/.test(svg) ? svg : svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"'))}`} />
-      <p className="dlg-body">用手机相机扫这个二维码，打开后点「绑定」，用面容或指纹确认。{until && `${until} 前有效，`}只能绑定一台手机。以后在手机上打开同一个网址，用面容或指纹就能登录。活还是在这台电脑上干，电脑要开着 Foldlane。</p>
+      <p className="dlg-body">用手机相机扫这个二维码，打开后点「绑定」，用面容或指纹确认。{until && `${until} 前有效，`}只能绑定一台手机。以后在手机上打开同一个网址，用面容或指纹就能登录。活还是在这台电脑上干，电脑要开着 Urd。</p>
       <p className="vh" role="status">{copied}</p>
       <div className="dlg-actions">
         <button type="button" className="ghost" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied("已复制"), () => setCopied("没复制成"))}>{copied || "复制链接"}</button>

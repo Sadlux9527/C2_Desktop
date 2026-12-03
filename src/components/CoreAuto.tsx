@@ -60,7 +60,7 @@ export function SchedulesTab() {
   const edit = (id: string, patch: Partial<Schedule>) => save((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   return (
     <div className="set-pane">
-      <p className="set-d">到点时自动开一个新对话，把提示发出去。Foldlane 要开着。当时有对话在运行或你正在输入，就等到空闲再开始，最多等两小时。用的是你的正常额度。</p>
+      <p className="set-d">到点时自动开一个新对话，把提示发出去。Urd 要开着。当时有对话在运行或你正在输入，就等到空闲再开始，最多等两小时。用的是你的正常额度。</p>
       {!list.length && <p className="p-empty">还没有定时任务。</p>}
       {list.map((s) => (
         <fieldset key={s.id} className="core-task">

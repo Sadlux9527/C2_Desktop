@@ -6,7 +6,7 @@ import * as native from "../../src/native";
 // Run only with the dedicated identifier. Neither phase reads a device identity.
 async function run() {
   const hello = await native.hello();
-  if (hello?.bundleId !== "io.foldlane.desktop.coretest" || !isCoreMode) throw new Error("需要独立内测构建");
+  if (hello?.bundleId !== "io.urd.desktop.coretest" || !isCoreMode) throw new Error("需要独立内测构建");
   if (hello.win) {
     await native.call("win.post", {to:0, msg:{phase:"child-ready"}});
     native.on("win.message", async e => {

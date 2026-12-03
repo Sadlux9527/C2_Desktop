@@ -133,7 +133,7 @@ function GeneralTab() {
         <Switch on={prefs.keepRunning} onChange={(v) => setLocalPref("keepRunning", v)} label="关闭窗口后保持运行" />
       </SettingRow>
       {isShell && (
-        <SettingRow title="Foldlane 版本" desc={`有新版时会在对话上方提示，点了才安装。${isCoreMode ? "内置核心跟着一起更新" : "C2 Cloud 由它自己更新"}`}>
+        <SettingRow title="Urd 版本" desc={`有新版时会在对话上方提示，点了才安装。${isCoreMode ? "内置核心跟着一起更新" : "C2 Cloud 由它自己更新"}`}>
           <AppVersionCtl />
         </SettingRow>
       )}
@@ -598,14 +598,14 @@ function BrandSection({ theme, update }: { theme: Theme; update: (patch: Partial
   return (
     <>
       <h3>品牌</h3>
-      <SettingRow title="侧栏品牌栏" desc="切换默认 Foldlane 标识、隐藏品牌栏，或自定义品牌名与图标">
+      <SettingRow title="侧栏品牌栏" desc="切换默认 Urd 标识、隐藏品牌栏，或自定义品牌名与图标">
         <Segments<BrandMode>
           small
           label="侧栏品牌栏"
           value={brandMode}
           onChange={(m) => update({ brandMode: m })}
           options={[
-            { value: "default", label: "Foldlane" },
+            { value: "default", label: "Urd" },
             { value: "custom", label: "自定义" },
             { value: "hidden", label: "隐藏" },
           ]}

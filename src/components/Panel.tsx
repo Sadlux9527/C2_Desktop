@@ -761,7 +761,7 @@ const PopIcon = () => (
 export function PopoutPanel({ tab }: { tab: PanelTab }) {
   const d = usePanelData();
   useEffect(() => {
-    document.title = `Foldlane · ${PANEL_TITLES[tab]}`;
+    document.title = `Urd Desktop · ${PANEL_TITLES[tab]}`;
     const onKey = (e: KeyboardEvent) => {
       // Windows 上是 Ctrl+W；终端里的 Ctrl+W 归 shell（删一个词）
       const mod = IS_WIN ? e.ctrlKey && !e.metaKey && tab !== "terminal" : e.metaKey && !e.ctrlKey;

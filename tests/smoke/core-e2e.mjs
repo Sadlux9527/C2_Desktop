@@ -155,7 +155,7 @@ function leaks(home, secrets) {
   return bad;
 }
 const dataFile = (home, name) => join(home, 'Library/Application Support/C2Refresh', name);
-const corePrefs = (home) => JSON.parse(readFileSync(dataFile(home, 'core-prefs.io.foldlane.desktop.coretest.json'), 'utf8'));
+const corePrefs = (home) => JSON.parse(readFileSync(dataFile(home, 'core-prefs.io.urd.desktop.coretest.json'), 'utf8'));
 
 // ---- 场景 ----
 const tests = [];
@@ -319,9 +319,9 @@ test('官方被打开就让开；拒绝接管不抢；同意后等它退出再�
   await delay(4000);
   assert.equal(C.hellos.length, n, '让开后还在连');
   assert.equal(o.exitCode ?? o.signalCode, null, '不该动官方');
-  // 官方先开着，再开 Foldlane：先问
+  // 官方先开着，再开 Urd：先问
   await shut(); await open(home1);
-  await dialog(/由 Foldlane 接管/); await click('先不接管');
+  await dialog(/由 Urd 接管/); await click('先不接管');
   await sees(/官方 C2 Cloud 开着/); await delay(4000);
   assert.equal(C.hellos.length, n, '拒绝后还在连');
   assert.equal(o.exitCode ?? o.signalCode, null);

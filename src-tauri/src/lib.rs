@@ -1,4 +1,4 @@
-//! Foldlane：可通过本机 bridge 连接官方窗口，也可手动接管到内置核心。
+//! Urd Desktop：可通过本机 bridge 连接官方窗口，也可手动接管到内置核心。
 //! 页面连 bridge 在 src/bridge.ts；页面要的本机能力走 native 命令（src-tauri/src/native）。
 
 mod c2;

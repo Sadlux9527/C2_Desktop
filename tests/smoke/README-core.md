@@ -9,8 +9,8 @@ pnpm typecheck
 node --experimental-strip-types --test tests/smoke/core-events.test.mjs tests/smoke/core-conn.test.mjs
 (cd src-tauri && cargo tree --locked --offline -d && cargo test --locked --offline --lib)
 C2DESK_SMOKE=1 pnpm tauri build --config src-tauri/tauri.core-test.conf.json --debug --no-bundle --target universal-apple-darwin -- --locked
-node tests/smoke/run-core.mjs src-tauri/target/universal-apple-darwin/debug/foldlane
-C2DESK_E2E_SHOTS="$PWD/tmp/core-stage23" node tests/smoke/core-e2e.mjs src-tauri/target/universal-apple-darwin/debug/foldlane
+node tests/smoke/run-core.mjs src-tauri/target/universal-apple-darwin/debug/urd-desktop
+C2DESK_E2E_SHOTS="$PWD/tmp/core-stage23" node tests/smoke/core-e2e.mjs src-tauri/target/universal-apple-darwin/debug/urd-desktop
 ```
 
 Rust 回环服务器使用内存中的合成身份，检查 WSS 指纹、代理拒绝、签名登录、收发和重连。首个任务要求写文件，核对授权拒绝后文件仍不存在。事件测试让快照和实时事件交错到达。原生冒烟页启动两个窗口，在主窗口刷新后检查权限快照及子窗口报到。Windows 可通过手动工作流 `smoke-windows` 的 `core-embed` 作业运行原生构建和双窗冒烟。
@@ -29,9 +29,9 @@ Rust 回环服务器使用内存中的合成身份，检查 WSS 指纹、代理�
 
 2026-12-03，用户在 Mac 上完成了真实账号验收。拒绝接管后官方保持在线，随后测试版接管并读取了项目目录。两个账号来回切换正常，切回官方后原账号能正常收发消息。阶段 2～3 本次工作已完成。全新系统用户激活和 Windows 真机验收按用户安排延期。
 
-独立测试程序 `io.foldlane.desktop.coretest` 默认使用内置核心。可在「设置 → 通用与权限 → 核心 → 由谁连接服务器」切换模式，重启生效。
+独立测试程序 `io.urd.desktop.coretest` 默认使用内置核心。可在「设置 → 通用与权限 → 核心 → 由谁连接服务器」切换模式，重启生效。
 
-1. 在空闲时段退出原先安装的 Foldlane，保持官方 C2 Cloud 在线，再启动测试程序。首次使用先阅读并同意隐私条款。接管弹窗里先选「先不接管」，核对官方仍在线、测试程序显示未连接。
+1. 在空闲时段退出原先安装的 Urd Desktop，保持官方 C2 Cloud 在线，再启动测试程序。首次使用先阅读并同意隐私条款。接管弹窗里先选「先不接管」，核对官方仍在线、测试程序显示未连接。
 2. 在连接条点「导入设置并接管」（已有账号时点「退出官方并接管」）。首次导入后核对账号、权限和项目文件夹，并确认官方进程已经退出、测试程序已连接。向本机项目发一条消息，请它列出目录。需要独立核对设备身份时，由官方团队查同次登录的服务端记录。
 3. 有第二个 C2 Cloud 账号时，在「设置 → 账号与用量」来回切换一次，分别核对账号名、用量和对话。回退时从「由谁连接服务器」选「官方 C2 Cloud」，点「断开并重启」，用原账号验证收发消息。内置模式新增的账号或设置需要在官方窗口另行配置。
 4. 在全新的系统用户下，用测试激活码走完「隐私条款 → 激活 → 上线」。Windows 真机还需复测阶段 2～3 的接管、系统凭据、归档与恢复。下文的 Windows 工作流记录对应阶段 0～1 的提交 `21d82f9`。
