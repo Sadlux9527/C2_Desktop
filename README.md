@@ -93,10 +93,10 @@
 
 ---
 
-## 架构（方案 B）
+## 架构
 
 - **官方原包当内核**：电脑上正常安装并登录官方 **C2 Cloud**，由官方负责登录签名 v2、服务器证书、激活重定向、地址迁移与自动更新。
-- **本仓负责前端与跨平台外壳**：基于 **Tauri v2 + React 19 + TypeScript + Zustand v5**，通过本机 `bridge.json`（`127.0.0.1` WebSocket）与官方内核通信，不修改官方二进制，用户无需安装 Node.js。
+- **本仓负责前端与跨平台外壳**：基于 **Tauri v2 + React 19 + TypeScript + Zustand v5**，通过本机 `bridge.json`（`127.0.0.1` WebSocket）与官方内核通信。
 
 ### 本地开发
 
