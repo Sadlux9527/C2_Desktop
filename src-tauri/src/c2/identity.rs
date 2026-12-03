@@ -133,6 +133,19 @@ impl CredentialBuilderApi for Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cancelled_keychain_read_is_distinct_from_missing_identity() {
+        for code in [-128, -25293] {
+            let error =
+                keyring::macos::decode_error(security_framework::base::Error::from_code(code));
+            assert_eq!(read_error(error), "用户拒绝了钥匙串访问，请重试");
+        }
+        let missing =
+            keyring::macos::decode_error(security_framework::base::Error::from_code(-25300));
+        assert_eq!(read_error(missing), "系统凭据库中没有此设备身份（NoEntry）");
+    }
+
     #[test]
     fn selected_profile_and_read_only_store() {
         assert!(account(None).is_err());
