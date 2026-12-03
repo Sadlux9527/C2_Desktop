@@ -25,7 +25,7 @@ const DEFAULTS: AttentionPrefs = {
   notifyDone: true,
   notifyAttention: true,
   soundLevel: "medium",
-  mascotPos: "right",
+  mascotPos: "hidden",
   mascotBubble: false,
   mascotFiveHour: true,
   mascotWeek: true,

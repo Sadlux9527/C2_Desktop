@@ -1,4 +1,4 @@
-/* Urd 默认配色：取自应用图标，靛蓝底、金线。变量名和 tokens.css 里其他配色一致；--accent-2 是点缀用的金色。 */
+/* Urd 配色：取自应用图标，靛蓝底、金线。变量名和 tokens.css 里其他配色一致；--accent-2 是点缀用的金色。 */
 :root[data-palette="urd"][data-mode="light"] {
   --dsw-alias-bg-base: #ffffff;
   --dsw-alias-bg-layer-1: #ffffff;

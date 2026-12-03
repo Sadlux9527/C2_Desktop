@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { motionMs } from "./motion";
 
 // 外观偏好：配色、浅深（切换时一帧换完，照 DSH theme-flip）、自定义颜色覆写与 WCAG 对比度检查、三种字体角色、动效档位、页面缩放、界面字号。
-// 色值在 tokens.css（tools/gen-tokens.mjs 从 DSH 生成）和 styles/palette-urd.css（默认的 Urd 配色），这里只往 <html> 上写属性和覆写变量。
+// 色值在 tokens.css（tools/gen-tokens.mjs 从 DSH 生成）和 styles/palette-urd.css（Urd 配色），这里只往 <html> 上写属性和覆写变量。
 
 export interface Palette {
   id: string;
@@ -13,8 +13,8 @@ export interface Palette {
 }
 
 export const PALETTES: Palette[] = [
+  { id: "claude", name: "默认", accent: "#d97757", swatches: ["#d97757", "#ffffff", "#191919", "#161616"] },
   { id: "urd", name: "Urd", accent: "#4f45b0", swatches: ["#4f45b0", "#e0b04f", "#ffffff", "#17171d"] },
-  { id: "claude", name: "Claude", accent: "#d97757", swatches: ["#d97757", "#ffffff", "#191919", "#161616"] },
   { id: "deepseek", name: "DeepSeek", accent: "#4d6bfe", swatches: ["#4d6bfe", "#fbfcff", "#13161d", "#0f1115"] },
   { id: "parchment", name: "羊皮纸", accent: "#b5673a", swatches: ["#b5673a", "#f7f1e3", "#1d1a16", "#2a241c"] },
   { id: "forest", name: "森林", accent: "#3f8f6f", swatches: ["#3f8f6f", "#f7fbf7", "#151a17", "#14201a"] },
@@ -55,7 +55,7 @@ export interface Theme {
 
 const KEY = "c2-refresh-theme";
 const DEFAULT: Theme = {
-  palette: "urd",
+  palette: "claude",
   appearance: "system",
   motion: "system",
   zoom: 1,
@@ -272,7 +272,7 @@ export function resolveCssColor(varName: string): string {
 }
 
 /** 把 CSS 变量当前解析出的颜色转成 #rrggbb（供 <input type="color"> 显示真实预设色）。 */
-export function resolveCssHex(varName: string, fallback = "#4f45b0"): string {
+export function resolveCssHex(varName: string, fallback = "#d97757"): string {
   const p = parseRgbCss(resolveCssColor(varName));
   if (!p) return fallback;
   const hex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");

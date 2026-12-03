@@ -433,7 +433,7 @@ function AppearanceTab() {
       </SettingRow>
       <div className="set-block">
         <div className="set-t">配色方案</div>
-        <div className="set-d">默认是 Urd 的靛蓝配金，另有 6 套可选，点卡片即刻生效</div>
+        <div className="set-d">共 7 套，点卡片即刻生效</div>
         <div className="pal-grid" role="radiogroup" aria-label="配色方案">
           {PALETTES.map((p) => {
             const active = theme.palette === p.id;
@@ -478,7 +478,7 @@ function AppearanceTab() {
                 <span className="color-name">{f.label}</span>
                 <input
                   type="color"
-                  value={val || resolvedHex[f.key] || "#4f45b0"}
+                  value={val || resolvedHex[f.key] || "#d97757"}
                   aria-label={f.label}
                   onChange={(e) => setCustom(f.key, e.target.value)}
                 />

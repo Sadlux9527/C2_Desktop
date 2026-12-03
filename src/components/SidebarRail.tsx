@@ -1,4 +1,5 @@
 // 收起后的 52px 快捷图标轨（从 Sidebar.tsx 拆出；读取统一 useUiPrefs 与 useTheme）。
+import { UrdMark } from "./Brand";
 import { useShallow } from "zustand/react/shallow";
 import { useProject } from "../project/store";
 import { folderOf, useC2 } from "../store";
@@ -34,7 +35,7 @@ export function SidebarRail({
             {brandMode === "custom" && brandTheme.brandIcon ? (
               <img className="brand-custom-img" src={brandTheme.brandIcon} alt="" />
             ) : (
-              <span className="brand-mark" />
+              <UrdMark />
             )}
           </button>
         )}
