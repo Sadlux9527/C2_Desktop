@@ -3,6 +3,7 @@ import { WaitDots } from "./WaitDots";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { MOVE_TO_MODEL, overtimeMargin, useC2 } from "../store";
+import { useUiPrefs } from "../ui-prefs";
 import { parseReviewFindings } from "../devflow";
 import type { Item } from "../timeline";
 import { codeWrap, md, mdStreamParts } from "../markdown";
@@ -265,7 +266,7 @@ const AiMsg = memo(function AiMsg({
   const fullHtml = useMemo(() => (streamParts ? "" : md(item.text, item.streaming)), [streamParts, item.text, item.streaming]);
   const tailHtml = useMemo(() => (streamParts ? md(streamParts.tail, true) : ""), [streamParts]);
   // innerHTML 刚换完、还没画：新长出来的字排进逐字淡入（分块模式下只扫描末尾活跃块，省去整段遍历和对齐）
-  const revealOn = useC2((s) => s.chatReveal);
+  const revealOn = useUiPrefs((s) => s.chatReveal);
   useLayoutEffect(() => {
     if (streamParts) {
       revealScan(prose.current, false);
@@ -488,18 +489,27 @@ function useStreamSlide(col: React.RefObject<HTMLDivElement | null>) {
 }
 
 export function Chat() {
-  const { items, hasMore, loading, loadOlder, current, running, showTurnNav, viewMode } = useC2(useShallow((s) => ({
+  const { items, hasMore, loading, loadOlder, current, running } = useC2(useShallow((s) => ({
     items: s.items,
     hasMore: s.hasMore,
     loading: s.loading,
     loadOlder: s.loadOlder,
     current: s.current,
     running: !!s.sessions.find((c) => c.id === s.current)?.running,
+  })));
+  const { showTurnNav, viewMode, chatAnchor } = useUiPrefs(useShallow((s) => ({
     showTurnNav: s.showTurnNav,
     viewMode: s.viewMode,
+    chatAnchor: s.chatAnchor,
   })));
   const box = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  /** DSH chat-anchor：回答首行定位（发新消息后把该轮锚在视口顶部，长提问则贴近回答起点，长回答往下自然展开不被推走） */
+  const anchorTurnId = useRef<number | null>(null);
+  const anchoredUsers = useRef<Set<number>>(new Set());
+  const progScroll = useRef(false);
+  const [anchorPad, setAnchorPad] = useState(0);
+  const anchorPadRef = useRef(0); anchorPadRef.current = anchorPad;
   const [below, setBelow] = useState(false);
   const [landedId, setLandedId] = useState<number | null>(null);
   const landTimer = useRef(0);
@@ -518,7 +528,13 @@ export function Chat() {
     return map;
   }, [items]);
 
-  useEffect(() => { follow.current = true; setBelow(false); }, [current]);
+  useEffect(() => {
+    follow.current = true;
+    anchorTurnId.current = null;
+    anchoredUsers.current.clear();
+    setAnchorPad(0);
+    setBelow(false);
+  }, [current]);
   const col = useRef<HTMLDivElement>(null);
   // 步骤日志、计划卡片里的本机图片（回答正文由 AiMsg 自己填）
   useLayoutEffect(() => { hydrateLocalImages(col.current); }, [items]);
@@ -530,29 +546,99 @@ export function Chat() {
     const first = items[0]?.id;
     // 还在滑的先停住，记下还没走完的距离，再量高度
     const carried = slide.stop();
-    // 同一个对话、正在跑、末尾只多了一两行（或最后一行在长）：是流式在长，才滑；打开对话、翻页、自己刚发的消息都不滑
-    const last = items[items.length - 1];
+    const sameSession = prevSession.current === current;
     const grows = items.length - prevLen.current;
-    const streamGrow = running && prevSession.current === current && grows >= 0 && grows <= 2 && !(last?.k === "user" && last.fresh);
+    // 找最新一条用户消息：按 fresh + 未锚定 ID 判定，连续追问（无需先滚回底部）与新会话首轮均可触发
+    let latestUser: Extract<Item, { k: "user" }> | undefined;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.k === "user") { latestUser = it; break; }
+    }
+    const freshUser = !!latestUser?.fresh && !anchoredUsers.current.has(latestUser.id);
+    const streamGrow = running && sameSession && grows >= 0 && grows <= 2 && !freshUser;
     prevSession.current = current; prevLen.current = items.length;
+
+    // 回答首行定位：刚发出新提问时定位到该轮起点（提问很长时直接贴近回答首行），底部只补刚好够用的留白
+    if (chatAnchor && freshUser && latestUser) {
+      const targetId = latestUser.id;
+      anchoredUsers.current.add(targetId);
+      anchorTurnId.current = targetId;
+      follow.current = false;
+      setBelow(false);
+      const calcAnchorTarget = (sc: HTMLDivElement, colEl: HTMLDivElement) => {
+        const node = sc.querySelector<HTMLElement>(`[data-turn="${targetId}"]`);
+        if (!node) return null;
+        const scRect = sc.getBoundingClientRect();
+        const nodeRect = node.getBoundingClientRect();
+        const nodeTop = sc.scrollTop + nodeRect.top - scRect.top;
+        // 短提问保留提问+回答首行；长提问（超视口 35%）直接把锚点下移到提问底部/回答起点，避免回答首行被挤出视口
+        const targetTop = nodeRect.height <= sc.clientHeight * 0.35
+          ? Math.max(0, nodeTop - 16)
+          : Math.max(0, nodeTop + nodeRect.height - 24);
+        const naturalH = colEl.scrollHeight - anchorPadRef.current;
+        const neededPad = targetTop <= 16 ? 0 : Math.max(0, Math.round(targetTop + sc.clientHeight - naturalH));
+        return { targetTop, neededPad };
+      };
+      requestAnimationFrame(() => {
+        const sc = box.current;
+        const colEl = col.current;
+        if (!sc || !colEl) return;
+        const m = calcAnchorTarget(sc, colEl);
+        if (!m) return;
+        setAnchorPad(m.neededPad);
+        requestAnimationFrame(() => {
+          const sc2 = box.current;
+          if (!sc2) return;
+          progScroll.current = true;
+          sc2.scrollTop = m.targetTop;
+          requestAnimationFrame(() => { progScroll.current = false; });
+        });
+      });
+      prevH.current = el.scrollHeight; prevFirst.current = first;
+      return;
+    }
+
     // 往前加载了一页：保持视线不跳
     if (prevFirst.current !== undefined && first !== prevFirst.current && el.scrollHeight > prevH.current && !follow.current) {
       el.scrollTop += el.scrollHeight - prevH.current;
+    } else if (chatAnchor && anchorTurnId.current !== null) {
+      // 回答变长时动态收回多余的底部留白，避免回答撑满后底部留一大块空白
+      const colEl = col.current;
+      if (colEl && anchorPadRef.current > 0) {
+        const naturalH = colEl.scrollHeight - anchorPadRef.current;
+        const needed = Math.max(0, Math.round(el.scrollTop + el.clientHeight - naturalH));
+        if (needed < anchorPadRef.current - 16) setAnchorPad(needed);
+      }
+      // 锚定期间不把视线强行拖到底部；超出视口底部时浮出「回到底部 ↓」
+      if (el.scrollHeight - anchorPadRef.current - el.scrollTop - el.clientHeight > 80) setBelow(true);
     } else if (follow.current) {
       const before = el.scrollTop;
+      progScroll.current = true;
       el.scrollTop = el.scrollHeight;
       const moved = el.scrollTop - before;
+      requestAnimationFrame(() => { progScroll.current = false; });
       if (streamGrow && moved > 0) slide.start(carried + moved);
     } else setBelow(true);
     prevH.current = el.scrollHeight; prevFirst.current = first;
-  }, [items]);
+  }, [items, chatAnchor, current, running]);
   useEffect(() => slide.reset(), [current]);
+  useEffect(() => {
+    if (!chatAnchor) { anchorTurnId.current = null; setAnchorPad(0); }
+  }, [chatAnchor]);
+  // 本轮结束时释放锚定并收回残余底部留白（长回答在流式期间已逐步收回，短回答结束后也不留大块空白）
+  useEffect(() => {
+    if (!running) {
+      anchorTurnId.current = null;
+      if (anchorPadRef.current > 0) setAnchorPad(0);
+    }
+  }, [running]);
 
   const jumpToTurn = useCallback((id: number) => {
     const target = box.current?.querySelector<HTMLElement>(`[data-turn="${id}"]`);
     if (!target) return;
     const el = box.current!;
     follow.current = false;
+    anchorTurnId.current = null;
     // DSH turn-nav-jump：远处先跳到只差 480px，最后一段弹簧滑进去；落点短线在行上方 8px，留 24px 让它露出来
     glideScroll(el, () => el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 24);
     clearTimeout(landTimer.current);
@@ -580,14 +666,22 @@ export function Chat() {
   return (
     <div className={"chat-wrap" + (viewMode === "trace" ? " is-trace" : "")}>
       {local.overlay}
-      <div className="chat" ref={box} onClick={onClick} onContextMenu={local.onContextMenu} onKeyDown={local.onKeyDown} onScroll={(e) => {
-        const el = e.currentTarget;
-        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        if (follow.current) setBelow(false);
-        prevH.current = el.scrollHeight;
-      }}>
+      <div className="chat" ref={box} onClick={onClick} onContextMenu={local.onContextMenu} onKeyDown={local.onKeyDown}
+        onWheel={() => { anchorTurnId.current = null; if (!running && anchorPadRef.current > 0) setAnchorPad(0); }}
+        onTouchMove={() => { anchorTurnId.current = null; if (!running && anchorPadRef.current > 0) setAnchorPad(0); }}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (!progScroll.current) {
+            anchorTurnId.current = null;
+            if (!running && anchorPadRef.current > 0) setAnchorPad(0);
+          }
+          const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          follow.current = anchorTurnId.current === null && atBottom;
+          if (atBottom) setBelow(false);
+          prevH.current = el.scrollHeight;
+        }}>
         <div className="col-clip">
-        <div className="col" ref={col}>
+        <div className="col" ref={col} style={anchorPad > 0 ? { paddingBottom: anchorPad } : undefined}>
           {hasMore && <button type="button" className="more" disabled={loading} onClick={() => { follow.current = false; loadOlder(); }}>{loading ? "加载中…" : "加载更早的内容"}</button>}
           {loading && !items.length && current && <div className="chat-loading" role="status">正在加载对话…</div>}
           {items.map((it) => (
@@ -607,7 +701,14 @@ export function Chat() {
         </div>
       </div>
       {below && (
-        <button type="button" className="newbelow" onClick={() => { const el = box.current!; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); follow.current = true; setBelow(false); }}>
+        <button type="button" className="newbelow" onClick={() => {
+          anchorTurnId.current = null;
+          setAnchorPad(0);
+          const el = box.current!;
+          el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          follow.current = true;
+          setBelow(false);
+        }}>
           回到底部 ↓
         </button>
       )}
@@ -771,7 +872,7 @@ function holdsDraft(t: EventTarget | null): boolean {
 
 const TurnNav = memo(function TurnNav({ scroller, onJump }: { scroller: React.RefObject<HTMLDivElement | null>; onJump: (id: number) => void }) {
   const items = useC2((s) => s.items);
-  const pos = useC2((s) => s.turnNavPosition);
+  const pos = useUiPrefs((s) => s.turnNavPosition);
   // 保持用户轮次数组引用稳定：AI 流式输出期间 items 每帧变化，但 user 条目不变，避免反复解绑滚动监听和全量量位置
   const prevUsers = useRef<Extract<Item, { k: "user" }>[]>([]);
   const users = useMemo(() => {

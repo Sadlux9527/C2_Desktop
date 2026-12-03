@@ -6,6 +6,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 // ---------- 弹层 ----------
 // 同时只开一个：打开时关掉别的（DSH registerPopover / closeOtherPopovers）
 const openPopovers = new Map<string, () => void>();
+const popoverListeners = new Set<() => void>();
+const notifyPopovers = () => { popoverListeners.forEach((fn) => fn()); };
 /** 文件夹小图标（和侧栏「项目资料」同一个外形），用在项目文件夹标签前面；颜色跟随文字 */
 export function FolderIcon({ size = 13 }: { size?: number }) {
   return (
@@ -16,31 +18,45 @@ export function FolderIcon({ size = 13 }: { size?: number }) {
 }
 
 export function closeAllPopovers(except?: string) { for (const [k, close] of openPopovers) if (k !== except) close(); }
+/** 当前是否有任何打开的弹层（供侧栏悬停预览判断是否暂缓收起） */
+export function hasOpenPopovers(): boolean { return openPopovers.size > 0; }
+/** 订阅弹层开关变化（供 Hover Peek 在弹层关闭后立即重新判定是否收起） */
+export function subscribePopovers(fn: () => void): () => void {
+  popoverListeners.add(fn);
+  return () => { popoverListeners.delete(fn); };
+}
 
 export type Side = "above" | "above-left" | "below-left" | "below-right" | "right";
 const MARGIN = 8;
 
-/** 弹层的位置：照 DSH resolveAnchoredPosition + clampToViewport。放不下就翻到另一边，最后夹在窗口里。 */
-export function placeCard(rect: DOMRect, w: number, h: number, side: Side, gap: number) {
-  const vw = innerWidth, vh = innerHeight;
+/** 当前页面缩放倍率（#root { zoom: var(--page-zoom, 1) }）；用于把视口坐标换算回弹层所在的 CSS 坐标系 */
+export function pageZoom(): number {
+  const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--page-zoom"));
+  return Number.isFinite(z) && z > 0.2 ? z : 1;
+}
+
+/** 弹层的位置：照 DSH resolveAnchoredPosition + clampToViewport + page-zoom。放不下就翻到另一边，最后夹在窗口里。 */
+export function placeCard(rect: DOMRect, w: number, h: number, side: Side, gap: number, zoom = pageZoom()) {
+  const r = zoom === 1 ? rect : new DOMRect(rect.left / zoom, rect.top / zoom, rect.width / zoom, rect.height / zoom);
+  const vw = innerWidth / zoom, vh = innerHeight / zoom;
   let x: number, y: number;
   if (side === "right") {
-    x = rect.right + gap;
-    if (x + w > vw - MARGIN) x = Math.max(MARGIN, rect.left - gap - w);
-    y = Math.min(Math.max(MARGIN, rect.bottom - h), Math.max(MARGIN, vh - h - MARGIN));
+    x = r.right + gap;
+    if (x + w > vw - MARGIN) x = Math.max(MARGIN, r.left - gap - w);
+    y = Math.min(Math.max(MARGIN, r.bottom - h), Math.max(MARGIN, vh - h - MARGIN));
   } else {
-    const above = rect.top - gap - h, below = rect.bottom + gap;
+    const above = r.top - gap - h, below = r.bottom + gap;
     const fitsAbove = above >= MARGIN, fitsBelow = below + h <= vh - MARGIN;
-    const roomAbove = rect.top - gap - MARGIN, roomBelow = vh - MARGIN - below;
+    const roomAbove = r.top - gap - MARGIN, roomBelow = vh - MARGIN - below;
     if (side === "below-left" || side === "below-right") y = fitsBelow ? below : fitsAbove ? above : roomBelow >= roomAbove ? Math.max(MARGIN, vh - h - MARGIN) : MARGIN;
     else y = fitsAbove ? above : fitsBelow ? below : roomAbove >= roomBelow ? MARGIN : Math.max(MARGIN, vh - h - MARGIN);
-    x = side === "above" || side === "below-right" ? rect.right - w : rect.left;
+    x = side === "above" || side === "below-right" ? r.right - w : r.left;
   }
   x = Math.max(MARGIN, Math.min(x, vw - w - MARGIN));
   y = Math.max(MARGIN, Math.min(y, vh - h - MARGIN));
   // 从触发点那一角长出来
-  const ox = side === "right" ? (x >= rect.right ? "left" : "right") : side === "above" || side === "below-right" ? "right" : "left";
-  const oy = side === "right" ? "bottom" : y + h <= rect.top + 1 ? "bottom" : "top";
+  const ox = side === "right" ? (x >= r.right ? "left" : "right") : side === "above" || side === "below-right" ? "right" : "left";
+  const oy = side === "right" ? "bottom" : y + h <= r.top + 1 ? "bottom" : "top";
   return { x: Math.round(x), y: Math.round(y), origin: `${ox} ${oy}` };
 }
 
@@ -66,6 +82,7 @@ export function Popover({ open, onClose, anchor, fit, at, side = "above-left", g
     if (!open) return;
     openPopovers.set(id, () => close.current());
     closeAllPopovers(id);
+    notifyPopovers();
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
       if (card.current?.contains(t) || anchor?.current?.contains(t)) return;
@@ -77,16 +94,22 @@ export function Popover({ open, onClose, anchor, fit, at, side = "above-left", g
       if (!isHover || card.current?.contains(document.activeElement)) anchor?.current?.focus();
     };
     addEventListener("pointerdown", down, true); addEventListener("keydown", key, true);
-    return () => { openPopovers.delete(id); removeEventListener("pointerdown", down, true); removeEventListener("keydown", key, true); };
+    return () => {
+      openPopovers.delete(id);
+      notifyPopovers();
+      removeEventListener("pointerdown", down, true);
+      removeEventListener("keydown", key, true);
+    };
   }, [open, id, anchor, isHover]);
 
   useLayoutEffect(() => {
     const el = card.current;
     if (!open || !el) return;
     const measure = () => {
+      const z = pageZoom();
       const rect = at ? new DOMRect(at.x, at.y, 0, 0) : (fit?.current ?? anchor?.current)?.getBoundingClientRect();
-      if (rect && fit?.current && !at) el.style.width = `${rect.width}px`;
-      if (rect) setPos(placeCard(rect, el.offsetWidth, el.offsetHeight, at ? "below-left" : side, at ? 2 : gap));
+      if (rect && fit?.current && !at) el.style.width = `${Math.round(rect.width / z)}px`;
+      if (rect) setPos(placeCard(rect, el.offsetWidth, el.offsetHeight, at ? "below-left" : side, at ? 2 : gap, z));
     };
     measure();
     const ro = new ResizeObserver(measure); ro.observe(el);

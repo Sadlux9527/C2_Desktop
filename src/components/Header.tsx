@@ -6,7 +6,8 @@ import { useShallow } from "zustand/react/shallow";
 import { isEmbedded, transport } from "../bridge";
 import { fetchPrInfo, type PrInfo } from "../devflow";
 import { baseName, keys } from "../paths";
-import { useC2, type ViewMode } from "../store";
+import { useC2 } from "../store";
+import { useUiPrefs, type ViewMode } from "../ui-prefs";
 import { FolderIcon, PopItem, Popover, ask, menuKeys, tell } from "./ui";
 import { LocalIcon, MoveItem, ShareItem, askRemove } from "./Cloud";
 
@@ -158,14 +159,17 @@ export function Header({
     session: st.sessions.find((c) => c.id === st.current),
     panelOpen: st.panelOpen,
     unseen: st.unseen.changes + st.unseen.output,
-    viewMode: st.viewMode,
-    showTurnNav: st.showTurnNav,
-    turnNavPosition: st.turnNavPosition,
     consent: st.prefs.consent,
     exporting: st.exporting,
     splitOpen: !!st.splitSession,
   })));
-  const { rename, archive, remove, exportChat, setViewMode, setShowTurnNav, setTurnNavPosition, togglePanel, openSettings, openSplit, closeSplit } = useC2.getState();
+  const ui = useUiPrefs(useShallow((u) => ({
+    viewMode: u.viewMode,
+    showTurnNav: u.showTurnNav,
+    turnNavPosition: u.turnNavPosition,
+  })));
+  const { setViewMode, setShowTurnNav, setTurnNavPosition } = useUiPrefs.getState();
+  const { rename, archive, remove, exportChat, togglePanel, openSettings, openSplit, closeSplit } = useC2.getState();
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -301,7 +305,7 @@ export function Header({
       <span className="grow" />
 
       <div className="top-utils" role="toolbar" aria-label="视图">
-        {s.current && <ViewTabs value={s.viewMode} onChange={setViewMode} />}
+        {s.current && <ViewTabs value={ui.viewMode} onChange={setViewMode} />}
         <button
           ref={viewBtn}
           type="button"
@@ -319,12 +323,12 @@ export function Header({
         <Popover open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewBtn} side="below-right" label="视图选项">
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>
             <PopItem tick={s.splitOpen} desc={keys("左右两栏同时看两个对话 · ⌘\\")} onClick={() => { setViewOpen(false); if (s.splitOpen) closeSplit(); else openSplit(); }}>分屏</PopItem>
-            <PopItem tick={s.showTurnNav} desc="对话边上的轮次刻度 · Alt+↑/↓" onClick={() => setShowTurnNav(!s.showTurnNav)}>轮次导航</PopItem>
-            {s.showTurnNav && (
+            <PopItem tick={ui.showTurnNav} desc="对话边上的轮次刻度 · Alt+↑/↓" onClick={() => setShowTurnNav(!ui.showTurnNav)}>轮次导航</PopItem>
+            {ui.showTurnNav && (
               <>
                 <div className="pop-label">导航位置</div>
                 {([["left-top", "左上角"], ["left-center", "左侧居中"], ["right-center", "右侧居中"]] as const).map(([p, label]) => (
-                  <PopItem key={p} tick={s.turnNavPosition === p} onClick={() => setTurnNavPosition(p)}>{label}</PopItem>
+                  <PopItem key={p} tick={ui.turnNavPosition === p} onClick={() => setTurnNavPosition(p)}>{label}</PopItem>
                 ))}
               </>
             )}

@@ -7,7 +7,9 @@ import { isEmbedded, transport } from "../bridge";
 import { CODE_REVIEW_PROMPT } from "../devflow";
 import { clearGoal, fmtSince, runGoal, useGoal } from "../goal";
 import { cloudOn, convCloud, folderOf, useC2 } from "../store";
-import { addUpload, clearScope, dropUpload, retryUpload, scopeUploads, uploadsState, useUploads, type Upload } from "../cloud/upload";
+import { useUiPrefs } from "../ui-prefs";
+import { draftBucketOf, useDrafts, type DraftImg } from "../drafts";
+import { addUpload, dropUpload, retryUpload, scopeUploads, uploadsState, useUploads, type Upload } from "../cloud/upload";
 import { FILES_MARK, sz } from "../cloud/steps";
 import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
 import { Mascot, useAttentionPrefs } from "./Mascot";
@@ -21,8 +23,9 @@ import { baseName, keys } from "../paths";
 import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
 import { AttachCard, PickedCard, SentAttachments, fmtChars, pptxImageCount, stopOcr } from "./Attach";
 import { useProjectCards } from "../project/cards";
-import { buildPickBlock, clearPickedCards, pickScopeKey, removePickedCard, updatePickedCard, usePickedCards } from "../pick";
+import { buildPickBlock, pickScopeKey, removePickedCard, updatePickedCard, usePickedCards } from "../pick";
 import type { RestoreJournal, SnapshotRecord } from "../rewind";
+import { hasRichMarkdown, md } from "../markdown";
 
 let rewindModP: Promise<typeof import("../rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("../rewind"));
@@ -85,7 +88,6 @@ const slashFor = (cloud: boolean) => (cloud ? [...CLOUD_SLASH, ...SLASH] : SLASH
 const helpFor = (cloud: boolean) => slashFor(cloud).map(([c, d]) => `${c}  ${d}`).join("\n") +
   "\n\n! 开头：在项目文件夹里跑命令，输出附在下一条消息里\n@ 文件名：提到项目里的文件\n; 片段名：插入 C2 设置里的片段\n↑↓ 翻历史 · Ctrl+R 搜历史 · Shift+Tab 计划模式 · Esc 停止";
 
-type Img = { media_type: string; data: string; url: string };
 type Opt = { v: string | null; n: string; d: string };
 type Pop = { kind: "slash" | "at" | "snip" | "hist"; start: number; word: string; items: Opt[]; idx: number };
 
@@ -142,42 +144,28 @@ export function Composer({ home }: { home?: boolean }) {
     running: !!s.sessions.find((c) => c.id === s.current)?.running, todos: s.todos, consents: s.consents.length,
     rewind: s.rewind, shell: s.shell, context: s.context, compactedFrom: s.compactedFrom, stats: s.stats, where: folderOf(s),
     draftInsert: s.draftInsert,
-    refining: s.refining, refineResult: s.refineResult,
   })));
+  const composerMarkdown = useUiPrefs((st) => st.composerMarkdown);
   const {
     send, stop, setPick, togglePlan, localNote, runShell, dropShell, cancelRewind, changesSince, restoreSince,
-    refineDraft, clearRefine, createWorktree, pickWorkspace,
+    createWorktree, pickWorkspace,
   } = useC2.getState();
-  const [text, setText] = useState("");
-  const [refineUndo, setRefineUndo] = useState<string | null>(null);
+  const [mdFolded, setMdFolded] = useState(false);
   const attn = useAttentionPrefs();
-  // 按「账号 + 会话」隔离待发附件、图片与回退带回卡片，避免在 A 拖入附件未发、切到已有会话 B 后误带过去
+  // 按「账号 + 会话」隔离草稿正文、待发附件、图片与回退带回卡片，跨首页/对话/分屏共享同一响应式存储
   const draftScope = `${s.prefs.active || ""}::${s.current || "__new__"}`;
   const draftScopeRef = useRef(draftScope); draftScopeRef.current = draftScope;
-  type DraftBucket = { imgs: Img[]; atts: Att[]; carried: SentAttachment[] };
-  const EMPTY_BUCKET: DraftBucket = useRef<DraftBucket>({ imgs: [], atts: [], carried: [] }).current;
-  const [drafts, setDrafts] = useState<Record<string, DraftBucket>>({});
-  const draftsRef = useRef(drafts); draftsRef.current = drafts;
-  const curDraft = drafts[draftScope] ?? EMPTY_BUCKET;
+  const curDraft = useDrafts(draftBucketOf(draftScope));
+  const text = curDraft.text;
   const imgs = curDraft.imgs;
   const atts = curDraft.atts;
   const carried = curDraft.carried;
-  const patchBucket = (scope: string, fn: (b: DraftBucket) => DraftBucket) => {
-    setDrafts((prev) => {
-      const cur = prev[scope] ?? { imgs: [], atts: [], carried: [] };
-      const next = fn(cur);
-      const out = { ...prev, [scope]: next };
-      draftsRef.current = out;
-      return out;
-    });
-  };
-  const setImgsFor = (scope: string, u: Img[] | ((arr: Img[]) => Img[])) =>
-    patchBucket(scope, (b) => ({ ...b, imgs: typeof u === "function" ? u(b.imgs) : u }));
-  const setAttsFor = (scope: string, u: Att[] | ((arr: Att[]) => Att[])) =>
-    patchBucket(scope, (b) => ({ ...b, atts: typeof u === "function" ? u(b.atts) : u }));
-  const setCarriedFor = (scope: string, u: SentAttachment[] | ((arr: SentAttachment[]) => SentAttachment[])) =>
-    patchBucket(scope, (b) => ({ ...b, carried: typeof u === "function" ? u(b.carried) : u }));
-  const setImgs = (u: Img[] | ((arr: Img[]) => Img[])) => setImgsFor(draftScopeRef.current, u);
+  const setTextFor = (scope: string, u: string | ((prev: string) => string)) => useDrafts.getState().setText(scope, u);
+  const setImgsFor = (scope: string, u: DraftImg[] | ((arr: DraftImg[]) => DraftImg[])) => useDrafts.getState().setImgs(scope, u);
+  const setAttsFor = (scope: string, u: Att[] | ((arr: Att[]) => Att[])) => useDrafts.getState().setAtts(scope, u);
+  const setCarriedFor = (scope: string, u: SentAttachment[] | ((arr: SentAttachment[]) => SentAttachment[])) => useDrafts.getState().setCarried(scope, u);
+  const setText = (u: string | ((prev: string) => string)) => setTextFor(draftScopeRef.current, u);
+  const setImgs = (u: DraftImg[] | ((arr: DraftImg[]) => DraftImg[])) => setImgsFor(draftScopeRef.current, u);
   const setAtts = (u: Att[] | ((arr: Att[]) => Att[])) => setAttsFor(draftScopeRef.current, u);
   const setCarried = (u: SentAttachment[] | ((arr: SentAttachment[]) => SentAttachment[])) => setCarriedFor(draftScopeRef.current, u);
   const pickScope = pickScopeKey(s.prefs.active, s.where, s.current);
@@ -221,7 +209,7 @@ export function Composer({ home }: { home?: boolean }) {
   const bang = text.startsWith("!") && !imgs.length && !hasAtt && !ups.length;
 
   useEffect(() => { const el = ta.current; if (!el) return; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 260) + "px"; }, [text]);
-  useEffect(() => { ta.current?.focus(); }, [s.current]);
+  useEffect(() => { histAt.current = -1; ta.current?.focus(); }, [s.current]);
   useLayoutEffect(() => {
     const el = ta.current;
     if (el && caret.current != null) {
@@ -310,7 +298,7 @@ export function Composer({ home }: { home?: boolean }) {
   const updateAtt = (id: string) => (fn: (a: Att) => Att) => setAtts((arr) => arr.map((x) => (x.id === id ? fn(x) : x)));
   const removeAtt = (id: string) => { stopOcr(id); dropData(id); setAtts((arr) => arr.filter((x) => x.id !== id)); };
   const startAtt = (a: Att, src: { path?: string; file?: File }, scope = draftScopeRef.current) => {
-    const curAtts = draftsRef.current[scope]?.atts ?? [];
+    const curAtts = useDrafts.getState().buckets[scope]?.atts ?? [];
     if (a.path && curAtts.some((x) => x.path === a.path)) return; // 同一个文件不重复加
     setAttsFor(scope, (arr) => [...arr, a]);
     extract(a, src).then((done) => setAttsFor(scope, (arr) => arr.map((x) => (x.id === a.id ? { ...done, pageSpec: x.pageSpec ?? done.pageSpec } : x))));
@@ -334,7 +322,7 @@ export function Composer({ home }: { home?: boolean }) {
     for (const p of paths) {
       const name = baseName(p), k = kindOf(name);
       // 云端对话：图片满了以后和别的文件都传到容器（不在这里抽文字），消息里写它在哪
-      if (cloud && (k !== "image" || (draftsRef.current[scope]?.imgs.length ?? 0) >= IMAGE_LIMIT)) { void addUpload(scope, { path: p }); continue; }
+      if (cloud && (k !== "image" || (useDrafts.getState().buckets[scope]?.imgs.length ?? 0) >= IMAGE_LIMIT)) { void addUpload(scope, { path: p }); continue; }
       if (k === "image") { void addImagePath(p, scope); continue; }
       let size = 0;
       try {
@@ -361,7 +349,7 @@ export function Composer({ home }: { home?: boolean }) {
     const scope = draftScopeRef.current;
     const k = kindOf(f.name);
     if (convCloud(useC2.getState())) {
-      const img = IMAGE_TYPES.includes(f.type) && f.size <= 5 * 1024 * 1024 && (draftsRef.current[scope]?.imgs.length ?? 0) < IMAGE_LIMIT;
+      const img = IMAGE_TYPES.includes(f.type) && f.size <= 5 * 1024 * 1024 && (useDrafts.getState().buckets[scope]?.imgs.length ?? 0) < IMAGE_LIMIT;
       if (!img) { void addUpload(scope, { file: f }); return; }
     }
     if (k && k !== "image") { startAtt({ id: newId(), name: f.name, kind: k, size: f.size, status: "reading", notes: [] }, { file: f }, scope); return; }
@@ -439,11 +427,12 @@ export function Composer({ home }: { home?: boolean }) {
     return remotes.length ? out + (out ? "\n\n" : "") + FILES_MARK + " " + remotes.join(" | ") : out;
   };
   const go = async () => {
-    const t = text.trim();
+    const sentRaw = text;
+    const t = sentRaw.trim();
     if ((!t && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready") return;
     setPop(null);
     if (ups.length && holdForUploads()) return;
-    if (hasAtt) { await goWithFiles(t); return; }
+    if (hasAtt) { await goWithFiles(t, sentRaw); return; }
     if (bang) {
       const cmd = t.slice(1).trim();
       if (!cmd) return;
@@ -471,8 +460,15 @@ export function Composer({ home }: { home?: boolean }) {
     if (cmd === "/handoff" && cloudAcct) { done(); void useC2.getState().startHandoff(); return; }
     if (cmd === "/ref") { useC2.getState().setCrossOpen("ref"); done(); return; }
     if (cmd === "/goal") {
+      const startDraftScope = draftScopeRef.current;
       setSending(true);
-      try { await runGoal(t.slice(cmd.length)); done(); } catch { /* store 已经提示 */ } finally { setSending(false); }
+      try {
+        const ok = await runGoal(t.slice(cmd.length));
+        if (ok) {
+          remember(t);
+          useDrafts.getState().clearSent(startDraftScope, { text: sentRaw });
+        }
+      } catch { /* store 已经提示 */ } finally { setSending(false); }
       return;
     }
     if (cmd === "/code-review") {
@@ -491,6 +487,8 @@ export function Composer({ home }: { home?: boolean }) {
     const startSession = useC2.getState().current;
     const startFolder = folderOf(useC2.getState());
     const startDraftScope = draftScopeRef.current;
+    const sentImgs = imgs;
+    const sentUpIds = ups.map((u) => u.id);
     setSending(true);
     try {
       if (!await restoreIfAsked()) { setSending(false); return; }
@@ -502,18 +500,18 @@ export function Composer({ home }: { home?: boolean }) {
         curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
         return;
       }
-      if (!imgs.length && curSt.messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".composer.hero-card") ?? ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); }
+      if (!sentImgs.length && useUiPrefs.getState().messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".composer.hero-card") ?? ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); }
       if (projBlocks.length) {
         const full = joinMessage(out, projBlocks);
         if (full.length > SEND_LIMIT) { localNote(`加上项目卡片一共 ${fmtChars(full.length)}，超过一次 10 万字的上限。去掉几张卡片再发。`); disarmFlight(); return; }
         out = full;
       }
-      await send(withUploads(out), imgs.map(({ media_type, data }) => ({ media_type, data })), startSession);
+      await send(withUploads(out), sentImgs.map(({ media_type, data }) => ({ media_type, data })), startSession);
       remember(t);
-      setImgsFor(startDraftScope, []);
-      clearScope(startDraftScope);
+      useDrafts.getState().clearSent(startDraftScope, { text: sentRaw, imgs: sentImgs });
+      sentUpIds.forEach(dropUpload);
       if (useC2.getState().current === startSession) {
-        put(""); setRestoreFiles(false); pc.reset();
+        setPop(null); setRestoreFiles(false); pc.reset();
       }
     } catch { disarmFlight(); /* store 已经提示 */ } finally { setSending(false); setLaunching(false); }
   };
@@ -590,26 +588,31 @@ export function Composer({ home }: { home?: boolean }) {
   };
 
   // 带文件附件的发送：不走斜杠命令和 ! 命令，附件块在前、打的字在后
-  const goWithFiles = async (t: string) => {
+  const goWithFiles = async (t: string, sentRaw: string) => {
     const startSession = useC2.getState().current;
     const startFolder = folderOf(useC2.getState());
     const startDraftScope = draftScopeRef.current;
-    if (atts.some((a) => a.status === "reading")) { localNote("还有附件在提取，等卡片显示完成再发。"); return; }
-    if (atts.some((a) => a.ocrBusy)) { localNote("还在识别扫描件的文字，等识别完或点「停止」再发。"); return; }
-    const built = atts.map((a) => ({ a, b: buildBlock(a) }));
+    const sentImgs = imgs;
+    const sentAtts = atts;
+    const sentCarried = carried;
+    const sentPicked = picked;
+    const sentUpIds = ups.map((u) => u.id);
+    if (sentAtts.some((a) => a.status === "reading")) { localNote("还有附件在提取，等卡片显示完成再发。"); return; }
+    if (sentAtts.some((a) => a.ocrBusy)) { localNote("还在识别扫描件的文字，等识别完或点「停止」再发。"); return; }
+    const built = sentAtts.map((a) => ({ a, b: buildBlock(a) }));
     const empty = built.filter((x) => !x.b.text);
     if (empty.length) {
       const ok = await ask({
-        title: empty.length === atts.length && !carried.length && !t ? "附件里没有可发的文字" : "有附件不会发出去",
-        body: empty.map((x) => `${x.a.name}：${x.b.error}`).join("\n") + (empty.length < atts.length || carried.length || t ? "\n\n其余内容照常发送。" : ""),
+        title: empty.length === sentAtts.length && !sentCarried.length && !t ? "附件里没有可发的文字" : "有附件不会发出去",
+        body: empty.map((x) => `${x.a.name}：${x.b.error}`).join("\n") + (empty.length < sentAtts.length || sentCarried.length || t ? "\n\n其余内容照常发送。" : ""),
         ok: "照常发送",
       });
-      if (!ok || (empty.length === atts.length && !carried.length && !t)) return;
+      if (!ok || (empty.length === sentAtts.length && !sentCarried.length && !t)) return;
     }
     const out = joinMessage(t, [
       ...projBlocks,
-      ...carried.map((c) => ({ text: c.raw })),
-      ...picked.map((p) => ({ text: buildPickBlock(p).raw })),
+      ...sentCarried.map((c) => ({ text: c.raw })),
+      ...sentPicked.map((p) => ({ text: buildPickBlock(p).raw })),
       ...built.map((x) => x.b),
     ]);
     if (out.length > SEND_LIMIT) { localNote(`这次一共 ${fmtChars(out.length)}，超过一次 10 万字的上限。点附件卡片缩小范围（页码、段落或区域）再发。`); return; }
@@ -617,8 +620,8 @@ export function Composer({ home }: { home?: boolean }) {
     try {
       if (!await restoreIfAsked()) return;
       // 「同时附上这几页的图」：和输入框里的图片、点选截图共用 6 张的上限
-      const pics = imgs.map(({ media_type, data }) => ({ media_type, data }));
-      for (const p of picked) {
+      const pics = sentImgs.map(({ media_type, data }) => ({ media_type, data }));
+      for (const p of sentPicked) {
         if (p.withImage && p.png && pics.length < IMAGE_LIMIT) pics.push({ media_type: "image/png", data: p.png });
       }
       const skipped: string[] = [];
@@ -642,13 +645,18 @@ export function Composer({ home }: { home?: boolean }) {
       }
       await send(withUploads(out), pics, startSession);
       remember(t);
-      clearScope(startDraftScope);
+      sentUpIds.forEach(dropUpload);
       if (skipped.length) useC2.getState().localNoteFor(startSession, `有图片没附上（超出 ${IMAGE_LIMIT} 张上限、太小或格式不支持）：${skipped.join("；")}`);
-      atts.forEach((a) => dropData(a.id));
-      clearPickedCards(pickScope);
-      patchBucket(startDraftScope, () => ({ imgs: [], atts: [], carried: [] }));
+      sentAtts.forEach((a) => dropData(a.id));
+      sentPicked.forEach((p) => removePickedCard(p.id, pickScope));
+      useDrafts.getState().clearSent(startDraftScope, {
+        text: sentRaw,
+        imgs: sentImgs,
+        attIds: sentAtts.map((a) => a.id),
+        carried: sentCarried,
+      });
       if (useC2.getState().current === startSession) {
-        put(""); setRestoreFiles(false); pc.reset();
+        setPop(null); setRestoreFiles(false); pc.reset();
       }
     } catch { /* store 已经提示 */ } finally { setSending(false); }
   };
@@ -807,43 +815,6 @@ export function Composer({ home }: { home?: boolean }) {
               : s.where ? `! 这条会作为命令在你的电脑上运行（文件夹 ${base(s.where)}）· Esc 取消` : "先选一个项目文件夹，命令会在那里运行。"}
           </div>
         )}
-        {s.refineResult && (
-          <div className={"refine-card" + (s.refineResult.verdict === "failed" ? " is-err" : "")}>
-            <div className="refine-head">
-              <span>{s.refineResult.note || "草稿润色建议"}</span>
-              <div className="refine-acts">
-                {(s.refineResult.verdict === "refined" || s.refineResult.verdict === "missing") && (
-                  <button
-                    type="button"
-                    className="p-btn primary"
-                    onClick={() => {
-                      setRefineUndo(text);
-                      put(s.refineResult!.refined);
-                      clearRefine();
-                      ta.current?.focus();
-                    }}
-                  >
-                    应用润色
-                  </button>
-                )}
-                <button type="button" className="p-btn" onClick={clearRefine}>关闭</button>
-              </div>
-            </div>
-            {(s.refineResult.verdict === "refined" || s.refineResult.verdict === "missing") && (
-              <div className="refine-diff">
-                <div className="refine-old">{s.refineResult.original}</div>
-                <div className="refine-new">{s.refineResult.refined}</div>
-              </div>
-            )}
-          </div>
-        )}
-        {refineUndo !== null && !s.refineResult && (
-          <div className="cbar rewindbar">
-            <span>已应用润色草稿</span>
-            <button type="button" className="act" onClick={() => { put(refineUndo); setRefineUndo(null); ta.current?.focus(); }}>撤回原稿</button>
-            <button type="button" className="act" onClick={() => setRefineUndo(null)}>隐藏</button>
-          </div>
-        )}
         {hasAtt && (() => {
           const total = joinMessage(text.trim(), [...projBlocks, ...carried.map((c) => ({ text: c.raw })), ...picked.map((p) => ({ text: buildPickBlock(p).raw })), ...atts.map(buildBlock)]).length;
           return total > SEND_LIMIT ? (
@@ -879,6 +850,22 @@ export function Composer({ home }: { home?: boolean }) {
                   <span>{it.n}</span>{it.d && <small>{it.d}</small>}
                 </div>
               ))}
+            </div>
+          )}
+          {composerMarkdown && !bang && !pop && hasRichMarkdown(text) && (
+            <div className={"composer-md-live" + (mdFolded ? " is-folded" : "")} aria-label="Markdown 实时预览">
+              <div className="composer-md-head">
+                <span className="composer-md-tag">Markdown 预览</span>
+                <button
+                  type="button"
+                  className="composer-md-toggle"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setMdFolded((v) => !v)}
+                >
+                  {mdFolded ? "展开" : "收起"}
+                </button>
+              </div>
+              {!mdFolded && <div className="prose composer-md-body" dangerouslySetInnerHTML={{ __html: md(text, true, { bare: true }) }} />}
             </div>
           )}
           <div className="input-box">
@@ -931,13 +918,10 @@ export function Composer({ home }: { home?: boolean }) {
             <PlusMenu
               plan={plan}
               hasSnippets={s.prefs.snippets.length > 0}
-              canRefine={text.trim().length > 0 && !bang}
-              refining={s.refining}
               hasFolder={!!s.where}
               onPickImages={() => fileInput.current?.click()}
               onPickFiles={pickFiles}
               onTogglePlan={togglePlan}
-              onRefine={() => refineDraft(text)}
               onWorktree={() => createWorktree(s.where)}
               onAddFolder={pickWorkspace}
               onInsert={(prefix) => {
@@ -959,17 +943,6 @@ export function Composer({ home }: { home?: boolean }) {
             )}
             {plan && (
               <button type="button" className="chip planchip on" onClick={togglePlan} title="点击退出计划模式（Shift+Tab）">计划模式 ×</button>
-            )}
-            {text.trim().length >= 6 && !bang && (
-              <button
-                type="button"
-                className="chip refine-chip"
-                disabled={s.refining}
-                title="AI 润色当前草稿（先对比再替换）"
-                onClick={() => refineDraft(text)}
-              >
-                ✦ {s.refining ? "润色中…" : "润色"}
-              </button>
             )}
           </div>
           <div className="bar-right">

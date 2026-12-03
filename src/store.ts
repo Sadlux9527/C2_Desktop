@@ -39,22 +39,8 @@ const loadRewind = () => (rewindModP ??= import("./rewind"));
 
 export type PanelTab = "changes" | "files" | "output" | "terminal" | "preview" | "artifacts" | "tasks" | "details";
 export type SettingsTab = "general" | "appearance" | "claude" | "instructions" | "mcp" | "snippets" | "cloud" | "plugins" | "subscription" | "support" | "account";
-export type ViewMode = "chat" | "trace";
-export type SidebarGroup = "date" | "folder";
-export type SidebarFilter = "active" | "archived" | "all";
-export type RunningStyle = "breathe" | "shimmer" | "ring";
-/** 发出去的消息怎么入场（DSH messageEnter）：从输入框飞上来 / 在原地长出来 */
-export type MessageEnter = "flight" | "grow";
-/** 轮次导航放在哪（DSH turnNavPosition）：左上角 / 左侧居中 / 右侧居中 */
-export type TurnNavPosition = "left-top" | "left-center" | "right-center";
 export type ExportFormat = "md" | "html" | "full" | "raw" | "copy";
 export type SearchTab = "all" | "sessions" | "folders" | "skills" | "actions";
-export interface RefineResult {
-  original: string;
-  refined: string;
-  verdict: "refined" | "clear" | "missing" | "failed";
-  note?: string;
-}
 
 /** 原版 C2 用 off: true 表示停用（app.js mcpOn）。enabled 是早先新界面写错的字段，读的时候折算成 off。 */
 export interface McpServerCfg { name: string; command?: string; args?: string[]; url?: string; off?: boolean; enabled?: boolean; [k: string]: any }
@@ -170,22 +156,13 @@ interface S {
   /** 「通知管理员」按钮：发出中 / 已通知（原版 acctAskBusy、acctAskNote）。 */
   acctAsk: "" | "busy" | "sent";
   mcpState: McpRuntimeState[]; adminNet: boolean;
-  // 顶栏 / 侧栏 / 搜索 / 能力 C 状态
-  viewMode: ViewMode;
-  showTurnNav: boolean;
+  // 弹窗与会话状态标记（纯界面偏好已拆至 ui-prefs.ts）
   searchOpen: boolean;
   searchTab: SearchTab;
   shortcutsOpen: boolean;
-  sidebarGroup: SidebarGroup;
-  sidebarFilter: SidebarFilter;
-  runningStyle: RunningStyle;
-  /** 流式新字淡入（DSH chatReveal） */
-  chatReveal: boolean;
-  messageEnter: MessageEnter;
-  turnNavPosition: TurnNavPosition;
+  unreadSessions: Record<string, true>;
+  awaitingSessions: Record<string, true>;
   exporting: boolean;
-  refining: boolean;
-  refineResult: RefineResult | null;
   /** C2 Cloud：云端文件的下载状态 */
   downloads: Record<string, CloudDownload>;
   /** C2 Cloud：容器状态（null 是还没问过）；已经撤销的云端步骤，键是「对话:步骤」 */
@@ -207,19 +184,9 @@ interface S {
   setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "place" | "filesPlace" | "exportWork", value: any): Promise<void>;
   saveSnippets(snippets: Snippet[]): void;
   openSettings(tab?: SettingsTab): void; closeSettings(): void;
-  setViewMode(m: ViewMode): void; toggleViewMode(): void;
-  setShowTurnNav(on: boolean): void;
   openSearch(tab?: SearchTab): void; closeSearch(): void;
   setShortcutsOpen(on: boolean): void;
-  setSidebarGroup(g: SidebarGroup): void;
-  setSidebarFilter(f: SidebarFilter): void;
-  setRunningStyle(r: RunningStyle): void;
-  setChatReveal(on: boolean): void;
-  setMessageEnter(m: MessageEnter): void;
-  setTurnNavPosition(p: TurnNavPosition): void;
   exportChat(fmt: ExportFormat): Promise<void>;
-  refineDraft(text: string): Promise<void>;
-  clearRefine(): void;
   createWorktree(root: string): Promise<void>;
   addAllowedFolder(folderPath: string): Promise<void>;
   /** 弹系统的选文件夹框，选中就加成工作区 */
@@ -248,7 +215,7 @@ interface S {
   swapSplit(): void;
   setSplitRatio(ratio: number): void;
   loadOlderSplit(): void;
-  sendSplit(text: string): Promise<void>;
+  sendSplit(text: string): Promise<boolean>;
   stopSplit(): void;
   undoChange(id: string, quiet?: boolean): Promise<boolean>;
   undoAllChanges(ids: string[]): Promise<{ ok: number; failed: number }>;
@@ -302,7 +269,6 @@ const backJobs = new Map<string, Promise<boolean>>();
 let exportJob: { session: string; fmt: ExportFormat; events: RawEvent[] } | null = null;
 let fullExportJob: { session: string; fmt: "full" | "raw"; parts: string[] } | null = null;
 let peekJob: { session: string; events: RawEvent[]; resolve: (s: string) => void; reject: (e: Error) => void; timer: number } | null = null;
-let refineSource = "";
 /* 照 DSH chat-wait/wait-state.ts：等待行「想得比较久」的门槛（12-02 起不再直接喊暂未响应，见 Chat.tsx Working）是本会话平均首字时间的两倍，最少 10 秒。
    首字时间 = 轮到模型（发出消息 / 工具结果回来）到它第一次出声（思考、回答、调工具）之间的间隔。 */
 /** 额度只在发消息后从回复里拿到；刷新（Cmd+R / Cmd+Shift+R）后原版和新界面都没有，先用本机记下的最近一次。 */
@@ -341,8 +307,13 @@ export function overtimeMargin(session: string | null): number {
 const LS = "c2-refresh";
 const LS_UPD_DISMISS = "c2-refresh-update-dismissed";
 let switchingNative = false;
-const saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch { return {}; } })();
-const save = (o: Record<string, unknown>) => { Object.assign(saved, o); try { localStorage.setItem(LS, JSON.stringify(saved)); } catch { /* */ } };
+const readSaved = (): Record<string, any> => { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch { return {}; } };
+const saved = readSaved();
+/** 写 c2-refresh 时先读最新存储再合并，不覆盖 ui-prefs.ts 写入的界面偏好键 */
+const save = (o: Record<string, unknown>) => {
+  Object.assign(saved, o);
+  try { localStorage.setItem(LS, JSON.stringify({ ...readSaved(), ...o })); } catch { /* */ }
+};
 
 /** 在这边加过的工作区。官方只认自己窗口里存的那份，每次启动、切账号都会拿它盖掉内核的列表，所以这里另记一份，连上后补推。 */
 const addedFolders = (): string[] => (Array.isArray(saved.added) ? saved.added : []);
@@ -815,30 +786,6 @@ export const useC2 = create<S>((set, get) => {
     if (isTermEvent(kind)) { onTermEvent(kind, String(v.text || "")); return; }
     if (isShellEvent(kind)) { onShellDone(String(v.text || "")); return; }
     if (v.session) onHandoffEvent(v.session, kind, String(v.text ?? ""));
-    if (kind === "refined") {
-      const sent = refineSource;
-      refineSource = "";
-      set({ refining: false });
-      if (!sent) return;
-      try {
-        const r = JSON.parse(String(v.text || "{}"));
-        if (r.verdict === "failed") {
-          set({ refineResult: { original: sent, refined: "", verdict: "failed", note: String(r.text || "润色失败") } });
-        } else if (r.verdict === "clear") {
-          set({ refineResult: { original: sent, refined: sent, verdict: "clear", note: "表达已经很清晰，无需改写" } });
-        } else {
-          set({
-            refineResult: {
-              original: sent,
-              refined: String(r.text || sent),
-              verdict: r.verdict === "missing" ? "missing" : "refined",
-              note: r.verdict === "missing" ? "已整理结构，方括号处可补全细节" : "已为你润色草稿，确认后替换",
-            },
-          });
-        }
-      } catch { /* ignore */ }
-      return;
-    }
     if (kind === "error" && exportJob && v.session === exportJob.session) {
       exportJob = null; set({ exporting: false }); get().localNote(`导出失败：${v.text}`, "err"); return;
     }
@@ -871,7 +818,18 @@ export const useC2 = create<S>((set, get) => {
     if (kind === "status") {
       const target = s.sessions.find((c) => c.id === v.session);
       const was = target?.running;
-      set({ sessions: s.sessions.map((c) => (c.id === v.session ? { ...c, running: v.text === "running" } : c)) });
+      const nextRunning = v.text === "running";
+      const patch: Partial<S> = { sessions: s.sessions.map((c) => (c.id === v.session ? { ...c, running: nextRunning } : c)) };
+      if (!nextRunning && v.session) {
+        if (s.awaitingSessions[v.session]) {
+          const { [v.session]: _drop, ...rest } = s.awaitingSessions;
+          patch.awaitingSessions = rest;
+        }
+        if (was && v.session !== s.current && v.session !== s.splitSession) {
+          patch.unreadSessions = { ...s.unreadSessions, [v.session]: true };
+        }
+      }
+      set(patch);
       if (was && v.text === "idle") {
         flash("happy");
         reportAttention("finished", `「${target?.title || "对话"}」已完成`, "Claude 已完成");
@@ -883,9 +841,25 @@ export const useC2 = create<S>((set, get) => {
       return;
     }
     if (kind === "plan" && v.text === "off") { set({ planBy: { ...s.planBy, [v.session]: false } }); return; }
-    if (kind === "question") reportAttention("question", "Claude 向你提出了一个问题", "等你回答");
-    if (kind === "plan" && v.text !== "off") reportAttention("plan", "Claude 提交了执行计划，等你审批", "计划待审批");
-    if (kind === "approve") reportAttention("permission", "Claude 想执行一个操作，等你允许", "需要你批准");
+    if (kind === "question") {
+      if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
+      reportAttention("question", "Claude 向你提出了一个问题", "等你回答");
+    }
+    if (kind === "plan" && v.text !== "off") {
+      if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
+      reportAttention("plan", "Claude 提交了执行计划，等你审批", "计划待审批");
+    }
+    if (kind === "approve") {
+      if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
+      reportAttention("permission", "Claude 想执行一个操作，等你允许", "需要你批准");
+    }
+    if ((kind === "delta" || kind === "text" || kind === "thinking_delta" || kind === "tool_call") && v.session && s.awaitingSessions[v.session]) {
+      set((st) => {
+        if (!st.awaitingSessions[v.session]) return st;
+        const { [v.session]: _drop, ...rest } = st.awaitingSessions;
+        return { awaitingSessions: rest };
+      });
+    }
     if (kind === "queued") { if (!v.session || v.session === s.current) { flushStream(); tl?.note("服务器繁忙，你的消息正在排队，请稍等…"); sync({ lastActivity: Date.now(), lastKind: "queued" }); } return; }
     if (kind === "error" && !v.session) {
       // C2 Cloud 设置页的出错（登录、记忆、插件、容器）：开着「云端与登录」或「插件」页就显示在页里
@@ -1070,20 +1044,12 @@ export const useC2 = create<S>((set, get) => {
     instructions: null, instSaving: false, instNotice: "",
     accountInfo: null, cardNotice: null, acctAsk: "",
     mcpState: [], adminNet: true,
-    viewMode: (saved.viewMode as ViewMode) || "chat",
-    showTurnNav: saved.showTurnNav !== false,
     searchOpen: false,
     searchTab: "all",
     shortcutsOpen: false,
-    sidebarGroup: (saved.sidebarGroup as SidebarGroup) || "date",
-    sidebarFilter: (saved.sidebarFilter as SidebarFilter) || "active",
-    runningStyle: (saved.runningStyle as RunningStyle) || "breathe",
-    chatReveal: saved.chatReveal !== false,
-    messageEnter: saved.messageEnter === "grow" ? "grow" : "flight",
-    turnNavPosition: saved.turnNavPosition === "left-center" || saved.turnNavPosition === "right-center" ? saved.turnNavPosition : "left-top",
+    unreadSessions: {},
+    awaitingSessions: {},
     exporting: false,
-    refining: false,
-    refineResult: null,
     downloads: {},
     cloudState: null, cloudUndone: {}, cloudBangs: [],
 
@@ -1129,22 +1095,13 @@ export const useC2 = create<S>((set, get) => {
     },
     async continueTask(session) {
       const s = get();
-      if (session === s.splitSession && session !== s.current) return s.sendSplit("继续");
+      if (session === s.splitSession && session !== s.current) { await s.sendSplit("继续"); return; }
       return s.send("继续", [], session);
     },
 
-    setViewMode(m) { save({ viewMode: m }); set({ viewMode: m }); },
-    toggleViewMode() { const next: ViewMode = get().viewMode === "chat" ? "trace" : "chat"; save({ viewMode: next }); set({ viewMode: next }); },
-    setShowTurnNav(on) { save({ showTurnNav: on }); set({ showTurnNav: on }); },
     openSearch(tab = "all") { set({ searchOpen: true, searchTab: tab }); },
     closeSearch() { set({ searchOpen: false }); },
     setShortcutsOpen(on) { set({ shortcutsOpen: on }); },
-    setSidebarGroup(g) { save({ sidebarGroup: g }); set({ sidebarGroup: g }); },
-    setSidebarFilter(f) { save({ sidebarFilter: f }); set({ sidebarFilter: f }); },
-    setRunningStyle(r) { save({ runningStyle: r }); set({ runningStyle: r }); },
-    setChatReveal(on) { save({ chatReveal: on }); set({ chatReveal: on }); },
-    setMessageEnter(m) { save({ messageEnter: m }); set({ messageEnter: m }); },
-    setTurnNavPosition(p) { save({ turnNavPosition: p }); set({ turnNavPosition: p }); },
     async exportChat(fmt) {
       const cur = get().current;
       if (!cur || get().exporting) return;
@@ -1168,19 +1125,6 @@ export const useC2 = create<S>((set, get) => {
         get().localNote(`导出失败：${e?.message || e}`, "err");
       }
     },
-    async refineDraft(text) {
-      const t = text.trim();
-      if (!t || get().refining) return;
-      refineSource = t;
-      set({ refining: true, refineResult: null });
-      try {
-        await control({ t: "chat_refine", session: isLocal(get().current) ? null : get().current, text: t });
-      } catch (e: any) {
-        refineSource = "";
-        set({ refining: false, refineResult: { original: t, refined: "", verdict: "failed", note: e?.message || String(e) } });
-      }
-    },
-    clearRefine() { refineSource = ""; set({ refineResult: null, refining: false }); },
     async createWorktree(root) {
       if (!root) { get().localNote("请先选择一个项目文件夹再建 worktree", "warn"); return; }
       try {
@@ -1242,17 +1186,23 @@ export const useC2 = create<S>((set, get) => {
       if (queued?.length) {
         for (const n of queued) tl.note(n.text, n.tone, n.handoff);
       }
-      set({
-        current: id,
-        items: tl.items,
-        todos: tl.todos,
-        context: tl.context,
-        compactedFrom: tl.compactedFrom,
-        stats: tl.stats,
-        hasMore: memHit ? memHit.more : false,
-        rewind: null,
-        panelFile: null,
-        lastKind: "",
+      set((st) => {
+        const unreadSessions = st.unreadSessions[id]
+          ? (() => { const { [id]: _d, ...r } = st.unreadSessions; return r; })()
+          : st.unreadSessions;
+        return {
+          current: id,
+          unreadSessions,
+          items: tl!.items,
+          todos: tl!.todos,
+          context: tl!.context,
+          compactedFrom: tl!.compactedFrom,
+          stats: tl!.stats,
+          hasMore: memHit ? memHit.more : false,
+          rewind: null,
+          panelFile: null,
+          lastKind: "",
+        };
       });
       loadHistory(id);
       if (memHit) {
@@ -1344,7 +1294,14 @@ export const useC2 = create<S>((set, get) => {
       if (c) control({ t: "chat_stop", session: c }).catch(() => {});
     },
     loadOlder() { const c = get().current; if (c && oldestId !== undefined) loadHistory(c, oldestId); },
-    async answer(session, qid, answer) { await control({ t: "chat_answer", session, id: qid, answer }); },
+    async answer(session, qid, answer) {
+      await control({ t: "chat_answer", session, id: qid, answer });
+      set((st) => {
+        if (!st.awaitingSessions[session]) return st;
+        const { [session]: _drop, ...rest } = st.awaitingSessions;
+        return { awaitingSessions: rest };
+      });
+    },
     consentReply(id, allow) {
       set((s) => ({ consents: s.consents.filter((c) => c.id !== id) }));
       invoke("consent_reply", { id, allow }).catch(() => {});
@@ -1842,7 +1799,12 @@ export const useC2 = create<S>((set, get) => {
       splitTl = new Timeline(id);
       splitOldestId = undefined;
       splitEchoText = null;
-      set({ splitSession: id, splitItems: [], splitHasMore: false, splitLoading: true });
+      set((s) => {
+        const unreadSessions = s.unreadSessions[id!]
+          ? (() => { const { [id!]: _d, ...r } = s.unreadSessions; return r; })()
+          : s.unreadSessions;
+        return { splitSession: id, unreadSessions, splitItems: [], splitHasMore: false, splitLoading: true };
+      });
       loadHistory(id);
     },
     closeSplit() {
@@ -1874,18 +1836,20 @@ export const useC2 = create<S>((set, get) => {
       const st = get();
       const sid = st.splitSession;
       const text = typed.trim();
-      if (!sid || !text || !splitTl) return;
+      if (!sid || !text || !splitTl) return false;
       await ensureOnServer(sid);
-      if (get().splitSession !== sid || !splitTl) return;
+      if (get().splitSession !== sid || !splitTl) return false;
       splitEchoText = text;
       splitTl.apply("user", text);
       syncSplit();
       try {
         await chatSend({ session: sid, text, model: st.model || null, effort: st.effort || null, images: [], plan: false }, text, "split");
+        return true;
       } catch (e: any) {
         splitEchoText = null;
         splitTl.note(`发送失败：${e?.message || e}`, "err");
         syncSplit();
+        return false;
       }
     },
     stopSplit() {

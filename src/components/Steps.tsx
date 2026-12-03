@@ -4,20 +4,12 @@ import { RollCount, Sweep } from "./Motion";
 import type { Item, Step } from "../timeline";
 import { toolKind, toolLine } from "../timeline";
 import { useC2 } from "../store";
+import { useUiPrefs, type ThinkMode } from "../ui-prefs";
 import { md } from "../markdown";
 import { cloudDownloadable, cloudKind, splitTitle, stepOutput, stepUnder, type CloudStep } from "../cloud/steps";
 import { DiffView, DownloadButton } from "./Cloud";
 
-export type ThinkMode = "progressive" | "continuous" | "collapsed";
-const THINK_KEY = "c2-refresh-think-mode";
-
-export function loadThinkMode(): ThinkMode {
-  try {
-    const v = localStorage.getItem(THINK_KEY);
-    if (v === "progressive" || v === "continuous" || v === "collapsed") return v;
-  } catch { /* */ }
-  return "progressive";
-}
+export type { ThinkMode };
 
 const secs = (ms: number) =>
   ms >= 60000 ? `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} 秒`;
@@ -90,10 +82,10 @@ function mergeFileSteps(steps: Step[]): MergedEntry[] {
 }
 
 export const Steps = memo(function Steps({ item }: { item: Extract<Item, { k: "steps" }> }) {
-  const viewMode = useC2((s) => s.viewMode);
+  const viewMode = useUiPrefs((s) => s.viewMode);
+  const thinkMode = useUiPrefs((s) => s.thinkMode);
   const trace = viewMode === "trace";
   const [open, setOpen] = useState<boolean | null>(null);
-  const [thinkMode] = useState<ThinkMode>(loadThinkMode);
   const n = item.steps.filter((s) => s.k !== "think").length;
   const isOpen = trace ? (open ?? true) : (open ?? !item.closed);
   const live = item.steps.find((s) => ("live" in s && s.live) || ((s.k === "agent" || s.k === "cc") && s.running));

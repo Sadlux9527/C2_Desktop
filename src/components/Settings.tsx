@@ -3,13 +3,18 @@ import { WaitDots } from "./WaitDots";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isEmbedded } from "../bridge";
-import { cloudOn, mcpIsOn, useC2, type ConsentMode, type MessageEnter, type RunningStyle, type SettingsTab, type TurnNavPosition } from "../store";
+import { cloudOn, mcpIsOn, useC2, type ConsentMode, type SettingsTab } from "../store";
+import {
+  useUiPrefs,
+  type ComposerGap, type MessageEnter, type RunningStyle, type SidebarCollapsedMode,
+  type SidebarDensity, type SidebarEntryId, type SidebarStatusSide, type ThinkMode, type TurnNavPosition,
+} from "../ui-prefs";
+import { keys } from "../paths";
 import { motionMs, motionReduced } from "../motion";
 import {
-  PALETTES, PROSE_SONG_STACK, applyTheme, contrastRatio, loadTheme, resolveCssColor, resolveCssHex,
-  type Appearance, type CodeFont, type CustomColors, type Motion, type ProseFont, type Theme, type UiFont,
+  PALETTES, PROSE_SONG_STACK, contrastRatio, resolveCssColor, resolveCssHex, updateTheme, useTheme,
+  type Appearance, type BrandMode, type CodeFont, type CustomColors, type Motion, type ProseFont, type Theme, type UiFont,
 } from "../theme";
-import { loadThinkMode, type ThinkMode } from "./Steps";
 import { Sweep } from "./Motion";
 import { useAttentionPrefs } from "./Mascot";
 import { saveHomePrefs, useHomePrefs, type HomeLayout } from "./Home";
@@ -55,7 +60,6 @@ const TABS: { id: SettingsTab; label: string }[] = [
 /** 只有 C2 Cloud 才有的页 */
 const CLOUD_TABS = new Set<SettingsTab>(["cloud", "plugins", "subscription", "support"]);
 
-const THINK_KEY = "c2-refresh-think-mode";
 const EDITORS: [string, string][] = [
   ["vscode", "VS Code"], ["cursor", "Cursor"], ["zed", "Zed"], ["windsurf", "Windsurf"], ["idea", "IntelliJ IDEA"], ["system", "系统默认"],
 ];
@@ -74,25 +78,24 @@ function SettingRow({ title, desc, children }: { title: string; desc?: string; c
 
 // ---- 1. 通用与权限 ----
 function GeneralTab() {
-  const { prefs, adminNet, turnNavPosition } = useC2(useShallow((s) => ({ prefs: s.prefs, adminNet: s.adminNet, turnNavPosition: s.turnNavPosition })));
-  const { setConsentMode, setLocalPref, setTurnNavPosition } = useC2.getState();
-  const [thinkMode, setThinkMode] = useState<ThinkMode>(loadThinkMode);
+  const { prefs, adminNet } = useC2(useShallow((s) => ({ prefs: s.prefs, adminNet: s.adminNet })));
+  const { setConsentMode, setLocalPref } = useC2.getState();
+  const { thinkMode, turnNavPosition } = useUiPrefs(useShallow((u) => ({
+    thinkMode: u.thinkMode,
+    turnNavPosition: u.turnNavPosition,
+  })));
+  const { setThinkMode, setTurnNavPosition } = useUiPrefs.getState();
   const attn = useAttentionPrefs();
-
-  const pickThink = (m: ThinkMode) => {
-    setThinkMode(m);
-    try { localStorage.setItem(THINK_KEY, m); } catch { /* */ }
-  };
 
   return (
     <div className="set-pane">
       <h3>对话与界面</h3>
-      <SettingRow title="思考过程显示" desc="控制过程组里 Claude 思考内容的默认展开方式（刷新或新对话生效）">
+      <SettingRow title="思考过程显示" desc="控制过程组里 Claude 思考内容的默认展开方式（切换后立即生效）">
         <Segments<ThinkMode>
           small
           label="思考显示"
           value={thinkMode}
-          onChange={pickThink}
+          onChange={setThinkMode}
           options={[
             { value: "progressive", label: "逐步" },
             { value: "continuous", label: "连续" },
@@ -374,15 +377,13 @@ function ZoomControl({
 }
 
 function AppearanceTab() {
-  const [theme, setTheme] = useState<Theme>(loadTheme);
+  const theme = useTheme();
   const [ratios, setRatios] = useState<Record<string, number | null>>({});
   const [resolvedHex, setResolvedHex] = useState<Record<string, string>>({});
   const homePrefs = useHomePrefs();
 
   const update = (patch: Partial<Theme>, flip = false) => {
-    const next: Theme = { ...theme, ...patch };
-    setTheme(next);
-    applyTheme(next, flip);
+    updateTheme(patch, flip);
   };
 
   const setCustom = (key: keyof CustomColors, val: string | undefined) => {
@@ -522,15 +523,21 @@ function AppearanceTab() {
         <ZoomControl label="界面字号" value={theme.fontScale} min={0.9} max={1.2} step={0.05} onChange={(fontScale) => update({ fontScale })} />
       </SettingRow>
 
+      <BrandSection theme={theme} update={update} />
+      <SidebarSettingsSection />
+
+      <h3>阅读与输入</h3>
+      <ChatComposerSettingsSection />
+
       <h3>新会话页与动效</h3>
-      <SettingRow title="新会话页版面" desc="选择经典的居中问候版面，或带用量统计与 12 周活跃热力图的工作室版面">
+      <SettingRow title="新会话页版面" desc="在「概览版面（用量统计与活跃热力图）」与「经典居中」之间切换">
         <Segments<HomeLayout>
           small
           label="新会话页版面"
           value={homePrefs.layout}
           onChange={(layout) => saveHomePrefs({ layout })}
           options={[
-            { value: "studio", label: "工作室仪表盘" },
+            { value: "studio", label: "概览版面" },
             { value: "classic", label: "经典居中" },
           ]}
         />
@@ -544,6 +551,187 @@ function AppearanceTab() {
       </SettingRow>
       <MotionCards />
     </div>
+  );
+}
+
+/** 把选中的本地图片按最长边压缩成 data URL，避免塞爆 localStorage */
+function readImageDataUrl(file: File, maxEdge: number, mime: "image/png" | "image/jpeg"): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d");
+        if (!ctx) { reject(new Error("canvas 不可用")); return; }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(mime === "image/jpeg" ? cv.toDataURL(mime, 0.82) : cv.toDataURL(mime));
+      } catch (e) { reject(e); } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("图片读取失败")); };
+    img.src = url;
+  });
+}
+
+// ---- 品牌（DSH brand） ----
+function BrandSection({ theme, update }: { theme: Theme; update: (patch: Partial<Theme>, withFlip?: boolean) => void }) {
+  const brandFile = useRef<HTMLInputElement>(null);
+  const brandMode: BrandMode = theme.brandMode || "claude";
+  return (
+    <>
+      <h3>品牌</h3>
+      <SettingRow title="侧栏品牌栏" desc="切换默认 Claude 字标、隐藏品牌栏，或自定义品牌名与图标">
+        <Segments<BrandMode>
+          small
+          label="侧栏品牌栏"
+          value={brandMode}
+          onChange={(m) => update({ brandMode: m })}
+          options={[
+            { value: "claude", label: "Claude" },
+            { value: "custom", label: "自定义" },
+            { value: "hidden", label: "隐藏" },
+          ]}
+        />
+      </SettingRow>
+      {brandMode === "custom" && (
+        <div className="set-block">
+          <div className="brand-row">
+            {theme.brandIcon && <img className="brand-custom-img" src={theme.brandIcon} alt="" />}
+            <input
+              type="text"
+              className="dlg-input"
+              placeholder="品牌名称（如 My Studio）"
+              value={theme.brandName || ""}
+              onChange={(e) => update({ brandName: e.target.value })}
+            />
+            <button type="button" className="p-btn" onClick={() => brandFile.current?.click()}>选图标…</button>
+            {theme.brandIcon && <button type="button" className="p-btn" onClick={() => update({ brandIcon: undefined })}>清除图标</button>}
+            <input
+              ref={brandFile}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={async (e) => {
+                const f = e.target.files?.[0]; e.target.value = "";
+                if (!f) return;
+                try { update({ brandIcon: await readImageDataUrl(f, 128, "image/png") }); } catch { /* ignore */ }
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---- 侧栏设置（密度 + 状态点位置 + 收起方式 + 悬停预览 + 快捷入口，同步 Sidebar.tsx） ----
+function SidebarSettingsSection() {
+  const { density, statusSide, collapsedMode, peek, entries } = useUiPrefs(useShallow((s) => ({
+    density: s.sidebarDensity,
+    statusSide: s.sidebarStatusSide,
+    collapsedMode: s.sidebarCollapsedMode,
+    peek: s.sidebarPeek,
+    entries: s.sidebarEntries,
+  })));
+  const { setSidebarDensity, setSidebarStatusSide, setSidebarCollapsedMode, setSidebarPeek, toggleSidebarEntry } = useUiPrefs.getState();
+  const entryList: [SidebarEntryId, string][] = [
+    ["search", keys("搜索（⌘K）")],
+    ["skills", "技能与命令"],
+    ["shortcuts", keys("快捷键总表（⌘/）")],
+    ["project", "项目资料"],
+  ];
+  return (
+    <>
+      <h3>侧栏</h3>
+      <SettingRow title="侧栏密度" desc="调整工作区与会话行的行高和组间距">
+        <Segments<SidebarDensity>
+          small
+          label="侧栏密度"
+          value={density}
+          onChange={setSidebarDensity}
+          options={[
+            { value: "relaxed", label: "舒展" },
+            { value: "compact", label: "紧凑" },
+          ]}
+        />
+      </SettingRow>
+      <SettingRow title="会话状态点位置" desc="运行中、未读完成（蓝点）与待确认（黄点）显示在行首还是行尾">
+        <Segments<SidebarStatusSide>
+          small
+          label="会话状态点位置"
+          value={statusSide}
+          onChange={setSidebarStatusSide}
+          options={[
+            { value: "right", label: "行尾" },
+            { value: "left", label: "行首" },
+          ]}
+        />
+      </SettingRow>
+      <SettingRow title="侧栏收起形态" desc="收起后保留 52px 快捷图标轨，或完全隐藏腾出全屏空间">
+        <Segments<SidebarCollapsedMode>
+          small
+          label="侧栏收起形态"
+          value={collapsedMode}
+          onChange={setSidebarCollapsedMode}
+          options={[
+            { value: "rail", label: "窄图标轨" },
+            { value: "hidden", label: "完全隐藏" },
+          ]}
+        />
+      </SettingRow>
+      <SettingRow title="收起时悬停左缘预览侧栏" desc="指针停在左侧边缘（顶栏下方）时浮出侧栏，不遮挡顶栏展开按钮">
+        <Switch on={peek} onChange={setSidebarPeek} label="收起时悬停左缘预览侧栏" />
+      </SettingRow>
+      <div className="set-block">
+        <div className="set-t">顶部快捷入口</div>
+        <div className="set-d">勾选显示在「新对话」下方的入口（也可在侧栏顶部右键快速切换）</div>
+        <div className="side-entry-grid">
+          {entryList.map(([id, label]) => (
+            <label key={id} className="side-entry-chk">
+              <input type="checkbox" checked={entries[id]} onChange={() => toggleSidebarEntry(id)} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ---- 阅读与输入设置（DSH chat-anchor / composer-markdown / composerBottomGap） ----
+function ChatComposerSettingsSection() {
+  const { chatAnchor, composerMarkdown, composerGap } = useUiPrefs(useShallow((s) => ({
+    chatAnchor: s.chatAnchor,
+    composerMarkdown: s.composerMarkdown,
+    composerGap: s.composerGap,
+  })));
+  const { setChatAnchor, setComposerMarkdown, setComposerGap } = useUiPrefs.getState();
+  return (
+    <>
+      <SettingRow title="回答首行定位" desc="发出新提问后把该轮锚定在视口顶部，长回答往下自然展开不被推走；手动滚动立即交还控制">
+        <Switch on={chatAnchor} onChange={setChatAnchor} label="回答首行定位" />
+      </SettingRow>
+      <SettingRow title="输入框 Markdown 与公式实时预览" desc="草稿含 Markdown 或 $…$ / $$…$$ 公式时，在输入框上方显示可折叠实时预览">
+        <Switch on={composerMarkdown} onChange={setComposerMarkdown} label="输入框 Markdown 与公式实时预览" />
+      </SettingRow>
+      <SettingRow title="输入框底部留白" desc="调整对话区底部输入框与窗口底边的距离">
+        <Segments<ComposerGap>
+          small
+          label="输入框底部留白"
+          value={composerGap}
+          onChange={setComposerGap}
+          options={[
+            { value: "compact", label: "紧凑" },
+            { value: "theme", label: "默认" },
+            { value: "roomy", label: "舒展" },
+          ]}
+        />
+      </SettingRow>
+    </>
   );
 }
 
@@ -584,8 +772,8 @@ function PreviewCards<V extends string>({ label, cardClass, options, value, onPi
 }
 
 function RevealPicker() {
-  const on = useC2((s) => s.chatReveal);
-  const setOn = useC2((s) => s.setChatReveal);
+  const on = useUiPrefs((s) => s.chatReveal);
+  const setOn = useUiPrefs((s) => s.setChatReveal);
   const chars = Array.from("新到的字先淡后实");
   const period = motionMs("--dsh-claude-period-preview-reveal", 4000);
   const arrival = Math.round(period * 0.45);
@@ -611,8 +799,8 @@ function RevealPicker() {
 const ENTER_TEXTS = ["帮我看看这个报错", "顺手补一下测试", "提交一下"];
 
 function EnterPicker() {
-  const mode = useC2((s) => s.messageEnter);
-  const setMode = useC2((s) => s.setMessageEnter);
+  const mode = useUiPrefs((s) => s.messageEnter);
+  const setMode = useUiPrefs((s) => s.setMessageEnter);
   const picker = useRef<HTMLDivElement>(null);
   // 减弱动效时卡停在已有的两条上，不冒出没有入场的新消息（DSH hold: motionReduced）
   const step = usePreviewStep(motionMs("--dsh-claude-period-preview-enter", 2600), Number.MAX_SAFE_INTEGER, motionReduced);
@@ -652,8 +840,8 @@ function EnterPicker() {
 }
 
 function OngoingPicker() {
-  const style = useC2((s) => s.runningStyle);
-  const setStyle = useC2((s) => s.setRunningStyle);
+  const style = useUiPrefs((s) => s.runningStyle);
+  const setStyle = useUiPrefs((s) => s.setRunningStyle);
   const opt = (v: RunningStyle, label: string): CardOpt<RunningStyle> => ({
     value: v, label,
     content: (

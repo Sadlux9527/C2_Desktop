@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { motionMs } from "./motion";
 
 // 外观偏好：配色、浅深（切换时一帧换完，照 DSH theme-flip）、自定义颜色覆写与 WCAG 对比度检查、三种字体角色、动效档位、页面缩放、界面字号。
@@ -25,6 +26,7 @@ export type Motion = "system" | "reduced" | "always";
 export type UiFont = "default" | "system" | "inter";
 export type ProseFont = "serif" | "serif-song" | "sans" | "system";
 export type CodeFont = "anthropic" | "jetbrains" | "system";
+export type BrandMode = "claude" | "hidden" | "custom";
 
 export interface CustomColors {
   accent?: string;
@@ -44,6 +46,10 @@ export interface Theme {
   proseFont: ProseFont;
   codeFont: CodeFont;
   custom: CustomColors;
+  /** 品牌栏：默认 Claude、隐藏、或自定义名称与图标（DSH brand） */
+  brandMode?: BrandMode;
+  brandName?: string;
+  brandIcon?: string;
 }
 
 const KEY = "c2-refresh-theme";
@@ -87,7 +93,9 @@ const CODE_FONTS: Record<CodeFont, string | null> = {
 export function loadTheme(): Theme {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || "{}");
-    return { ...DEFAULT, ...raw, custom: { ...(raw.custom || {}) } };
+    // 剔除已下架的壁纸大字段，避免旧配置中的 base64 data URL 反复序列化占用配额
+    const { wallpaper: _w, wallpaperOpacity: _wo, wallpaperBlur: _wb, ...rest } = raw || {};
+    return { ...DEFAULT, ...rest, custom: { ...(rest.custom || {}) } };
   } catch {
     return { ...DEFAULT, custom: {} };
   }
@@ -129,8 +137,14 @@ function finishThemeFlip(root: HTMLElement) {
   });
 }
 
-export function applyTheme(t: Theme, withFlip = false) {
-  localStorage.setItem(KEY, JSON.stringify(t));
+let currentTheme: Theme = loadTheme();
+const themeListeners = new Set<(t: Theme) => void>();
+
+export function applyTheme(t: Theme, withFlip = false, persist = true) {
+  currentTheme = t;
+  if (persist) {
+    try { localStorage.setItem(KEY, JSON.stringify(t)); } catch { /* 存不下就保留在内存 */ }
+  }
   const root = document.documentElement;
   const palette = PALETTES.some((p) => p.id === t.palette) ? t.palette : "claude";
   const dark = t.appearance === "dark" || (t.appearance === "system" && darkMedia.matches);
@@ -164,7 +178,34 @@ export function applyTheme(t: Theme, withFlip = false) {
   setOrDel("--code-ink", c.codeInk);
   setOrDel("--link", c.link);
 
+  // 品牌（DSH brand）
+  root.dataset.brand = t.brandMode || "claude";
+  delete root.dataset.wallpaper;
+  root.style.removeProperty("--c2-wallpaper");
+  root.style.removeProperty("--c2-wallpaper-opacity");
+  root.style.removeProperty("--c2-wallpaper-blur");
+
+  themeListeners.forEach((fn) => fn(t));
   if (flipping) finishThemeFlip(root);
+}
+
+/** 单一写入入口：基于最新主题增量合并并广播，Footer / Settings / Sidebar 不再各自保存旧状态互相覆盖 */
+export function updateTheme(patch: Partial<Theme>, withFlip = false): Theme {
+  const next: Theme = { ...currentTheme, ...patch, custom: patch.custom ? { ...patch.custom } : { ...currentTheme.custom } };
+  applyTheme(next, withFlip);
+  return next;
+}
+
+export function subscribeTheme(fn: (t: Theme) => void): () => void {
+  themeListeners.add(fn);
+  return () => themeListeners.delete(fn);
+}
+
+export function useTheme(): Theme {
+  return useSyncExternalStore(
+    (cb) => subscribeTheme(() => cb()),
+    () => currentTheme,
+  );
 }
 
 // ---- WCAG 2.1 相对亮度与对比度计算（照 DSH shared/contrast.ts） ----
@@ -236,6 +277,11 @@ export function resolveCssHex(varName: string, fallback = "#d97757"): string {
   return `#${hex(p[0])}${hex(p[1])}${hex(p[2])}`;
 }
 
-const follow = () => applyTheme(loadTheme(), true);
+// 系统外观或减弱动效变化时只按最新落盘主题重绘样式，不写回 localStorage（避免多窗口旧副本覆盖主窗口新配色）
+const follow = () => applyTheme(loadTheme(), true, false);
 darkMedia.addEventListener("change", follow);
 reduceMedia.addEventListener("change", follow);
+// 主窗口修改配色后，弹出窗口同步更新显示（不写回）
+window.addEventListener("storage", (e) => {
+  if (e.key === KEY) applyTheme(loadTheme(), true, false);
+});

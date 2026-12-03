@@ -3,8 +3,9 @@ import { usePresence } from "./motion";
 import { useShallow } from "zustand/react/shallow";
 import { isEmbedded, transport } from "./bridge";
 import { useC2 } from "./store";
+import { useUiPrefs } from "./ui-prefs";
 import { useProject } from "./project/store";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, SidebarRail } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { HomeView } from "./components/Home";
 import { Chat } from "./components/Chat";
@@ -12,7 +13,7 @@ import { Composer } from "./components/Composer";
 import { Consents } from "./components/Consent";
 import { UpdateBar } from "./components/Update";
 import { ConnBar } from "./components/ConnBar";
-import { DialogHost } from "./components/ui";
+import { DialogHost, hasOpenPopovers, subscribePopovers } from "./components/ui";
 
 // 重型面板、设置页、分屏、搜索与弹窗按需拆包：首屏不解析未打开的功能代码
 const SplitPane = lazy(() => import("./components/SplitPane").then((m) => ({ default: m.SplitPane })));
@@ -42,12 +43,68 @@ export default function App() {
     btwReturn: !!s.btwReturnSession,
     crossOpen: !!s.crossOpen,
   })));
+  const ui = useUiPrefs(useShallow((u) => ({
+    sidebarCollapsedMode: u.sidebarCollapsedMode,
+    sidebarPeek: u.sidebarPeek,
+    composerGap: u.composerGap,
+  })));
   const projPageOpen = useProject((p) => !!p.page);
   const projDraftOpen = useProject((p) => !!p.draft);
   const [panelLoaded, setPanelLoaded] = useState(s.panelOpen);
   useEffect(() => { if (s.panelOpen && !panelLoaded) setPanelLoaded(true); }, [s.panelOpen, panelLoaded]);
   const [side, setSide] = useState(() => Number(localStorage.getItem("c2-refresh-side")) || 268);
   const [hidden, setHidden] = useState(false);
+  const [peeking, setPeeking] = useState(false);
+  const peekTimer = useRef(0);
+  const lastPointer = useRef<{ x: number; y: number } | null>(null);
+  const PEEK_KEEP_SEL = ".side.is-peek, .side-rail, .side-peek-zone, .pop";
+  const openPeek = () => {
+    if (!hidden || !ui.sidebarPeek) return;
+    clearTimeout(peekTimer.current);
+    peekTimer.current = window.setTimeout(() => setPeeking(true), 120);
+  };
+  const closePeek = () => {
+    clearTimeout(peekTimer.current);
+    // 有弹层打开时暂缓收起悬停预览侧栏；弹层关闭后立刻按当前指针位置重新判定
+    if (hasOpenPopovers()) return;
+    peekTimer.current = window.setTimeout(() => {
+      if (!hasOpenPopovers()) setPeeking(false);
+    }, 180);
+  };
+  useEffect(() => { if (!hidden || !ui.sidebarPeek) setPeeking(false); }, [hidden, ui.sidebarPeek]);
+  useEffect(() => () => clearTimeout(peekTimer.current), []);
+  // 悬停预览展开时：持续记录指针位置，并在弹层关闭（如侧栏外单击 / Esc）后立即复判是否应收起，不必等下一次 pointermove
+  useEffect(() => {
+    if (!peeking) return;
+    const checkTarget = (el: Element | null) => {
+      if (hasOpenPopovers()) { clearTimeout(peekTimer.current); return; }
+      if (el?.closest(PEEK_KEEP_SEL)) {
+        clearTimeout(peekTimer.current);
+        return;
+      }
+      clearTimeout(peekTimer.current);
+      peekTimer.current = window.setTimeout(() => {
+        if (!hasOpenPopovers()) setPeeking(false);
+      }, 180);
+    };
+    const onPointer = (e: PointerEvent) => {
+      lastPointer.current = { x: e.clientX, y: e.clientY };
+      checkTarget(e.target as Element | null);
+    };
+    const offPop = subscribePopovers(() => {
+      if (hasOpenPopovers()) { clearTimeout(peekTimer.current); return; }
+      const p = lastPointer.current;
+      const el = p ? document.elementFromPoint(p.x, p.y) : null;
+      checkTarget(el);
+    });
+    window.addEventListener("pointermove", onPointer, { passive: true });
+    window.addEventListener("pointerdown", onPointer, { passive: true, capture: true });
+    return () => {
+      offPop();
+      window.removeEventListener("pointermove", onPointer);
+      window.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, [peeking]);
   const sidePresence = usePresence(!hidden, "--side-exit", 180);
   const stageRef = useRef<HTMLDivElement>(null);
   const resize = (w: number) => { setSide(w); localStorage.setItem("c2-refresh-side", String(w)); };
@@ -70,7 +127,7 @@ export default function App() {
       // Ctrl+O 切换对话 / 轨迹视图（macOS 独立 Ctrl 键）
       if (ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && k === "o") {
         ev.preventDefault();
-        useC2.getState().toggleViewMode();
+        useUiPrefs.getState().toggleViewMode();
         return;
       }
       // Ctrl+Tab / Ctrl+Shift+Tab 在最近活跃对话间切换
@@ -136,10 +193,28 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app" data-side={hidden ? "hidden" : undefined}>
-      {/* 收起后只能点顶栏按钮展开。原来有悬停预览，但浮出的侧栏会盖住展开按钮，导致点不到 */}
+    <div
+      className="app"
+      data-side={hidden ? (ui.sidebarCollapsedMode === "rail" ? "rail" : "hidden") : undefined}
+      data-composer-gap={ui.composerGap}
+    >
       {sidePresence.mounted && (
         <Sidebar width={side} onResize={resize} closing={sidePresence.closing} anim={sidePresence.anim} />
+      )}
+      {hidden && !sidePresence.mounted && ui.sidebarCollapsedMode === "rail" && (
+        <SidebarRail onExpand={() => setHidden(false)} onPeekEnter={openPeek} onPeekLeave={closePeek} />
+      )}
+      {hidden && !sidePresence.mounted && ui.sidebarCollapsedMode === "hidden" && ui.sidebarPeek && (
+        <div className="side-peek-zone" onPointerEnter={openPeek} onPointerLeave={closePeek} aria-hidden="true" />
+      )}
+      {hidden && ui.sidebarPeek && peeking && (
+        <Sidebar
+          width={side}
+          onResize={resize}
+          peek
+          onPeekEnter={() => clearTimeout(peekTimer.current)}
+          onPeekLeave={closePeek}
+        />
       )}
       <main className="main">
         <Header

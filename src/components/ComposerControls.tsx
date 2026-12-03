@@ -75,31 +75,25 @@ export function PermPicker() {
   );
 }
 
-/** + 菜单：添加图片、切换计划模式、润色草稿、快速插入 / @ ;、新建 Worktree、添加文件夹 */
+/** + 菜单：添加文件/图片、切换计划模式、快速插入 / @ ;、新建 Worktree、添加文件夹 */
 export function PlusMenu({
   plan,
   hasSnippets,
-  canRefine,
-  refining,
   hasFolder,
   onPickImages,
   onPickFiles,
   onTogglePlan,
   onInsert,
-  onRefine,
   onWorktree,
   onAddFolder,
 }: {
   plan: boolean;
   hasSnippets: boolean;
-  canRefine: boolean;
-  refining: boolean;
   hasFolder: boolean;
   onPickImages: () => void;
   onPickFiles: () => void;
   onTogglePlan: () => void;
   onInsert: (prefix: string) => void;
-  onRefine: () => void;
   onWorktree: () => void;
   onAddFolder: () => void;
 }) {
@@ -114,7 +108,7 @@ export function PlusMenu({
         className={"chip pluschip" + (open ? " open" : "")}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="添加附件、技能、润色或工作树"
+        title="添加附件、技能或工作树"
         onClick={() => setOpen(!open)}
       >
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
@@ -126,9 +120,6 @@ export function PlusMenu({
           <PopItem desc="PDF、Word、Excel、CSV、文本，可选页码、段落或区域" onClick={() => { setOpen(false); onPickFiles(); }}>添加文件…</PopItem>
           <PopItem desc="PNG / JPG / GIF / WebP，最多 6 张" onClick={() => { setOpen(false); onPickImages(); }}>添加图片…</PopItem>
           <PopItem tick={plan} desc="先出方案等你批准，不直接改代码（Shift+Tab）" onClick={() => { setOpen(false); onTogglePlan(); }}>计划模式</PopItem>
-          <PopItem disabled={!canRefine || refining} desc={refining ? "正在整理草稿…" : "用 AI 润色输入框草稿，先对比再替换"} onClick={() => { setOpen(false); onRefine(); }}>
-            {refining ? "润色中…" : "润色草稿"}
-          </PopItem>
           <div className="pop-sep" role="separator" />
           <PopItem desc="斜杠命令、项目命令和技能" onClick={() => { setOpen(false); onInsert("/"); }}>插入命令 / 技能</PopItem>
           <PopItem desc="引用当前项目文件夹中的文件" onClick={() => { setOpen(false); onInsert("@"); }}>引用项目文件 @</PopItem>

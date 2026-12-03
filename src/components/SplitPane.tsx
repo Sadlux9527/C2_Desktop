@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { baseName, keys } from "../paths";
 import { useC2 } from "../store";
+import { useUiPrefs } from "../ui-prefs";
+import { draftBucketOf, useDrafts } from "../drafts";
 import { codeWrap, md } from "../markdown";
 import { Steps } from "./Steps";
 import { Sweep } from "./Motion";
@@ -24,12 +26,16 @@ export function SplitPane() {
     sessions: st.sessions,
     conn: st.conn,
     current: st.current,
-    viewMode: st.viewMode,
+    activeAccount: st.prefs.active,
   })));
+  const viewMode = useUiPrefs((st) => st.viewMode);
   const { openSplit, closeSplit, swapSplit, loadOlderSplit, sendSplit, stopSplit } = useC2.getState();
 
+  const draftScope = `${s.activeAccount || ""}::${s.id || "__split__"}`;
+  const text = useDrafts((st) => draftBucketOf(draftScope)(st).text);
+  const setText = (u: string | ((prev: string) => string)) => useDrafts.getState().setText(draftScope, u);
+
   const [pickOpen, setPickOpen] = useState(false);
-  const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const pickBtn = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -56,11 +62,15 @@ export function SplitPane() {
   if (!s.id) return null;
 
   const go = async () => {
-    const t = text.trim();
+    const rawText = text;
+    const t = rawText.trim();
     if (!t || sending || s.conn !== "ready") return;
+    const scope = draftScope;
     setSending(true);
-    setText("");
-    try { await sendSplit(t); } catch { setText((x) => x || t); /* 原因已写在对话里 */ } finally { setSending(false); }
+    try {
+      const ok = await sendSplit(t);
+      if (ok) useDrafts.getState().clearSent(scope, { text: rawText });
+    } finally { setSending(false); }
   };
 
   const onCodeClick = (e: React.MouseEvent) => {
@@ -124,7 +134,7 @@ export function SplitPane() {
 
       {local.overlay}
       <div
-        className={"split-chat" + (s.viewMode === "trace" ? " is-trace" : "")}
+        className={"split-chat" + (viewMode === "trace" ? " is-trace" : "")}
         ref={box}
         onClick={onCodeClick}
         onContextMenu={local.onContextMenu}

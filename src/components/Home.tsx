@@ -1,8 +1,8 @@
 // 界面第 4 批：新会话页（DSH classic 居中版 / studio 左上问候+用量与活跃热力面板版 + 可选水波纹背景）。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { cloudOn, convCloud, liveQuota, useC2 } from "../store";
-import { CLOUD_TEMPLATES, expiryLeft, paceText } from "../cloud/resets";
+import { liveQuota, useC2 } from "../store";
+import { expiryLeft, paceText } from "../cloud/resets";
 import { Composer } from "./Composer";
 import { Consents } from "./Consent";
 import { Segments } from "./ui";
@@ -349,8 +349,6 @@ function HomeUsagePanel() {
 
 export function HomeView() {
   const member = useC2((s) => s.member);
-  const cloudAcct = useC2(cloudOn);
-  const inCloud = useC2(convCloud);
   const hp = useHomePrefs();
   const isStudio = hp.layout === "studio";
 
@@ -363,51 +361,13 @@ export function HomeView() {
             <img className="home-mark" src="./claude-mark-clay.svg" alt="" />
             <span className="home-greeting-text">{greeting(member)}</span>
           </h1>
-          <button
-            type="button"
-            className="home-layout-toggle"
-            title={isStudio ? "切回经典居中新会话页" : "切换到工作室仪表盘版面"}
-            onClick={() => saveHomePrefs({ layout: isStudio ? "classic" : "studio" })}
-          >
-            {isStudio ? "居中版面" : "概览版面"}
-          </button>
         </div>
-
-        {cloudAcct && (
-          <p className="home-place-hint" data-place={inCloud ? "cloud" : "computer"}>
-            {inCloud
-              ? "说说你想做什么，Claude 在你的云端容器里动手，关掉电脑也会继续。"
-              : "说说你想在项目文件夹里做什么，Claude 会在这台电脑上动手。"}
-          </p>
-        )}
 
         {isStudio && <HomeUsagePanel />}
 
         <div className="home-composer-seat">
           <Consents />
           <Composer home />
-          {cloudAcct && (
-            <div className="home-tpls" data-cloud="templates" role="group" aria-label="快捷任务模板">
-              {CLOUD_TEMPLATES.map(([name, prompt]) => (
-                <button
-                  key={name}
-                  type="button"
-                  className="home-tpl"
-                  title={prompt}
-                  onClick={() => {
-                    const at = prompt.indexOf("【");
-                    const end = at >= 0 ? prompt.indexOf("】", at) : -1;
-                    useC2.getState().insertDraft(prompt, {
-                      replace: true,
-                      select: at >= 0 && end > at ? [at, end + 1] : undefined,
-                    });
-                  }}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </div>

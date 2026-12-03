@@ -1,6 +1,6 @@
 [package]
 name = "c2-desktop"
-version = "0.1.1"
+version = "0.1.2"
 description = "C2 Cloud 的第三方桌面客户端（自用）"
 edition = "2021"
 rust-version = "1.80"

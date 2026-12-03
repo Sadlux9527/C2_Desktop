@@ -1,7 +1,7 @@
-// Markdown → 安全的 HTML。代码块带轻量高亮、复制和换行按钮（由 Chat 里的事件委托处理点击），
-// 表格套一层可横向滚动的盒子。
+// Markdown → 安全的 HTML（含 KaTeX 数学公式、代码块轻量高亮/复制/换行、可横向滚动表格与本机路径链接）。
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
+import katex from "katex";
 import { esc, highlight } from "./highlight";
 import { kindOfLang } from "./artifacts/kind";
 import { barePathExtension, imageHtml, linkHtml, parseCodePath, parseImageSrc, parseLinkTarget } from "./localpath";
@@ -17,15 +17,92 @@ export const codeWrap = {
 };
 try { if (localStorage.getItem(WRAP_KEY) === "1") document.documentElement.dataset.codewrap = "1"; } catch { /* 无痕模式 */ }
 
+/** 数学公式占位符：先过 DOMPurify，再由 KaTeX 渲染为安全 HTML，避免 DOMPurify 剥掉 MathML / 内联样式。 */
+function mathPlaceholder(display: boolean, tex: string) {
+  const tag = display ? "div" : "span";
+  const encoded = encodeURIComponent(tex.trim());
+  return `<${tag} data-c2-math="${display ? "block" : "inline"}" data-tex="${encoded}"></${tag}>`;
+}
+
+function hydrateMath(html: string): string {
+  if (!html.includes("data-c2-math=")) return html;
+  return html.replace(
+    /<(div|span) data-c2-math="(block|inline)" data-tex="([^"]*)"><\/\1>/g,
+    (_, _tag, mode, encoded) => {
+      let tex = "";
+      try { tex = decodeURIComponent(encoded); } catch { tex = encoded; }
+      const display = mode === "block";
+      try {
+        const rendered = katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: false, trust: false });
+        return display ? `<div class="md-math-blk">${rendered}</div>` : `<span class="md-math-in">${rendered}</span>`;
+      } catch {
+        return `<code>${esc(tex)}</code>`;
+      }
+    },
+  );
+}
+
+const mathBlockExt = {
+  name: "mathBlock",
+  level: "block" as const,
+  start(src: string) {
+    const a = src.indexOf("$$");
+    const b = src.indexOf("\\[");
+    if (a === -1) return b;
+    if (b === -1) return a;
+    return Math.min(a, b);
+  },
+  tokenizer(src: string) {
+    const m1 = /^\$\$\s*\n([\s\S]+?)\n\$\$(?:[ \t]*(?:\n|$))/.exec(src);
+    if (m1) return { type: "mathBlock", raw: m1[0], tex: m1[1] };
+    const m2 = /^\$\$([^\n]+?)\$\$(?:[ \t]*(?:\n|$))/.exec(src);
+    if (m2) return { type: "mathBlock", raw: m2[0], tex: m2[1] };
+    const m3 = /^\\\[([\s\S]+?)\\\](?:[ \t]*(?:\n|$))/.exec(src);
+    if (m3) return { type: "mathBlock", raw: m3[0], tex: m3[1] };
+    return undefined;
+  },
+  renderer(tok: { tex?: string }) {
+    return mathPlaceholder(true, tok.tex || "") + "\n";
+  },
+};
+
+const mathInlineExt = {
+  name: "mathInline",
+  level: "inline" as const,
+  start(src: string) {
+    const a = src.indexOf("$");
+    const b = src.indexOf("\\(");
+    if (a === -1) return b;
+    if (b === -1) return a;
+    return Math.min(a, b);
+  },
+  tokenizer(src: string) {
+    const m2 = /^\$\$([^\n]+?)\$\$/.exec(src);
+    if (m2) return { type: "mathInline", raw: m2[0], tex: m2[1], display: false };
+    // 行内 $...$：首尾不紧跟空格、后面不直接接数字（避免把 $5 ... $10 当公式）
+    const m1 = /^\$(?!\s)((?:[^$\\\n]|\\.)+?)(?<!\s)\$(?!\d)/.exec(src);
+    if (m1) return { type: "mathInline", raw: m1[0], tex: m1[1], display: false };
+    const m3 = /^\\\(([^\n]+?)\\\)/.exec(src);
+    if (m3) return { type: "mathInline", raw: m3[0], tex: m3[1], display: false };
+    return undefined;
+  },
+  renderer(tok: { tex?: string }) {
+    return mathPlaceholder(false, tok.tex || "");
+  },
+};
+
 const marked = new Marked({ gfm: true, breaks: false });
 marked.use({
-  // 正文里裸写的 /Users/…、~/…、/tmp/…；链接文字里不认（不然 <a> 套 <a>）
-  extensions: [{
-    ...barePathExtension,
-    tokenizer(this: { lexer: { state: { inLink: boolean } } }, src: string, tokens: { raw?: string }[]) {
-      return this.lexer.state.inLink ? undefined : barePathExtension.tokenizer(src, tokens);
+  extensions: [
+    mathBlockExt,
+    mathInlineExt,
+    {
+      ...barePathExtension,
+      tokenizer(this: { lexer: { state: { inLink: boolean } } }, src: string, tokens: { raw?: string }[]) {
+        return this.lexer.state.inLink ? undefined : barePathExtension.tokenizer(src, tokens);
+      },
     },
-  }],
+  ],
   renderer: {
     // 本机路径的链接不走浏览器，渲染成 local-link 由 Chat 里的点击委托处理
     link({ href, tokens }) {
@@ -54,23 +131,35 @@ marked.use({
 
 const cache = new Map<string, string>();
 const MAX_CACHE = 400;
-/** streaming=true 时跳过写入缓存，避免流式中间前缀冲掉整个对话的已完成消息缓存。 */
-export function md(text: string, streaming = false): string {
-  const hit = cache.get(text);
+/**
+ * streaming=true 时跳过写入缓存，避免流式中间前缀冲掉整个对话的已完成消息缓存。
+ * bare=true 用于输入框草稿预览：不输出依赖聊天区点击委托的「复制 / 换行 / 预览成品」代码块工具栏。
+ */
+export function md(text: string, streaming = false, opts?: { bare?: boolean }): string {
+  const bare = !!opts?.bare;
+  const cacheKey = bare ? `\u0000${text}` : text;
+  const hit = cache.get(cacheKey);
   if (hit !== undefined) {
-    // 命中时移到末尾维持 LRU 顺序
-    cache.delete(text);
-    cache.set(text, hit);
+    cache.delete(cacheKey);
+    cache.set(cacheKey, hit);
     return hit;
   }
   let html = marked.parse(text, { async: false }) as string;
+  if (bare) html = html.replace(/<div class="code-bar">[\s\S]*?<\/div>/g, "");
   html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, "</table></div>");
-  html = DOMPurify.sanitize(html, { ADD_ATTR: ["target"] });
+  html = DOMPurify.sanitize(html, { ADD_ATTR: ["target", "data-c2-math", "data-tex"] });
+  html = hydrateMath(html);
   if (!streaming) {
     if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
-    cache.set(text, html);
+    cache.set(cacheKey, html);
   }
   return html;
+}
+
+/** 检测草稿是否包含 Markdown 格式或数学公式（供输入框实时预览使用） */
+const RICH_MD_RE = /(?:^|\n)(?:#{1,6}\s|```|>\s|[-*+]\s|\d+\.\s|\$\$|\\\[)|(?:\*\*[^*\n]+\*\*|`[^`\n]+`|\$(?!\s)[^$\n]+(?<!\s)\$|\\\([^\n]+\\\)|\[[^\]\n]+\]\([^\)\n]+\))/;
+export function hasRichMarkdown(text: string): boolean {
+  return text.length >= 3 && RICH_MD_RE.test(text);
 }
 
 /**

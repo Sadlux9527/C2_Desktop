@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { customCommands, type Custom } from "../cli";
 import { baseName, keys } from "../paths";
 import { folderOf, useC2, type SearchTab } from "../store";
+import { useUiPrefs } from "../ui-prefs";
 import { Segments } from "./ui";
 
 interface PaletteItem {
@@ -34,11 +35,12 @@ export function SearchPalette() {
     snippets: st.prefs.snippets,
     where: folderOf(st),
     current: st.current,
-    viewMode: st.viewMode,
   })));
+  const viewMode = useUiPrefs((u) => u.viewMode);
+  const toggleViewMode = useUiPrefs.getState().toggleViewMode;
   const {
     closeSearch, openSearch, open, newChat, search, setPick, insertDraft,
-    openSettings, togglePanel, toggleViewMode, setShortcutsOpen, exportChat, createWorktree,
+    openSettings, togglePanel, setShortcutsOpen, exportChat, createWorktree,
   } = useC2.getState();
 
   const [q, setQ] = useState("");
@@ -143,7 +145,7 @@ export function SearchPalette() {
     if (s.tab === "all" || s.tab === "actions") {
       const actions: PaletteItem[] = [
         { id: "a:new", group: "快捷操作", title: "开始新对话", kbd: "⌘N", run: () => { closeSearch(); newChat(); } },
-        { id: "a:view", group: "快捷操作", title: s.viewMode === "chat" ? "切换到「轨迹」详细视图" : "切换到「对话」精简视图", kbd: "⌃O", run: () => { closeSearch(); toggleViewMode(); } },
+        { id: "a:view", group: "快捷操作", title: viewMode === "chat" ? "切换到「轨迹」详细视图" : "切换到「对话」精简视图", kbd: "⌃O", run: () => { closeSearch(); toggleViewMode(); } },
         { id: "a:panel", group: "快捷操作", title: "打开 / 收起右侧工作区面板", kbd: "⌘J", run: () => { closeSearch(); togglePanel(); } },
         { id: "a:settings", group: "快捷操作", title: "打开设置中心", kbd: "⌘,", run: () => { closeSearch(); openSettings("general"); } },
         { id: "a:appear", group: "快捷操作", title: "外观、配色与字体设置", run: () => { closeSearch(); openSettings("appearance"); } },
@@ -161,7 +163,7 @@ export function SearchPalette() {
     }
 
     return out.slice(0, 60);
-  }, [q, s.tab, s.sessions, s.hits, s.folders, s.where, s.snippets, s.current, s.viewMode, cmds, closeSearch, open, newChat, setPick, insertDraft, openSettings, togglePanel, toggleViewMode, setShortcutsOpen, exportChat, createWorktree]);
+  }, [q, s.tab, s.sessions, s.hits, s.folders, s.where, s.snippets, s.current, viewMode, cmds, closeSearch, open, newChat, setPick, insertDraft, openSettings, togglePanel, toggleViewMode, setShortcutsOpen, exportChat, createWorktree]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${idx}"]`);
