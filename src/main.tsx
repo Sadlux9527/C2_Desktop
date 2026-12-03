@@ -1,3 +1,4 @@
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { applyTheme, loadTheme } from "./theme";
@@ -11,6 +12,23 @@ import "./tokens.css";
 import "./styles.css";
 import "./styles/sidebar.css";
 
+class BootErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error("[boot]", error, info.componentStack); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    const detail = `${this.state.error.stack || this.state.error.message}\n\nUA: ${navigator.userAgent}`;
+    return (
+      <div style={{ padding: "48px 32px", fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", color: "#1c1917", lineHeight: 1.6, maxWidth: 720, margin: "0 auto" }}>
+        <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>C2 Desktop 界面渲染出错</h2>
+        <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", background: "#f5f5f4", padding: 12, borderRadius: 8, fontSize: 12, overflow: "auto" }}>{detail}</pre>
+        <button type="button" onClick={() => location.reload()} style={{ marginTop: 12, padding: "6px 14px", borderRadius: 6, border: "1px solid #d6d3d1", background: "#fff", cursor: "pointer" }}>重新加载</button>
+      </div>
+    );
+  }
+}
+
 // 在 Claude.app（shell/）的原生窗口里：顶部 28pt 是标题栏（红绿灯 + 拖动条），内容往下让
 if (navigator.userAgent.includes("C2Refresh")) document.documentElement.classList.add("shell");
 
@@ -23,10 +41,10 @@ if (isPopout) {
   void Promise.all([import("./popout"), import("./components/Panel"), import("./components/ui")]).then(([pop, panel, ui]) => {
     pop.startChildMirror();
     const tab = (pop.POPPABLE.has(popoutTab as never) ? popoutTab : "files") as Parameters<typeof panel.PopoutPanel>[0]["tab"];
-    root.render(<><panel.PopoutPanel tab={tab} /><ui.DialogHost /></>);
+    root.render(<BootErrorBoundary><panel.PopoutPanel tab={tab} /><ui.DialogHost /></BootErrorBoundary>);
   });
 } else {
-  root.render(<App />);
+  root.render(<BootErrorBoundary><App /></BootErrorBoundary>);
   requestAnimationFrame(() => requestAnimationFrame(() => { bootMark("新界面首帧"); warmHistoryDb(); }));
   void announce();
   void import("./winchrome").then((m) => m.initWinChrome());

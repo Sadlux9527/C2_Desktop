@@ -8,6 +8,35 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // 兼容 macOS 12.0–12.2（Safari 15.0–15.3）缺少的轻量 API，并兜底启动期未捕获错误避免纯白屏
+      (function () {
+        function at(n) { n = Math.trunc(n) || 0; if (n < 0) n += this.length; return n < 0 || n >= this.length ? undefined : this[n]; }
+        if (!Array.prototype.at) Object.defineProperty(Array.prototype, "at", { value: at, writable: true, configurable: true });
+        if (!String.prototype.at) Object.defineProperty(String.prototype, "at", { value: at, writable: true, configurable: true });
+        if (!Object.hasOwn) Object.hasOwn = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+        function showBootError(title, detail) {
+          var root = document.getElementById("root");
+          if (!root || root.childNodes.length) return;
+          var box = document.createElement("div");
+          box.style.cssText = "padding:48px 32px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:#1c1917;line-height:1.6;max-width:720px;margin:0 auto";
+          var h = document.createElement("h2");
+          h.textContent = title;
+          h.style.cssText = "margin:0 0 12px;font-size:18px";
+          var pre = document.createElement("pre");
+          pre.textContent = String(detail || "") + "\n\nUA: " + navigator.userAgent;
+          pre.style.cssText = "white-space:pre-wrap;word-break:break-word;background:#f5f5f4;padding:12px;border-radius:8px;font-size:12px;overflow:auto";
+          var btn = document.createElement("button");
+          btn.textContent = "重新加载";
+          btn.style.cssText = "margin-top:12px;padding:6px 14px;border-radius:6px;border:1px solid #d6d3d1;background:#fff;cursor:pointer";
+          btn.onclick = function () { location.reload(); };
+          box.appendChild(h); box.appendChild(pre); box.appendChild(btn);
+          root.appendChild(box);
+        }
+        window.addEventListener("error", function (e) { showBootError("C2 Desktop 启动出错", (e && (e.error && e.error.stack || e.message)) || "未知脚本错误"); });
+        window.addEventListener("unhandledrejection", function (e) { showBootError("C2 Desktop 启动出错", (e && e.reason && (e.reason.stack || e.reason.message || e.reason)) || "未处理的异步错误"); });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

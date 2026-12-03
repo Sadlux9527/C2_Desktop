@@ -79,9 +79,9 @@ const mathInlineExt = {
   tokenizer(src: string) {
     const m2 = /^\$\$([^\n]+?)\$\$/.exec(src);
     if (m2) return { type: "mathInline", raw: m2[0], tex: m2[1], display: false };
-    // 行内 $...$：首尾不紧跟空格、后面不直接接数字（避免把 $5 ... $10 当公式）
-    const m1 = /^\$(?!\s)((?:[^$\\\n]|\\.)+?)(?<!\s)\$(?!\d)/.exec(src);
-    if (m1) return { type: "mathInline", raw: m1[0], tex: m1[1], display: false };
+    // 行内 $...$：首尾不紧跟空格、后面不直接接数字（避免把 $5 ... $10 当公式）；不用后行断言，兼容 macOS 12 / Safari < 16.4
+    const m1 = /^\$(?!\s)((?:[^$\\\n]|\\.)+?)\$(?!\d)/.exec(src);
+    if (m1 && !/\s$/.test(m1[1])) return { type: "mathInline", raw: m1[0], tex: m1[1], display: false };
     const m3 = /^\\\(([^\n]+?)\\\)/.exec(src);
     if (m3) return { type: "mathInline", raw: m3[0], tex: m3[1], display: false };
     return undefined;
@@ -156,8 +156,8 @@ export function md(text: string, streaming = false, opts?: { bare?: boolean }): 
   return html;
 }
 
-/** 检测草稿是否包含 Markdown 格式或数学公式（供输入框实时预览使用） */
-const RICH_MD_RE = /(?:^|\n)(?:#{1,6}\s|```|>\s|[-*+]\s|\d+\.\s|\$\$|\\\[)|(?:\*\*[^*\n]+\*\*|`[^`\n]+`|\$(?!\s)[^$\n]+(?<!\s)\$|\\\([^\n]+\\\)|\[[^\]\n]+\]\([^\)\n]+\))/;
+/** 检测草稿是否包含 Markdown 格式或数学公式（供输入框实时预览使用）；不用后行断言，兼容 macOS 12 / Safari < 16.4 */
+const RICH_MD_RE = /(?:^|\n)(?:#{1,6}\s|```|>\s|[-*+]\s|\d+\.\s|\$\$|\\\[)|(?:\*\*[^*\n]+\*\*|`[^`\n]+`|\$[^\s$\n](?:[^$\n]*[^\s$\n])?\$|\\\([^\n]+\\\)|\[[^\]\n]+\]\([^\)\n]+\))/;
 export function hasRichMarkdown(text: string): boolean {
   return text.length >= 3 && RICH_MD_RE.test(text);
 }
