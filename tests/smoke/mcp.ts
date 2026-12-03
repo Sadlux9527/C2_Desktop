@@ -2,6 +2,7 @@
 // 以及内核的列表被清空后自己补回来、界面重开后还在。
 // 开法：C2_KERNEL_ID=<测试副本> C2DESK_START=tests/smoke/mcp.html pnpm tauri dev。会换掉内核的 MCP 列表，别对着真 C2 跑。
 // 结果在数据目录的 test/mcp.json，截图是 test/mcp-*.png。原来的 mcp.json 先挪开，跑完放回去。
+import "./official-mode";
 import "../../src/main";
 import * as native from "../../src/native";
 import { transport } from "../../src/bridge";

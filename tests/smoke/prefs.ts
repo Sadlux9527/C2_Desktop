@@ -2,6 +2,7 @@
 // 改设置 → 重启内核 → 界面重开 → 官方窗口里也改 → 改回去。
 // 开法：C2_KERNEL_ID=<测试副本> C2DESK_START=tests/smoke/prefs.html pnpm tauri dev。会重启内核、改它的设置，别对着真 C2 跑。
 // 测试副本要带 __setPrefs（用来当作在官方窗口里改）。结果在数据目录的 test/prefs.json，截图是 test/prefs-*.png。
+import "./official-mode";
 import { official, readOfficial, sent } from "./prefs-old";
 import "../../src/main";
 import { invoke } from "@tauri-apps/api/core";

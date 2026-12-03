@@ -2,7 +2,37 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mockIPC, mockWindows, clearMocks } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import { createCoreTransport } from '../../src/core/transport.ts';
+import { createCoreTransport, modeKey, runningMode, selectedMode } from '../../src/core/transport.ts';
+
+test('无偏好时默认内置，保留已选模式并在重启后切换', (t) => {
+  for (const name of ['localStorage', 'sessionStorage']) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    const entries = new Map();
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      value: {
+        getItem: (key) => entries.get(key) ?? null,
+        setItem: (key, value) => entries.set(key, value),
+        clear: () => entries.clear(),
+      },
+    });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    });
+  }
+
+  assert.equal(selectedMode(), 'builtin');
+  assert.equal(runningMode(), 'builtin');
+  localStorage.setItem(modeKey, 'official');
+  assert.equal(selectedMode(), 'official');
+  assert.equal(runningMode(), 'builtin');
+  sessionStorage.clear();
+  assert.equal(runningMode(), 'official');
+  sessionStorage.clear();
+  localStorage.setItem(modeKey, 'builtin');
+  assert.equal(runningMode(), 'builtin');
+});
 
 test('监听与快照交错时保留新消息，去重并忽略旧代次', async () => {
   globalThis.window = globalThis;

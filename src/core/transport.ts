@@ -3,12 +3,12 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { C2Transport, ConnState } from "../bridge";
 
 export const modeKey = "c2desk-core-mode";
-export const selectedMode = () => localStorage.getItem(modeKey) || (import.meta.env.VITE_C2_CORE_TEST === "1" ? "builtin" : "official");
+export const runningModeKey = `${modeKey}-running`;
+export const selectedMode = () => localStorage.getItem(modeKey) || "builtin";
 /** Keep the running mode on a WebView reload. A new process gets a fresh session. */
 export function runningMode() {
-  const key = `${modeKey}-running`;
-  const mode = sessionStorage.getItem(key) || selectedMode();
-  sessionStorage.setItem(key, mode);
+  const mode = sessionStorage.getItem(runningModeKey) || selectedMode();
+  sessionStorage.setItem(runningModeKey, mode);
   return mode;
 }
 type Prefs = Record<string, any>;

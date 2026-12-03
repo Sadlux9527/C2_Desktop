@@ -117,8 +117,8 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: C2 Desktop v__VERSION__
           releaseBody: |
-            本版可试用内置核心。默认由官方 C2 Cloud（0.1.47 以上）连接服务器。
-            在「设置 → 通用与权限 → 核心 → 由谁连接服务器」选「C2 Desktop 内置核心」并重启。首次可导入官方账号和设置，再接管连接。可在同一处切回官方。
+            默认由 C2 Desktop 内置核心连接服务器。首次可用激活码上线，也可导入官方账号和设置后接管连接。
+            此前手动选择的连接方式继续生效。可以在「设置 → 通用与权限 → 核心 → 由谁连接服务器」切换并重启。
 
             第一次打开：
             - macOS：把 C2 Desktop 拖进「应用程序」，终端跑一次 `xattr -cr "/Applications/C2 Desktop.app"`，再打开。

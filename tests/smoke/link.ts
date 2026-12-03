@@ -2,6 +2,7 @@
 // 只读，不发消息、不动账号。开着它去重启官方，看 test/link.json 里有没有自己连回来。
 // 开法：C2DESK_START=tests/smoke/link.html，默认连真内核，C2_KERNEL_ID 可以换成测试副本。
 // 地址后面带 #restart：第一次连上 10 秒后由壳来重启官方（设置里的「重启 C2」走的就是它）。别对着真账号用。
+import "./official-mode";
 import { assertReady } from "./common";
 import * as native from "../../src/native";
 import { control, kernelCtl, transport } from "../../src/bridge";
