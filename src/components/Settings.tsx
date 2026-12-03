@@ -140,7 +140,7 @@ function GeneralTab() {
 
       {isShell && <CoreMode />}
 
-      <h3>通知、提示音与小螃蟹</h3>
+      <h3>通知、提示音与天鹅</h3>
       <SettingRow title="后台系统通知" desc="窗口在后台时，遇到审批、提问、计划或任务结束自动合并推送（自动关闭原窗口重复提醒）">
         <div className="set-actions">
           <button type="button" className="p-btn" onClick={() => sendTestNotification()}>发一条测试</button>
@@ -177,10 +177,10 @@ function GeneralTab() {
           )}
         </div>
       </SettingRow>
-      <SettingRow title="小螃蟹位置" desc="选择像素吉祥物站在输入框左侧、右侧，或隐藏以留出更多阅读空间">
+      <SettingRow title="天鹅位置" desc="选择像素天鹅浮在输入框左侧、右侧，或隐藏以留出更多阅读空间">
         <Segments<MascotPos>
           small
-          label="小螃蟹位置"
+          label="天鹅位置"
           value={attn.mascotPos}
           onChange={(mascotPos) => saveAttentionPrefs({ mascotPos })}
           options={[
@@ -191,7 +191,7 @@ function GeneralTab() {
         />
       </SettingRow>
       {attn.mascotPos !== "hidden" && (
-        <SettingRow title="小螃蟹头顶像素气泡" desc="悬停或任务完成 / 等你操作时在头顶弹出像素气泡显示额度与本会话统计">
+        <SettingRow title="天鹅头顶像素气泡" desc="悬停或任务完成 / 等你操作时在头顶弹出像素气泡显示额度与本会话统计">
           <Switch on={attn.mascotBubble} onChange={(v) => saveAttentionPrefs({ mascotBubble: v })} label="头顶像素气泡" />
         </SettingRow>
       )}

@@ -1,25 +1,27 @@
-// 输入框上沿的像素小螃蟹（DSH 第 7 批：头顶像素气泡 + 左侧 / 右侧 / 隐藏位置选项）。
-// 精灵图和帧表来自 dsh-claude-style（features/mascot/sheets.ts 的 CRAB_SHEETS）：
-// 画在 52×36 的格子上，图里 1 像素 = 1 格，一行 8 帧，每帧 80ms；这里放大 2 倍。
+// 输入框上沿的像素天鹅：兀尔德之泉里的那只，输入框上沿就是水面（头顶像素气泡 + 左侧 / 右侧 / 隐藏）。
+// 精灵图由 scripts/mascot.mjs 生成：一行一个动作，一格 52×36，每帧 80ms；这里放大 2 倍。
+// 图里朝左；站在左侧时整格水平翻转，让它朝着输入框中间。
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { getAttentionPrefs, subscribeAttentionPrefs, type AttentionPrefs } from "../attention";
+import { motionReduced } from "../motion";
 import { liveQuota, mascotMood, useC2, type MascotMood } from "../store";
 
-const SHEETS: Record<string, { frames: number; box: [number, number, number, number] }> = {
-  idle: { frames: 24, box: [24, 20, 24, 16] },
-  "idle-look": { frames: 31, box: [24, 20, 24, 16] },
-  "idle-wave": { frames: 12, box: [24, 15, 24, 21] },
-  thinking: { frames: 48, box: [20, 0, 30, 36] },
-  typing: { frames: 6, box: [15, 22, 28, 14] },
-  conducting: { frames: 24, box: [20, 12, 29, 24] },
-  error: { frames: 24, box: [23, 11, 26, 25] },
-  happy: { frames: 32, box: [18, 6, 34, 30] },
-  notification: { frames: 16, box: [24, 8, 24, 28] },
-  compacting: { frames: 20, box: [21, 20, 30, 16] },
-  sleeping: { frames: 32, box: [18, 1, 31, 35] },
+const SHEETS: Record<string, { row: number; frames: number }> = {
+  idle: { row: 0, frames: 24 },
+  "idle-look": { row: 1, frames: 32 },
+  "idle-wave": { row: 2, frames: 16 },
+  thinking: { row: 3, frames: 36 },
+  typing: { row: 4, frames: 12 },
+  conducting: { row: 5, frames: 24 },
+  notification: { row: 6, frames: 16 },
+  error: { row: 7, frames: 24 },
+  happy: { row: 8, frames: 32 },
+  compacting: { row: 9, frames: 20 },
+  sleeping: { row: 10, frames: 32 },
 };
-const FRAME_MS = 80, SCALE = 2, COLS = 8;
+const FRAME_MS = 80, W = 104, H = 72; // 一格放大 2 倍后的尺寸
+const COLS = Math.max(...Object.values(SHEETS).map((s) => s.frames));
 const LABEL: Record<MascotMood, string> = {
   idle: "空闲", thinking: "思考中", typing: "在写回答 / 调用工具", conducting: "在指挥子任务", notification: "等你操作",
   error: "出错了", happy: "完成", sleeping: "睡着了", compacting: "在压缩上下文",
@@ -65,7 +67,6 @@ export function Mascot() {
 
   const sheetName = mood === "idle" ? variant : mood;
   const sheet = SHEETS[sheetName] || SHEETS.idle;
-  const [bx, by, w, h] = sheet.box;
 
   // 逐帧动画直接写 DOM style.backgroundPosition（0 次 React 重渲染/秒），窗口不可见时自动暂停
   useEffect(() => {
@@ -74,8 +75,7 @@ export function Mascot() {
     const applyPos = (f: number) => {
       const el = spriteRef.current;
       if (!el) return;
-      const col = f % COLS, row = Math.floor(f / COLS);
-      el.style.backgroundPosition = `${-col * w * SCALE}px ${-row * h * SCALE}px`;
+      el.style.backgroundPosition = `${-f * W}px ${-sheet.row * H}px`;
     };
     applyPos(0);
     if (prefs.mascotPos === "hidden") return;
@@ -95,13 +95,15 @@ export function Mascot() {
         else if (round.current % 4 === 3) setVariant(Math.random() < 0.5 ? "idle-look" : "idle-wave");
       }
     };
-    const start = () => { if (!t && !document.hidden) t = window.setInterval(step, FRAME_MS); };
+    const start = () => { if (!t && !document.hidden && !motionReduced()) t = window.setInterval(step, FRAME_MS); };
     const stop = () => { if (t) { clearInterval(t); t = 0; } };
-    const onVis = () => { if (document.hidden) stop(); else start(); };
+    const sync = () => { if (document.hidden || motionReduced()) stop(); else start(); };
     start();
-    document.addEventListener("visibilitychange", onVis);
-    return () => { stop(); document.removeEventListener("visibilitychange", onVis); };
-  }, [sheet, w, h, mood, variant, prefs.mascotPos]);
+    document.addEventListener("visibilitychange", sync);
+    const mo = new MutationObserver(sync); // 设置里的「动效」一变，停住或接着走
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-motion"] });
+    return () => { stop(); document.removeEventListener("visibilitychange", sync); mo.disconnect(); };
+  }, [sheet, mood, variant, prefs.mascotPos]);
 
   if (prefs.mascotPos === "hidden") return null;
 
@@ -147,11 +149,7 @@ export function Mascot() {
       <div
         ref={spriteRef}
         className="mascot-frame"
-        style={{
-          left: bx * SCALE, top: by * SCALE, width: w * SCALE, height: h * SCALE,
-          backgroundImage: `url(./mascot/${sheetName}.png)`,
-          backgroundSize: `${COLS * w * SCALE}px auto`,
-        }}
+        style={{ backgroundImage: "url(./mascot/swan.png)", backgroundSize: `${COLS * W}px auto` }}
       />
     </div>
   );

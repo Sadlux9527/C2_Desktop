@@ -991,15 +991,16 @@ select.dlg-input.att-input { padding-right: 6px; }
 .todos li.completed { color: var(--ink-4); text-decoration: line-through; }
 .todos li.in_progress { color: var(--ink); font-weight: 500; }
 
-/* 吉祥物：52×36 格，2 倍，站在输入框上沿（左 / 右 / 隐藏 + DSH mascot-bubble.css 像素气泡） */
+/* 吉祥物天鹅：52×36 格，2 倍，浮在输入框上沿（左 / 右 / 隐藏 + DSH mascot-bubble.css 像素气泡） */
 .composer.no-mascot { margin-top: 8px !important; }
 .mascot { position: absolute; left: 18px; top: -72px; width: 104px; height: 72px; pointer-events: auto; cursor: pointer; z-index: 6; }
 .mascot.is-right { left: auto; right: 18px; }
-.mascot-frame { position: absolute; background-repeat: no-repeat; image-rendering: pixelated; }
+.mascot-frame { position: absolute; inset: 0; background-repeat: no-repeat; image-rendering: pixelated; }
+.mascot:not(.is-right) .mascot-frame { transform: scaleX(-1); }
 
 /* DSH mascot-bubble.css：2px 像素阶梯边框 + 像素小尾巴 + Claude Style Pixel 12px */
 .mascot-bubble {
-  position: absolute; left: 26px; bottom: calc(100% - 26px);
+  position: absolute; left: 30px; bottom: calc(100% + 4px);
   display: none; grid-template-columns: auto auto; column-gap: 8px; row-gap: 4px;
   padding: 6px 9px; background: var(--card); color: var(--ink);
   box-shadow:
@@ -1013,15 +1014,15 @@ select.dlg-input.att-input { padding-right: 6px; }
   white-space: nowrap; pointer-events: none; z-index: 12;
   animation: surface-in 150ms var(--ease) both;
 }
-.mascot.is-right .mascot-bubble { left: auto; right: 2px; }
+.mascot.is-right .mascot-bubble { left: auto; right: 30px; }
 .mascot-bubble[data-open] { display: grid; }
 .mascot-bubble::after {
-  content: ""; position: absolute; top: calc(100% + 2px); left: 32px;
+  content: ""; position: absolute; top: calc(100% + 2px); left: 36px;
   width: 2px; height: 2px; background: var(--accent);
   box-shadow: 2px 0 0 0 var(--accent), 4px 0 0 0 var(--accent), 2px 2px 0 0 var(--accent);
 }
 .mascot.is-right .mascot-bubble::after {
-  left: auto; right: 26px;
+  left: auto; right: 36px;
   box-shadow: -2px 0 0 0 var(--accent), -4px 0 0 0 var(--accent), -2px 2px 0 0 var(--accent);
 }
 .mb-row { display: contents; }
