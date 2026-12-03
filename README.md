@@ -84,7 +84,7 @@
 
 前往 [Releases](https://github.com/Sadlux9527/C2_Desktop/releases) 下载对应平台安装包：
 
-- **前置条件**：请先在电脑上安装并登录官方 **C2 Cloud（0.1.47 以上）**，打开 C2 Desktop 后会自动连接本机内核。
+- **连接服务器**。默认由官方 **C2 Cloud（0.1.47 以上）** 连接，请先安装并登录官方客户端。0.2.0 起可在「设置 → 通用与权限 → 核心 → 由谁连接服务器」选「C2 Desktop 内置核心」，重启后试用。
 - **macOS**（通用包，支持 Apple Silicon 与 Intel）：下载 `.dmg`，将 `C2 Desktop.app` 拖入「应用程序」，首次打开前在终端执行一次：
   ```bash
   xattr -cr "/Applications/C2 Desktop.app"
@@ -96,8 +96,9 @@
 
 ## 架构
 
-- **官方原包当内核**：电脑上正常安装并登录官方 **C2 Cloud**，由官方负责登录签名 v2、服务器证书、激活重定向、地址迁移与自动更新。
-- **本仓负责前端与跨平台外壳**：基于 **Tauri v2 + React 19 + TypeScript + Zustand v5**，通过本机 `bridge.json`（`127.0.0.1` WebSocket）与官方内核通信。
+- **官方 C2 Cloud 模式**通过本机 `bridge.json`（`127.0.0.1` WebSocket）连接官方客户端，由官方客户端处理服务器连接。
+- **内置核心模式**在 C2 Desktop 进程内运行官方开源核心，可以导入已有账号和设置。接管前会等待官方客户端退出。
+- **桌面外壳**使用 **Tauri v2 + React 19 + TypeScript + Zustand v5**。
 
 ### 本地开发
 
