@@ -34,6 +34,7 @@ import {
   hasOwnMcp, loadOwnMcp, mcpDrifted, mcpForKernel, mcpKey, mergeMcp, normalizeMcp, prepareMcp, sameMcp, saveOwnMcp,
   type McpRuntimeState, type McpServerCfg,
 } from "./mcp";
+import { KERNEL_CMD, remember, settle, type OwnKey, type OwnPrefs } from "./own-prefs";
 import { PROXY_BAD, onProxyStatus, resetNet, watchNetworkBack } from "./cloud/net";
 import { fetchResets, isResetEvent, onResetEvent, resetResets } from "./cloud/resets";
 import { onAccepted, resendUnacked, sendAcked, watchUnacked, type SentFrom } from "./cloud/send";
@@ -62,7 +63,7 @@ export type MascotMood = "idle" | "thinking" | "typing" | "conducting" | "notifi
 export interface Account { id: string; name: string }
 export interface Snippet { n: string; v: string }
 export type ConsentMode = "skip" | "exec" | "all";
-interface Prefs {
+export interface Prefs {
   folders: string[]; lastFolder: string; model: string; effort: string; name: string;
   accounts: Account[]; active: string; snippets: Snippet[]; editor: string;
   consent: ConsentMode; denyAsk: boolean; writesInFolder: boolean; net: boolean;
@@ -413,10 +414,24 @@ export const useC2 = create<S>((set, get) => {
   };
 
   // 设置写回原版 C2：只在内嵌模式下有意义（浏览器开发模式没有原版窗口可写）。
-  // 写不进去时只提示，不退回直接写 localStorage，那样会被原版 savePrefs() 覆盖。
-  const persistToC2 = (patch: Record<string, unknown>) => {
-    if (!isEmbedded || writeParentPrefs(patch)) return;
+  // 老 iframe 模式写不进去时只提示，不退回直接写 localStorage，那样会被原版 savePrefs() 覆盖；壳里另外自己记着，不用提示。
+  const persistToC2 = async (patch: Record<string, unknown>) => {
+    if (!isEmbedded || await writeParentPrefs(patch) || isShell) return;
     get().localNote("这次改动已经生效，但没能写回 C2 原窗口的设置，C2 重启后会恢复成原来的值。按 Cmd+Shift+R 刷新整个窗口后再改一次。", "warn");
+  };
+
+  // 壳里改过的设置自己记着，连上后重新生效（own-prefs.ts）
+  const ownPrefs = (): OwnPrefs => (isShell && isEmbedded && saved.own) || {};
+  const pushOwn = () => Promise.all(Object.entries(ownPrefs()).map(([key, e]) => {
+    const cmd = KERNEL_CMD[key as OwnKey]?.(e.now as never);
+    return cmd && invoke(...cmd);
+  }));
+  const changePref = async <K extends OwnKey>(key: K, value: Prefs[K]) => {
+    const cmd = KERNEL_CMD[key]?.(value);
+    if (cmd) await invoke(...cmd);
+    if (isShell && isEmbedded) save({ own: remember(ownPrefs(), key, get().prefs[key], value) });
+    set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
+    void persistToC2({ [key]: value });
   };
 
   /** 把文件夹加到工作区列表最前面，告诉内核，并记下来 */
@@ -436,44 +451,64 @@ export const useC2 = create<S>((set, get) => {
     const prev = get().prefs.mcp;
     await pushMcp(next);
     set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
-    if (!isShell) persistToC2({ mcp: next });
+    if (!isShell) void persistToC2({ mcp: next });
     await saveOwnMcp(next, prev);
     await get().refreshMcp();
   };
-  // 官方窗口自己刷新时也会盖掉内核的列表，而连接不断、这边收不到消息：隔一会儿核对一次，对不上就重新推
-  if (isShell && isEmbedded) setInterval(async () => {
-    if (!hasOwnMcp() || get().conn !== "ready") return;
-    try {
-      const have = await invoke<McpRuntimeState[]>("mcp_status", {}, 8000);
-      if (mcpDrifted(get().prefs.mcp, have)) await pushMcp(get().prefs.mcp);
-    } catch { /* 下次再看 */ }
+  // 官方窗口自己刷新时也会盖掉内核的列表和设置，而连接不断、这边收不到消息：隔一会儿核对一次
+  if (isShell && isEmbedded) setInterval(() => {
+    if (get().conn !== "ready") return;
+    if (hasOwnMcp()) invoke<McpRuntimeState[]>("mcp_status", {}, 8000).then((have) => {
+      if (mcpDrifted(get().prefs.mcp, have)) return pushMcp(get().prefs.mcp);
+    }).catch(() => { /* 下次再看 */ });
+    if (Object.keys(ownPrefs()).length) invoke<Record<string, string>>("__prefs", {}, 8000).then((v) => {
+      const before = ownPrefs();
+      const { own, prefs } = settle(before, officialPrefs(JSON.parse(v["c2ly-prefs"])));
+      // 没变的不动：新对话在哪里运行可能临时换过
+      const moved = (Object.keys(before) as OwnKey[]).filter((k) => own[k] !== before[k]);
+      if (moved.length) {
+        save({ own });
+        set((s) => ({ prefs: { ...s.prefs, ...Object.fromEntries(moved.map((k) => [k, prefs[k]])) } }));
+      }
+      return pushOwn();
+    }).catch(() => { /* 下次再看 */ });
   }, 30_000);
+
+  /** 官方存的设置里这边也能改的几项，补上默认值 */
+  const officialPrefs = (p: any): Pick<Prefs, OwnKey> => ({
+    snippets: (Array.isArray(p.snippets) ? p.snippets : []).filter((x: any) => x && typeof x.n === "string" && typeof x.v === "string" && x.n && x.v),
+    editor: String(p.editor || "vscode"),
+    consent: p.consent === "exec" || p.consent === "all" ? p.consent : "skip",
+    denyAsk: !!p.denyAsk,
+    writesInFolder: !!p.writesInFolder,
+    net: p.net !== false,
+    hooks: !!p.hooks,
+    keepRunning: !!p.keepRunning,
+    askFirst: !!p.askFirst,
+    place: p.place === "cloud" ? "cloud" : "computer",
+    filesPlace: p.filesPlace === "cloud" ? "cloud" : p.filesPlace === "pc" ? "pc" : "",
+    exportWork: !!p.exportWork,
+  });
 
   const loadPrefsFromC2 = () => Promise.all([invoke<Record<string, string>>("__prefs"), loadOwnMcp()]).then(([v]) => {
     let p: any = {}; try { p = JSON.parse(v["c2ly-prefs"] || "{}"); } catch { /* */ }
     const accounts: Account[] = (p.connections || []).map((c: any) => ({ id: String(c.id), name: String(c.name || "C2") }));
     const name = accounts.find((c) => c.id === p.active)?.name || "";
-    const snippets: Snippet[] = (Array.isArray(p.snippets) ? p.snippets : []).filter((x: any) => x && typeof x.n === "string" && typeof x.v === "string" && x.n && x.v);
-    const rawConsent = p.consent === "exec" || p.consent === "all" ? p.consent : "skip";
-    const own: string[] = p.folders || [];
-    const folders = [...new Set([...addedFolders(), ...own])];
-    if (folders.length > own.length) invoke("set_folders", { folders }).catch((e) => console.warn("[store] set_folders", e));
+    const official = officialPrefs(p);
+    const mine = settle(ownPrefs(), official);
+    if (Object.keys(ownPrefs()).length) {
+      save({ own: mine.own });
+      pushOwn().catch((e) => console.warn("[store] 重新下发设置", e));
+    }
+    const theirs: string[] = p.folders || [];
+    const folders = [...new Set([...addedFolders(), ...theirs])];
+    if (folders.length > theirs.length) invoke("set_folders", { folders }).catch((e) => console.warn("[store] set_folders", e));
     const mcp = mergeMcp((Array.isArray(p.mcp) ? p.mcp : []).filter((m: any) => m && typeof m.name === "string").map(normalizeMcp));
     if (isEmbedded && hasOwnMcp()) pushMcp(mcp).catch((e) => console.warn("[store] set_mcp", e));
     const prefs: Prefs = {
       folders, lastFolder: p.lastFolder || "", model: p.model || "", effort: p.effort || "",
-      name, accounts, active: String(p.active || ""), snippets, editor: String(p.editor || "vscode"),
-      consent: rawConsent,
-      denyAsk: !!p.denyAsk,
-      writesInFolder: !!p.writesInFolder,
-      net: p.net !== false,
-      hooks: !!p.hooks,
-      keepRunning: !!p.keepRunning,
-      mcp,
-      askFirst: !!p.askFirst,
-      place: p.place === "cloud" ? "cloud" : "computer",
-      filesPlace: p.filesPlace === "cloud" ? "cloud" : p.filesPlace === "pc" ? "pc" : "",
-      exportWork: !!p.exportWork,
+      name, accounts, active: String(p.active || ""), mcp,
+      ...official, ...mine.prefs,
       me: String(p.me?.[p.active] || ""),
     };
     set((s) => ({
@@ -1326,32 +1361,20 @@ export const useC2 = create<S>((set, get) => {
     },
     async setConsentMode(mode) {
       try {
-        await invoke("set_consent", { mode });
-        set((s) => ({ prefs: { ...s.prefs, consent: mode } }));
-        persistToC2({ consent: mode });
+        await changePref("consent", mode);
       } catch (e: any) {
         get().localNote(`切换权限档位失败：${e?.message || String(e)}`, "err");
       }
     },
     async setLocalPref(key, value) {
-      const cmdMap: Record<string, [string, Record<string, unknown>]> = {
-        denyAsk: ["set_consent_deny", { on: !!value }],
-        writesInFolder: ["set_writes_in_folder", { on: !!value }],
-        net: ["set_network", { allowed: !!value }],
-        hooks: ["set_hooks", { on: !!value }],
-        keepRunning: ["set_keep_running", { on: !!value }],
-      };
       try {
-        if (cmdMap[key]) await invoke(cmdMap[key][0], cmdMap[key][1]);
-        set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
-        persistToC2({ [key]: value });
+        await changePref(key, value);
       } catch (e: any) {
         get().localNote(`更新设置失败：${e?.message || String(e)}`, "err");
       }
     },
     saveSnippets(snippets) {
-      set((s) => ({ prefs: { ...s.prefs, snippets } }));
-      persistToC2({ snippets });
+      void changePref("snippets", snippets);
     },
     openSettings(tab = "general") {
       set({ settingsTab: tab, cardNotice: null, instNotice: "" });

@@ -214,8 +214,8 @@ function GeneralTab() {
       <SettingRow title="写文件仅限项目文件夹" desc="开启后，Claude 不能修改项目文件夹之外的文件">
         <Switch on={prefs.writesInFolder} onChange={(v) => setLocalPref("writesInFolder", v)} label="写文件仅限项目文件夹" />
       </SettingRow>
-      <SettingRow title="危险命令强制询问" desc="即使选了跳过确认，遇到高风险命令也弹窗询问">
-        <Switch on={prefs.denyAsk} onChange={(v) => setLocalPref("denyAsk", v)} label="危险命令强制询问" />
+      <SettingRow title="不等确认，直接拒绝" desc="按上面的确认方式需要你点头的操作不再弹窗，立即拒绝，Claude 跳过它接着做。适合人不在电脑前的时候；选了跳过确认时不起作用">
+        <Switch on={prefs.denyAsk} onChange={(v) => setLocalPref("denyAsk", v)} label="不等确认，直接拒绝" />
       </SettingRow>
       <SettingRow title="允许本机工具访问网络" desc={adminNet ? "允许命令和网页工具联网" : "管理员策略已关闭本机联网"}>
         <Switch on={adminNet && prefs.net} disabled={!adminNet} onChange={(v) => setLocalPref("net", v)} label="允许联网" />

@@ -209,10 +209,10 @@ export function readParentPrefs(): any | null {
  * 把改动写进原版 C2 的 prefs：改它内存里的对象，再调原版的 savePrefs() 落盘。
  * 不能直接写 localStorage["c2ly-prefs"]：原版下次 savePrefs() 会用内存里的旧值盖回去。
  * 值先在父窗口的 realm 里重建一份，iframe 刷新后对象仍然可用。
- * persist=false 只改内存不落盘。返回 false 表示没写进去（不在 C2 里，或拿不到原版 prefs）。
+ * 返回 false 表示没写进去（不在 C2 里、拿不到原版 prefs，或者官方版本不支持从外面写）。
  */
-export function writeParentPrefs(patch: Record<string, unknown>, persist = true): boolean {
-  if (isShell) return writeShellPrefs(patch, persist);
+export async function writeParentPrefs(patch: Record<string, unknown>): Promise<boolean> {
+  if (isShell) return writeShellPrefs(patch);
   const api = parentPrefsApi();
   if (!api) return false;
   try {
@@ -220,7 +220,7 @@ export function writeParentPrefs(patch: Record<string, unknown>, persist = true)
     if (!p || typeof p !== "object") return false;
     const PJSON = (window.parent as any).JSON as JSON;
     for (const [k, v] of Object.entries(patch)) p[k] = v === undefined ? undefined : PJSON.parse(JSON.stringify(v));
-    return persist ? api.save() : true;
+    return api.save();
   } catch {
     return false;
   }
@@ -378,11 +378,11 @@ export const kernelId = (): string | undefined => { try { return localStorage.ge
 
 interface KernelInfo { id: string; found: boolean; alive: boolean; port?: number; token?: string; pid?: number; version?: string }
 
-function writeShellPrefs(patch: Record<string, unknown>, persist: boolean): boolean {
+/** 官方的 __setPrefs：写进它窗口里的 prefs 并立刻生效。0.1.47 还没有这个命令，会失败。 */
+async function writeShellPrefs(patch: Record<string, unknown>): Promise<boolean> {
+  try { await shellTransport.invoke("__setPrefs", { prefs: patch }, 10000); }
+  catch (e) { console.warn("[bridge] __setPrefs", e); return false; }
   shellPrefs = { ...(shellPrefs || {}), ...JSON.parse(JSON.stringify(patch)) };
-  if (!persist) return true;
-  // 官方的 __setPrefs：写进它窗口里的 prefs 并立刻生效（否则官方重启时会用 localStorage 里的旧值盖回去）
-  shellTransport.invoke("__setPrefs", { prefs: patch }, 10000).catch((e) => console.warn("[bridge] __setPrefs", e));
   return true;
 }
 

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useC2 } from "../store";
-import { hostNative, transport } from "../bridge";
+import { hostNative, isShell, kernelCtl, transport } from "../bridge";
 import { sz } from "../cloud/steps";
 import { autoMoveOn, setAutoMove } from "../cloud/local";
 import {
@@ -195,13 +195,20 @@ function LocalSec() {
     return { n, size, moveMin: Number((s.usage as any)?.move_min) || 0 };
   }));
   const [autoMove, setAutoMoveState] = useState(autoMoveOn);
+  const change = async (v: boolean) => {
+    if (await setAutoMove(v)) { setAutoMoveState(v); return; }
+    if (isShell && await ask({
+      title: "这一项要在 C2 Cloud 的窗口里改", ok: "打开 C2 Cloud",
+      body: "移动对话的是 C2 Cloud，它现在这个版本不能从这里改。打开它的设置，找到「自动移到这台电脑」。",
+    })) void kernelCtl("window").catch(() => undefined);
+  };
   return (
     <section data-cloud="local">
       <h3>保存在这台电脑上的对话</h3>
       <p className="set-d">完成的对话可以移到这台电脑上，并从服务器清除：服务器要等这里确认存好之后才删除。之后仍可在这里阅读；在其中发消息时，会自动送回云端继续。这些对话只在这台电脑上，换电脑之前请先把它们送回云端。</p>
       {autoMove !== null && (
         <Row title="自动移到这台电脑" desc={moveMin ? `对话闲置 ${moveMin} 分钟后自动移走（时间由管理员设置）。置顶的对话不会被移走。` : "管理员没有开启自动移动；仍可在对话的菜单里手动移走。"}>
-          <Switch on={autoMove && moveMin > 0} disabled={!moveMin} onChange={(v) => { if (setAutoMove(v)) setAutoMoveState(v); }} label="自动移到这台电脑" />
+          <Switch on={autoMove && moveMin > 0} disabled={!moveMin} onChange={(v) => void change(v)} label="自动移到这台电脑" />
         </Row>
       )}
       <Row title="这台电脑上现有">

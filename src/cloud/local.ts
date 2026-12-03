@@ -12,14 +12,13 @@ export function autoMoveOn(): boolean | null {
   return p ? p.autoMove !== false : null;
 }
 
-export function setAutoMove(on: boolean): boolean {
-  return writeParentPrefs({ autoMove: on, [MARK]: 1 });
-}
+/** 搬对话的是原版窗口，只认它自己存的设置，写不进去（返回 false）就只能到它的窗口里改。 */
+export const setAutoMove = (on: boolean): Promise<boolean> => writeParentPrefs({ autoMove: on, [MARK]: 1 });
 
 /** Cloud 内核启动时调：没关过就关一次。原版 prefs 可能还没就绪，隔一会儿再试几次。 */
 export function initLocal(tries = 10) {
   const p = readParentPrefs();
   if (!p) { if (tries > 0) setTimeout(() => initLocal(tries - 1), 1000); return; }
   if (p[MARK]) return;
-  writeParentPrefs({ autoMove: false, [MARK]: 1 });
+  void writeParentPrefs({ autoMove: false, [MARK]: 1 });
 }
