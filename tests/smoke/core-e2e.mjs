@@ -307,6 +307,37 @@ test('账号：加错了切回原来的；加成功后来回切换，各用各�
     await js(`await app.conn.switchTo(${q(two)})`); await online(); assert.equal(A.hellos.at(-1).device_id, second);
     await until('A 的用量', async () => (await js('return app.useC2.getState().usage?.me')) === 'me-A');
   }
+  // Claude Code 设置和长期指令按账号存在服务器上：页面开着切账号，也要换成新账号的
+  const win = () => js(`const row = [...document.querySelectorAll('.set-pane select')].find((x) => [...x.options].some((o) => o.value === '750000'));
+    return row ? { v: row.value, off: row.disabled } : null`);
+  const cc = new Map([[A, { autoCompactWindow: 200000 }], [C, { autoCompactWindow: 300000 }]]);
+  for (const [s, values] of cc) {
+    s.on.settings_get = () => s.send({ t: 'settings', values });
+    s.on.settings_set = (m) => { Object.assign(values, m.values); s.send({ t: 'settings', values }); };
+    s.on.instructions_get = () => s.send({ t: 'instructions', text: `指令-${s.name}` });
+  }
+  const pick = (v) => js(`const el = [...document.querySelectorAll('.set-pane select')].find((x) => [...x.options].some((o) => o.value === '750000'));
+    el.value = ${q(v)}; el.dispatchEvent(new Event('change', { bubbles: true }));`);
+  await js('app.useC2.getState().openSettings("claude")');
+  await until('A 的压缩阈值', async () => (await win())?.v === '200000');
+  await js('await app.conn.switchTo("c1")'); await online();
+  await until('C 的压缩阈值', async () => (await win())?.v === '300000');
+  await pick('400000'); await until('存到 C', async () => cc.get(C).autoCompactWindow === 400000 && (await win())?.v === '400000');
+  assert.equal(C.last('settings_set').values.autoCompactWindow, 400000);
+  assert.equal(cc.get(A).autoCompactWindow, 200000);
+  // 别处改了，重新打开就是新的
+  cc.get(C).autoCompactWindow = 500000;
+  await js('app.useC2.getState().closeSettings()'); await until('设置关掉', async () => !(await win()));
+  await js('app.useC2.getState().openSettings("claude")'); await until('读到别处改的', async () => (await win())?.v === '500000');
+  // 服务器不收：下拉框放开，值不变
+  C.on.settings_set = () => C.event('error', 'could not save the settings');
+  await pick('100000'); await until('拒绝后放开', async () => { const x = await win(); return x?.v === '500000' && !x.off; });
+  await js('app.useC2.setState({ error: "" }); app.useC2.getState().openSettings("instructions")');
+  const inst = (name) => until(`${name} 的长期指令`, async () => (await js(`return document.querySelector('.set-pane .set-textarea')?.value`)) === `指令-${name}`);
+  await inst('C');
+  await js(`await app.conn.switchTo(${q(two)})`); await online(); await inst('A');
+  for (const s of cc.keys()) for (const t of ['settings_get', 'settings_set', 'instructions_get']) delete s.on[t];
+  await js('app.useC2.getState().closeSettings()');
   await js('await app.conn.switchTo("c1")'); await online();
   await js(`await app.conn.removeAccount(${q(two)})`);
   assert.deepEqual((await prefs()).connections.map((c) => c.id), ['c1']);

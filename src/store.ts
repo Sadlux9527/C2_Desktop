@@ -625,7 +625,12 @@ export const useC2 = create<S>((set, get) => {
     turnSnapshots.clear();
     localList = []; sessionsFromServer = false; resetsAsked = false;
     resetCloudSet(); resetBilling(); resetHandoff(); resetShare(); resetBackup(); resetLocalBackup(); resetNet(); resetResets();
-    set({ sessions: [], consents: [], usage: null, member: "", accountInfo: null, cloudState: null, handoff: null, ...more });
+    set({
+      sessions: [], consents: [], usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
+      // 这两份按账号存在服务器上：不清的话，设置页显示的是上一个账号的值，长期指令还会存到新账号里
+      ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
+      ...more,
+    });
   };
   watchNetworkBack(() => cloudOn(get()));
   setInterval(() => { if (get().status === "online" && cloudOn(get())) fetchResets(); }, 15 * 60_000);
@@ -909,6 +914,8 @@ export const useC2 = create<S>((set, get) => {
       const r = onSettingsError(String(v.text ?? ""), s.accountInfo, s.settingsTab === "cloud" || s.settingsTab === "plugins");
       if (r.clearLink && s.accountInfo) set({ accountInfo: { ...s.accountInfo, login_url: null } });
       if (!r.handled) set({ error: v.text });
+      // 服务器拒绝了保存：不会再有 settings / instructions 回包，把控件放开（原版 app.js:3134）
+      if (s.ccSaving || s.instSaving) set({ ccSaving: false, instSaving: false });
       return;
     }
     if (v.session === s.splitSession && splitTl) {
@@ -1382,8 +1389,6 @@ export const useC2 = create<S>((set, get) => {
     openSettings(tab = "general") {
       if (officialBridge && get().conn === "ready") void loadPrefsFromC2();
       set({ settingsTab: tab, cardNotice: null, instNotice: "" });
-      if (tab === "claude" && !get().ccValues) get().fetchCCSettings();
-      if (tab === "instructions" && get().instructions === null) get().fetchInstructions();
       if (tab === "mcp") get().refreshMcp();
       if (tab === "account" || tab === "cloud") get().fetchAccountInfo();
     },

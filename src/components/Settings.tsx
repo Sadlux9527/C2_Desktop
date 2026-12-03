@@ -921,7 +921,7 @@ const CC_GROUPS: { name: string; fields: CCField[] }[] = [
     fields: [
       { key: "autoCompactEnabled", kind: "toggle", title: "自动压缩上下文", detail: "快满时自动把较早的对话浓缩成摘要" },
       {
-        key: "autoCompactWindow", kind: "choice", title: "自动压缩阈值", detail: "上下文达到多少 token 时触发压缩", unset: "默认（服务器）", toNum: true,
+        key: "autoCompactWindow", kind: "choice", title: "自动压缩阈值", detail: "会预留约 33k 提前压缩，例如选 300k 约在 267k 触发；每个账号单独设置", unset: "默认（约 150k）", toNum: true,
         options: [100000, 200000, 300000, 400000, 500000, 750000, 1000000].map((v) => [String(v), `${v / 1000}k`]),
       },
       { key: "precomputeCompactionEnabled", kind: "toggle", title: "提前准备压缩摘要", detail: "后台提前算好摘要，真正压缩时少等" },
@@ -970,7 +970,8 @@ function ClaudeTab() {
   const { fetchCCSettings, saveCCSettings } = useC2.getState();
   const [typed, setTyped] = useState<Record<string, string>>({});
 
-  useEffect(() => { if (!ccValues) fetchCCSettings(); }, [ccValues, fetchCCSettings]);
+  // 每次打开、每次重新连上都重读：值在服务器上，官方客户端或另一台电脑也会改；切账号后要等连上才读得到
+  useEffect(() => { if (!status || status === "online") fetchCCSettings(); }, [status, fetchCCSettings]);
 
   if (status && status !== "online") return <div className="set-pane"><p className="p-empty">当前未在线，连上服务器后才能读写 Claude Code 设置。</p></div>;
   if (!ccValues) return <div className="set-pane"><p className="p-empty">正在读取服务器上的 Claude Code 设置…</p></div>;
@@ -1034,13 +1035,13 @@ function ClaudeTab() {
 
 // ---- 4. 长期指令（/memory） ----
 function InstructionsTab() {
-  const { instructions, instSaving, instNotice } = useC2(useShallow((s) => ({
-    instructions: s.instructions, instSaving: s.instSaving, instNotice: s.instNotice,
+  const { instructions, instSaving, instNotice, status } = useC2(useShallow((s) => ({
+    instructions: s.instructions, instSaving: s.instSaving, instNotice: s.instNotice, status: s.status,
   })));
   const { fetchInstructions, saveInstructions } = useC2.getState();
   const [draft, setDraft] = useState(instructions ?? "");
 
-  useEffect(() => { if (instructions === null) fetchInstructions(); }, [instructions, fetchInstructions]);
+  useEffect(() => { if (instructions === null && (!status || status === "online")) fetchInstructions(); }, [instructions, status, fetchInstructions]);
   useEffect(() => { if (instructions !== null) setDraft(instructions); }, [instructions]);
 
   if (instructions === null) return <div className="set-pane"><p className="p-empty">正在读取长期指令…</p></div>;
