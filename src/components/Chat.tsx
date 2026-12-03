@@ -374,7 +374,8 @@ function flushRowMeasures() {
   for (const el of rowMeasureQueue) {
     if (!el.isConnected) continue;
     const h = el.getBoundingClientRect().height;
-    if (h > 0) batch.push([el, Math.round(h)]);
+    // 不取整：一页加进来一两百行，每行差零点几像素，加起来画面会跳几十像素
+    if (h > 0) batch.push([el, h]);
   }
   rowMeasureQueue.clear();
   for (const [el, h] of batch) {

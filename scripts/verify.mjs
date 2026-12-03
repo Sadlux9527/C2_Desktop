@@ -11,12 +11,14 @@ const bin = join(root, 'src-tauri/target/debug', win ? 'urd-desktop.exe' : 'urd-
 // 从图形界面或 sh 里跑时，rustup 装的 cargo 常常不在 PATH 里
 const env = { ...process.env, PATH: process.env.PATH + delimiter + join(homedir(), '.cargo/bin'), C2DESK_E2E_OUT: out };
 
+const macOnly = !mac && '假官方程序和凭据隔离目前只有 macOS 版';
 const steps = [
   ['类型检查和前端测试', 'pnpm', ['test']],
   ['Rust 测试', 'cargo', ['test', '--locked', '--lib'], { cwd: join(root, 'src-tauri') }],
   ['构建 coretest', 'pnpm', ['tauri', 'build', '--config', 'src-tauri/tauri.core-test.conf.json', '--debug', '--no-bundle', '--', '--locked'], { env: { ...env, C2DESK_SMOKE: '1' } }],
   ['双窗口冒烟', 'node', ['tests/smoke/run-core.mjs', bin]],
-  ['端到端：核心', 'node', ['tests/smoke/core-e2e.mjs', bin], { skip: !mac && '假官方程序和凭据隔离目前只有 macOS 版' }],
+  ['端到端：对话', 'node', ['tests/smoke/chat-e2e.mjs', bin], { skip: macOnly }],
+  ['端到端：核心', 'node', ['tests/smoke/core-e2e.mjs', bin], { skip: macOnly }],
 ];
 
 function run(name, cmd, args, opt = {}) {

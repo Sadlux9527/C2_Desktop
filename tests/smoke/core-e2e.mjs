@@ -1,170 +1,14 @@
-// 内置核心端到端：真程序（coretest 开发构建）+ 本机假服务器 + 假官方，HOME 和凭据都在临时文件夹里，不碰真账号、真钥匙串。
+// 内置核心端到端：激活、重连、账号、接管、备份、定时任务。场景按顺序接着跑。
 // 用法（仅 macOS）：node tests/smoke/core-e2e.mjs <coretest 可执行文件> [跑到名字含这个词的场景为止]
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { createHash, X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer as https } from 'node:https';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as tcp } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { WebSocketServer } from 'ws';
+import { box, click, corePrefs, dataFile, dialog, js, leaks, noDialog, official, online, open, openOfficial, page, pin, prefs, q, run, screenshot, sees, server, sha, shut, until } from './harness.mjs';
 
-const [binary, only = ''] = process.argv.slice(2);
-if (!binary) throw new Error('Pass the path to the coretest executable');
-const box = mkdtempSync(join(tmpdir(), 'c2-e2e-'));
-const shotDir = process.env.C2DESK_E2E_SHOTS;
-const KERNEL = 'com.c2ly.cloud.e2e', sha = (b) => createHash('sha256').update(b).digest('hex');
 const long = (v) => 'c2ly1.' + Buffer.from(JSON.stringify(v)).toString('base64url');
-
-async function until(what, fn, ms = 20_000) {
-  const t0 = Date.now(); let last;
-  for (;;) {
-    try { const v = await fn(); if (v) return v; last = undefined; } catch (e) { last = e; }
-    if (Date.now() - t0 > ms) throw new Error(`等不到：${what}${last ? `（${last.message}）` : ''}`);
-    await delay(150);
-  }
-}
-
-// ---- 假服务器：登录四步，其余按 on[t] 回答 ----
-execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=localhost',
-  '-keyout', join(box, 'k.pem'), '-out', join(box, 'c.pem')], { stdio: 'ignore' });
-const tls = { key: readFileSync(join(box, 'k.pem')), cert: readFileSync(join(box, 'c.pem')) };
-const pin = sha(new X509Certificate(tls.cert).raw);
-async function server(name) {
-  const web = https(tls), wss = new WebSocketServer({ server: web });
-  await new Promise((ok) => web.listen(0, '127.0.0.1', ok));
-  const s = {
-    name, url: `wss://127.0.0.1:${web.address().port}`, hellos: [], got: [], refuse: () => null, sessions: [], usage: {}, on: {},
-    /** 现在连着的那条 */
-    live: null,
-    kick() { s.live?.terminate(); s.live = null; },
-    send(v) { s.live?.send(Buffer.concat([Buffer.from([0]), Buffer.from(JSON.stringify(v))])); },
-    event(kind, v, session = '') { s.send({ t: 'chat_event', session, kind, text: typeof v === 'string' ? v : JSON.stringify(v) }); },
-    last: (t) => s.got.filter((m) => m.t === t).at(-1), count: (t) => s.got.filter((m) => m.t === t).length,
-  };
-  wss.on('connection', (ws) => {
-    const put = (v) => ws.send(Buffer.concat([Buffer.from([0]), Buffer.from(JSON.stringify(v))]));
-    let hello;
-    ws.on('error', () => {});
-    ws.on('message', (data) => {
-      if (data[0] !== 0) return;
-      const m = JSON.parse(data.subarray(1));
-      if (m.t === 'hello') { hello = m; s.hellos.push(m); put({ t: 'challenge', nonce: 'n' }); return; }
-      if (m.t === 'proof') {
-        const no = s.refuse(hello);
-        if (no) { put({ t: 'error', message: no }); return setTimeout(() => ws.close(), 50); }
-        s.live = ws;
-        put({ t: 'welcome', proto: hello.proto, server: name, session_id: 's', member: `员工${name}` });
-        const zero = { requests: 0, input: 0, cache_write: 0, cache_read: 0, output: 0, compactions: 0, cost_usd: 0 };
-        put({ t: 'usage', today: zero, week: zero, month: zero, cloud: true, move_min: 0, me: `me-${name}`, ...s.usage });
-        return;
-      }
-      s.got.push(m);
-      if (m.t === 'chat_list') put({ t: 'chat_sessions', sessions: s.sessions });
-      s.on[m.t]?.(m);
-    });
-  });
-  return s;
-}
-
-// ---- 假官方：真的 .app（系统认得它的 identifier），设置由这边的 WebSocket 回答 ----
-function fakeOfficial() {
-  const dir = join(box, 'Fake.app/Contents');
-  mkdirSync(join(dir, 'MacOS'), { recursive: true });
-  writeFileSync(join(dir, 'Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${KERNEL}</string><key>CFBundleExecutable</key><string>fake</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
-  writeFileSync(join(box, 'fake.swift'), 'import AppKit\nNSApplication.shared.setActivationPolicy(.accessory)\nNSApplication.shared.run()\n');
-  execFileSync('swiftc', ['-o', join(dir, 'MacOS/fake'), join(box, 'fake.swift')]);
-  return join(dir, 'MacOS/fake');
-}
-const officialExe = fakeOfficial();
-let officialPrefs = {}, reads = 0;
-const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
-bridge.on('connection', (ws) => ws.on('message', (d) => {
-  const m = JSON.parse(d);
-  if (m.t === 'hello') ws.send(JSON.stringify(m.token === 'tok' ? { t: 'hello' } : { t: 'denied' }));
-  if (m.cmd === '__prefs') { reads++; ws.send(JSON.stringify({ t: 'reply', id: m.id, ok: true, value: { 'c2ly-prefs': JSON.stringify(officialPrefs) } })); }
-}));
-async function openOfficial(home) {
-  const p = spawn(officialExe, { stdio: 'ignore' });
-  p.gone = new Promise((ok) => p.on('exit', ok));
-  children.add(p);
-  await delay(700);
-  const d = join(home, 'Library/Application Support', KERNEL);
-  mkdirSync(d, { recursive: true });
-  writeFileSync(join(d, 'bridge.json'), JSON.stringify({ port: bridge.address().port, token: 'tok', pid: p.pid, version: 'fake' }));
-  return p;
-}
-
-// ---- 被测程序 ----
-const children = new Set();
-const control = new WebSocketServer({ port: 0, host: '127.0.0.1' });
-let page = null, calls = new Map(), seq = 0;
-control.on('connection', (ws) => {
-  page = ws;
-  ws.on('message', (d) => { const r = JSON.parse(d), c = calls.get(r.id); calls.delete(r.id); r.error ? c?.bad(new Error(r.error)) : c?.ok(r.value); });
-  ws.on('close', () => { if (page === ws) page = null; for (const c of calls.values()) c.bad(new Error('页面断开了')); calls.clear(); });
-});
-const js = (code) => new Promise((ok, bad) => {
-  if (!page) return bad(new Error('页面还没连上'));
-  const id = ++seq; calls.set(id, { ok, bad }); page.send(JSON.stringify({ id, js: code }));
-});
-const q = JSON.stringify;
-const click = (label) => until(`按钮「${label}」`, () => js(`app.click(${q(label)}); return true`));
-const sees = (re, ms) => until(`界面上的 ${re}`, async () => re.test(await js('return app.text()')), ms);
-const dialog = (re, ms) => until(`对话框 ${re}`, async () => re.test(await js('return app.dialog()')), ms);
-const noDialog = () => until('对话框关掉', async () => !(await js('return app.dialog()')));
-const prefs = () => js('return app.readParentPrefs()');
-async function screenshot(name, selector) {
-  if (!shotDir) return;
-  if (selector) await js(`document.querySelector(${q(selector)})?.scrollIntoView({ block: "center", behavior: "instant" })`);
-  await delay(750);
-  const { png } = await js('return await app.native.snapshot({ maxWidth: 1200 })');
-  mkdirSync(shotDir, { recursive: true });
-  writeFileSync(join(shotDir, `${name}.png`), Buffer.from(png, 'base64'));
-}
-/** 失败时留下程序输出和截图，CI 上传 */
-async function keepFailure(name) {
-  const dir = process.env.C2DESK_E2E_OUT;
-  if (!dir) return;
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${name}-app.log`), logs);
-  const { png } = await js('return await app.native.snapshot({ maxWidth: 1200 })');
-  writeFileSync(join(dir, `${name}-failed.png`), Buffer.from(png, 'base64'));
-}
-const online = (ms) => until('在线', () => js('return app.useConn.getState().running && !app.useConn.getState().busy && app.useC2.getState().status === "online"'), ms);
-let child;
-const appEnv = { ...process.env };
-for (const k of ['NO_PROXY', 'no_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']) delete appEnv[k];
-async function open(home) {
-  mkdirSync(join(home, 'Library/Application Support'), { recursive: true });
-  mkdirSync(join(home, '../keys'), { recursive: true });
-  child = spawn(binary, [], { stdio: ['ignore', 'pipe', 'pipe'], env: {
-    ...appEnv, HOME: home, CFFIXED_USER_HOME: home, C2DESK_TEST_KEYS: join(home, '../keys'), C2_KERNEL_ID: KERNEL,
-    C2DESK_START: `tests/smoke/core-e2e.html?port=${control.address().port}`,
-  } });
-  children.add(child);
-  child.out = ''; for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { child.out += d; logs += d; });
-  child.gone = new Promise((ok) => child.on('exit', ok));
-  await until('页面连上', () => page, 30_000);
-}
-let logs = '';
-async function shut(signal = 'SIGTERM') { child.kill(signal); await child.gone; await until('页面断开', () => !page); }
-/** 临时 HOME 里每个文件都翻一遍 */
-function leaks(home, secrets) {
-  const bad = [];
-  const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) {
-    const p = join(d, e.name);
-    if (e.isDirectory()) walk(p);
-    else if (e.isFile()) { const b = readFileSync(p); for (const s of secrets) if (b.includes(s) || b.includes(Buffer.from(s, 'utf16le'))) bad.push(`${p}: ${s}`); }
-  } };
-  walk(home);
-  for (const s of secrets) if (logs.includes(s)) bad.push(`输出: ${s}`);
-  return bad;
-}
-const dataFile = (home, name) => join(home, 'Library/Application Support/C2Refresh', name);
-const corePrefs = (home) => JSON.parse(readFileSync(dataFile(home, 'core-prefs.io.urd.desktop.coretest.json'), 'utf8'));
 
 // ---- 场景 ----
 const tests = [];
@@ -492,7 +336,7 @@ test('从官方导入：先导入再请它退出，设置逐项一致，MCP 以�
     editor: 'cursor', snippets: [{ n: '问好', v: '你好' }], lastFolder: '/tmp', model: '', effort: '', autoMove: false, pinned: ['x1'], backupKeep: 5,
     schedules: [{ id: 's9', n: '周报', v: '写周报', folder: '', at: '03:00', days: 'weekdays', on: false, last: '2026-11-30' }], autoConnect: true, wait: 30,
   };
-  officialPrefs = {
+  official.prefs = {
     ...exact, active: 'c2', connected: true, folders: ['/tmp'], proxy: '', me: { c2: 'me-B' }, backupDir: '', keepRunning: false, exportWork: false,
     connections: [{ id: 'c2', name: '老账号', url: B.url, pin, root: '', profile: 'old', joined: true, invites: ['IMPORT-SECRET-1'], inviteText: 'IMPORT-SECRET-2' }],
     mcp: [{ name: 'keep', command: '/bin/echo', args: [], env: { TOKEN: 'IMPORTED-MCP-SECRET' } }, { name: 'dropped', command: '/bin/echo', args: [], env: {} }],
@@ -504,7 +348,7 @@ test('从官方导入：先导入再请它退出，设置逐项一致，MCP 以�
   writeFileSync(dataFile(home2, 'mcp.json'), q({ servers: [{ name: 'mine', command: '/bin/echo', args: [], env: { TOKEN: 'LEGACY-MCP-SECRET' } }], gone: ['dropped'] }));
   const o = await openOfficial(home2), n = B.hellos.length;
   await open(home2); await click('我已阅读并同意');
-  await dialog(/会先把官方里的账号/); assert.equal(reads, 0); assert.equal(o.exitCode ?? o.signalCode, null);
+  await dialog(/会先把官方里的账号/); assert.equal(official.reads, 0); assert.equal(o.exitCode ?? o.signalCode, null);
   await click('导入并接管');
   await dialog(/千万别勾「删除应用数据」/); await click('知道了'); await online();
   await o.gone;
@@ -517,8 +361,8 @@ test('从官方导入：先导入再请它退出，设置逐项一致，MCP 以�
   const mcpFile = JSON.parse(readFileSync(dataFile(home2, 'mcp.json'), 'utf8'));
   assert.equal(typeof mcpFile.sealedV1, 'string');
   // 之后以这边的为准：官方那份变了也不跟
-  officialPrefs.consent = 'all'; await shut(); await open(home2); await online();
-  assert.equal((await prefs()).consent, 'exec'); assert.equal(reads, 1);
+  official.prefs.consent = 'all'; await shut(); await open(home2); await online();
+  assert.equal((await prefs()).consent, 'exec'); assert.equal(official.reads, 1);
   await until('加密的 MCP 配置已读回', async () => {
     const mcp = await js('return app.useC2.getState().prefs.mcp');
     return mcp.some((m) => m.name === 'keep' && m.env.TOKEN === 'IMPORTED-MCP-SECRET') &&
@@ -526,22 +370,4 @@ test('从官方导入：先导入再请它退出，设置逐项一致，MCP 以�
   });
 });
 
-let failed = 0;
-try {
-  if (only && !tests.some(([name]) => name.includes(only))) throw new Error(`没有场景匹配「${only}」`);
-  for (const [name, fn] of tests) {
-    const t0 = Date.now();
-    try { await fn(); console.log(`✔ ${name}（${((Date.now() - t0) / 1000).toFixed(1)} 秒）`); if (only && name.includes(only)) break; }
-    catch (e) {
-      failed++; console.log(`✖ ${name}\n${e.stack}`);
-      console.log('界面：', await js('return app.text().slice(0, 1500)').catch((x) => x.message));
-      console.log('状态：', await js('return JSON.stringify(app.useConn.getState())').catch((x) => x.message));
-      await keepFailure('core').catch((x) => console.log('没留下现场：', x.message));
-      break; // 后面的接着前面的状态跑，没必要继续
-    }
-  }
-} finally {
-  for (const c of children) c.kill('SIGKILL');
-  rmSync(box, { recursive: true, force: true });
-}
-process.exit(failed ? 1 : 0);
+await run('core', tests, { chain: true });

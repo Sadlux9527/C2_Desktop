@@ -1,0 +1,224 @@
+// 对话主流程端到端：真程序 + 本机假服务器。每个场景用自己的 HOME 和服务器，可以单独跑。
+// 用法（仅 macOS）：node tests/smoke/chat-e2e.mjs <coretest 可执行文件> [只跑名字含这个词的场景]
+// 服务器的回答照真实协议写；真服务器改了协议这里发现不了，发版前仍要用真账号收发一次。
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { box, boot, chats, click, dialog, js, online, open, q, run, sees, server, shut, until } from './harness.mjs';
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const rows = (sel) => js(`return app.chat.rows(${q(sel ?? '.chat')})`);
+const steps = (sel) => js(`return app.chat.steps(${q(sel ?? '.chat')})`);
+const said = async (sel) => (await rows(sel)).filter(([who]) => who === '问' || who === '答').map(([, t]) => t);
+const pick = (title) => until(`点开「${title}」`, async () => { await js(`app.chat.pick(${q(title)})`); return true; });
+const shows = (text, sel, ms) => until(`界面上有「${text}」`, async () => (await said(sel)).some((t) => t.includes(text)), ms);
+const send = async (text, pane = '.primary-pane') => {
+  await until('打字', async () => { await js(`app.chat.type(${q(text)}, ${q(pane)})`); return true; });
+  await until('点发送', async () => { await js(`app.chat.submit(${q(pane)})`); return true; });
+};
+/** 文件夹、服务器、对话、打开程序 */
+async function scene(name, { folder = false, prefs = {}, ...opt } = {}) {
+  const s = await server(name), c = chats(s, opt), work = join(box, name, 'home/work');
+  if (folder) mkdirSync(work, { recursive: true });
+  return { s, c, work, start: () => boot(name, s, folder ? { folders: [work], lastFolder: work, ...prefs } : prefs) };
+}
+/** 滚到顶，点「加载更早的内容」，看原来那条还在不在原处 */
+async function older(page, sel = '.chat') {
+  const before = await js(`
+    const el = app.chat.box(${q(sel)}); el.scrollTop = 0; el.dispatchEvent(new Event('scroll'));
+    await new Promise((ok) => setTimeout(ok, 300));
+    const mark = [...el.querySelectorAll('.m.user')].find((x) => x.getBoundingClientRect().top > el.getBoundingClientRect().top);
+    window.__mark = mark; return { text: mark.querySelector('.bubble').textContent, top: mark.getBoundingClientRect().top, rows: app.chat.rows(${q(sel)}).length }`);
+  await js(`document.querySelector(${q(`${sel} .more`)}).click()`);
+  await until(`第 ${page} 页`, async () => (await rows(sel)).length > before.rows);
+  await delay(400);
+  const after = await js('return { text: window.__mark.isConnected && window.__mark.querySelector(".bubble").textContent, top: window.__mark.getBoundingClientRect().top }');
+  assert.equal(after.text, before.text, '原来那条还在，没有整列重建');
+  assert.ok(Math.abs(after.top - before.top) < 12, `翻第 ${page} 页时画面跳了 ${Math.round(after.top - before.top)} 像素`);
+}
+const turns = (n, name = '') => Array.from({ length: n }, (_, i) => [
+  ['user', `${name}第 ${i + 1} 问`], ['tool_call', `exec({"command":"echo ${i + 1}"})`], ['tool_result', `输出 ${i + 1}`],
+  ['text', `${name}第 ${i + 1} 答。\n\n${'这是一段要占几行的回答。'.repeat(1 + (i * 7) % 12)}`], ['mark', `m-${i + 1}`], ['stats', { ms: 1000, output: 9, context: 9000 }],
+]).flat();
+
+test('发一条消息：边写边显示，工具真的在这台电脑上跑，重新打开内容一致', async () => {
+  const { s, c, work, start } = await scene('send', { folder: true });
+  const home = await start();
+  const answer = '已经写好了。\n\n- 文件名是 **hello.txt**\n- 里面有一行字\n\n```sh\ncat hello.txt\n```\n\n还要改什么，直接说。';
+  let go; const half = new Promise((ok) => { go = ok; });
+  c.reply = async (v) => {
+    for (const t of ['先写', '文件，', '再看一眼']) { c.say(v, 'thinking_delta', t); await delay(20); }
+    c.say(v, 'thinking', '先写文件，再看一眼');
+    c.say(v, 'tool_call', 'exec({"command":"echo 你好 > hello.txt; cat hello.txt"})');
+    const r = await s.call('exec', { command: 'echo 你好 > hello.txt; cat hello.txt' }, work);
+    c.say(v, 'tool_result', r.result?.stdout ?? q(r));
+    await c.write(v, answer, { cut: 20 }); await half; await c.write(v, answer, { from: 20 });
+    c.done(v);
+  };
+  await send('写一个 hello.txt');
+  await shows('已经写好了');
+  const now = await said();
+  assert.equal(now[0], '写一个 hello.txt');
+  assert.ok(!now[1].includes('直接说'), '还没写完的部分不该出现');
+  assert.equal(await js('return !!document.querySelector(".chat .m.ai.streaming")'), true);
+  go(); await shows('还要改什么，直接说。');
+  await until('这一轮结束', () => js('return !document.querySelector(".chat .working, .chat .streaming")'));
+  assert.equal(s.last('chat_send').folder, work);
+  assert.equal(readFileSync(join(work, 'hello.txt'), 'utf8'), '你好\n');
+  const seen = { rows: await rows(), steps: await steps(), bullets: await js('return document.querySelectorAll(".chat .prose li").length') };
+  assert.equal(seen.rows.length, 3); assert.equal(seen.bullets, 2);
+  assert.deepEqual(seen.steps.map(([, out]) => out), ['先写文件，再看一眼', '你好']);
+  await shut(); await open(home); await online();
+  await pick('写一个 hello.txt'); await shows('直接说');
+  assert.deepEqual({ rows: await rows(), steps: await steps(), bullets: await js('return document.querySelectorAll(".chat .prose li").length') }, seen);
+});
+
+test('授权卡：拒绝后文件没有生成；允许后内容正确', async () => {
+  const { s, c, work, start } = await scene('consent', { folder: true, prefs: { consent: 'all' } });
+  c.add('c-1', '写文件', [['user', '写'], ['text', '好']], { folder: work, running: true });
+  await start(); await pick('写文件');
+  const file = join(work, 'note.txt');
+  const no = s.call('fs_write', { path: 'note.txt', text: '不该有' }, work);
+  await sees(/Claude 想要写入文件[\s\S]*note\.txt/); assert.equal(existsSync(file), false);
+  await click('拒绝');
+  assert.ok((await no).error, '服务器应收到拒绝'); assert.equal(existsSync(file), false);
+  await until('卡片收起', () => js('return !document.querySelector(".ask")'));
+  const yes = s.call('fs_write', { path: 'note.txt', text: '第一行\n第二行\n' }, work);
+  await sees(/Claude 想要写入文件/); assert.equal(existsSync(file), false);
+  await click('允许');
+  assert.equal((await yes).error, undefined); assert.equal(readFileSync(file, 'utf8'), '第一行\n第二行\n');
+});
+
+test('回答到一半断网：重连后接着收，不重复也不缺字', async () => {
+  const { s, c, start } = await scene('drop');
+  const one = '第一段已经收完。', two = '第二段写到一半就断了，重连以后要接着写完，一个字都不能少。', three = '第三段是重连以后才写的。';
+  let go; const back = new Promise((ok) => { go = ok; });
+  c.reply = async (v) => {
+    c.say(v, 'tool_call', 'fs_read({"path":"a.txt"})'); c.say(v, 'tool_result', '甲');
+    await c.write(v, one);
+    await c.write(v, two, { cut: 8 }); await until('半段到了界面上', () => said().then((t) => t.some((x) => x.includes('第二段写到'))));
+    s.kick();
+    // 断着的时候服务器照样往下做
+    await c.write(v, two, { from: 8, gap: 0 });
+    c.say(v, 'tool_call', 'fs_read({"path":"b.txt"})'); c.say(v, 'tool_result', '乙');
+    await back;
+    await c.write(v, three); c.done(v);
+  };
+  await start(); await send('说三段');
+  await until('重连', () => s.hellos.length === 2 && s.live); await online();
+  await shows(two); go(); await shows(three);
+  await until('这一轮结束', () => js('return !document.querySelector(".chat .working, .chat .streaming")'));
+  assert.deepEqual(await said(), ['说三段', one, two, three]);
+  assert.deepEqual((await steps()).map(([, out]) => out), ['甲', '乙']);
+  assert.equal(s.count('chat_send'), 1, '同一条消息只发一次');
+});
+
+test('往上翻三页：滚动位置不跳，顺序正确，切在一轮中间的结果接得上', async () => {
+  const { c, start } = await scene('older', { pageSize: 40 }); // 一轮 6 条，每一页都切在一轮中间
+  const v = c.add('c-1', '长对话', turns(24));
+  await start(); await pick('长对话'); await shows('第 24 答');
+  for (let page = 1; page <= 3; page++) await older(page);
+  assert.equal(await js('return !!document.querySelector(".chat .more")'), false, '已经到头');
+  const want = Array.from({ length: 24 }, (_, i) => [`第 ${i + 1} 问`, `第 ${i + 1} 答。`]).flat();
+  assert.deepEqual((await said()).map((t) => t.replace(/ ?这是一段.*/, '')), want);
+  assert.deepEqual((await steps()).map(([, out]) => out), Array.from({ length: 24 }, (_, i) => `输出 ${i + 1}`));
+  assert.deepEqual((await rows()).filter(([who]) => who === '提示'), []);
+  assert.equal(v.events.length, 144);
+});
+
+test('分屏那一栏往上翻：滚动位置也不跳', async () => {
+  const { c, start } = await scene('older-split', { pageSize: 40 });
+  c.add('c-a', '左边', turns(1)); c.add('c-b', '右边', turns(16));
+  await start(); await pick('左边'); await js(`app.chat.key('\\\\', { metaKey: true })`); await shows('第 16 答', '.split-chat');
+  for (let page = 1; page <= 2; page++) await older(page, '.split-chat');
+  assert.equal((await said('.split-chat')).length, 32);
+});
+
+test('存在这台电脑上的长对话：每页 400 条，切在工具调用和结果之间也接得上', async () => {
+  const { s, start } = await scene('local');
+  const id = '00000000-0000-0000-0000-00000000000c', events = turns(150); // 900 条，第一页从第 501 条开始，正好是一条结果
+  assert.deepEqual([events[499][0], events[500][0]], ['tool_call', 'tool_result']);
+  const dir = join(box, 'local/home/Library/Application Support/com.c2ly.cloud/conversations/me-local');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${id}.c2conv`), `C2CONV1\n${q({ id, title: '本机长对话', updated_at: 2000, created_at: 900, events: events.length })}\n`
+    + events.map(([kind, v], i) => q([1000 + i, kind, typeof v === 'string' ? v : q(v)])).join('\n') + '\n');
+  await start(); await pick('本机长对话'); await shows('第 150 答');
+  for (let page = 1; page <= 2; page++) await older(page);
+  assert.equal((await said()).length, 300);
+  assert.deepEqual((await steps()).map(([, out]) => out), Array.from({ length: 150 }, (_, i) => `输出 ${i + 1}`));
+  assert.deepEqual((await rows()).filter(([who, t]) => who === '提示' && !t.startsWith('这个对话保存在这台电脑上')), []);
+  assert.deepEqual(s.got.filter((m) => m.t === 'chat_history'), [], '本机的对话不问服务器');
+});
+
+test('左右分屏：两个对话同时收消息，不串', async () => {
+  const { s, c, start } = await scene('split');
+  const a = c.add('c-a', '左边', turns(2, '左')), b = c.add('c-b', '右边', turns(2, '右'));
+  await start(); await pick('左边'); await shows('左第 2 答');
+  await js(`app.chat.key('\\\\', { metaKey: true })`); await shows('右第 2 答', '.split-chat');
+  const text = { [a.id]: '左边的新回答，一共很多个字，慢慢写出来。', [b.id]: '右边的另一段回答，同样很长，也是慢慢写出来。' };
+  c.reply = async (v) => { c.say(v, 'tool_call', `fs_read({"path":"${v.id}"})`); await delay(30); c.say(v, 'tool_result', `结果 ${v.id}`); await c.write(v, text[v.id], { size: 2, gap: 15 }); c.done(v); };
+  await send('问左边'); await send('问右边', '.secondary-pane');
+  await shows(text[a.id]); await shows(text[b.id], '.split-chat');
+  assert.deepEqual(s.got.filter((m) => m.t === 'chat_send').map((m) => [m.session, m.text]), [[a.id, '问左边'], [b.id, '问右边']]);
+  assert.deepEqual((await said()).slice(-2), ['问左边', text[a.id]]);
+  assert.deepEqual((await said('.split-chat')).slice(-2), ['问右边', text[b.id]]);
+  assert.ok(!(await rows()).flat().some((t) => t.includes('右')), '右边的内容跑到了左边');
+  assert.ok(!(await rows('.split-chat')).flat().some((t) => t.includes('左')), '左边的内容跑到了右边');
+  assert.equal((await steps()).at(-1)[1], `结果 ${a.id}`); assert.equal((await steps('.split-chat')).at(-1)[1], `结果 ${b.id}`);
+});
+
+test('从一条消息重来：之后的文件改动按选择保留或撤回，原对话不动', async () => {
+  const { s, c, work, start } = await scene('rewind', { folder: true });
+  writeFileSync(join(work, 'a.txt'), '原来的\n');
+  const put = async (v, path, text) => { c.say(v, 'tool_call', `fs_write(${q({ path, text })})`); const r = await s.call('fs_write', { path, text }, work); assert.equal(r.error, undefined); c.say(v, 'tool_result', 'ok'); };
+  c.reply = async (v, m) => {
+    if (m.text === '第一步') await put(v, 'a.txt', '第一步改的\n');
+    if (m.text === '第二步') { await put(v, 'a.txt', '第二步改的\n'); await put(v, 'b.txt', '新文件\n'); }
+    await c.write(v, `做完了${m.text}`); c.done(v);
+  };
+  const idle = () => until('这一轮结束', () => js('return !document.querySelector(".chat .working, .chat .streaming") && !app.useC2.getState().sessions.some((x) => x.running)'));
+  await start();
+  await send('第一步'); await shows('做完了第一步'); await idle();
+  await send('第二步'); await shows('做完了第二步'); await idle();
+  const old = c.all.get(s.got.filter((m) => m.t === 'chat_send').at(-1).session), count = old.events.length;
+  const files = () => [readFileSync(join(work, 'a.txt'), 'utf8'), existsSync(join(work, 'b.txt'))];
+  const again = async (text, restore) => {
+    await pick('第一步'); await shows('做完了第二步');
+    await js(`[...document.querySelectorAll('.chat .m.user')].find((x) => x.querySelector('.bubble').textContent === '第二步').querySelector('[aria-label="从这里重来"]').click()`);
+    await dialog(/从这里重新开始/); await click('放进输入框');
+    await until('消息放进输入框', () => js(`return document.querySelector('.primary-pane .composer textarea')?.value === '第二步'`));
+    if (restore) await until('勾上恢复快照', () => js(`const box = [...document.querySelectorAll('.rwcheck')].find((x) => x.textContent.includes('恢复工作区快照'))?.querySelector('input'); if (box && !box.checked) box.click(); return !!box?.checked`));
+    await send(text);
+    if (restore) { await dialog(/b\.txt/); await click('恢复并重来'); }
+    const m = await until('服务器收到重来', () => s.last('chat_rewind')?.text === text && s.last('chat_rewind'));
+    assert.equal(m.session, old.id);
+    assert.equal(m.at, old.events.filter((e) => e.kind === 'mark')[0].text, '从第一步结束的地方接');
+    await shows(`做完了${text}`); await idle();
+    assert.deepEqual(await said(), [text, `做完了${text}`]);
+  };
+  await again('换个说法，文件留着', false);
+  assert.deepEqual(files(), ['第二步改的\n', true]);
+  await again('换个说法，文件撤回', true);
+  assert.deepEqual(files(), ['第一步改的\n', false]);
+  await pick('第一步'); await shows('做完了第二步');
+  assert.equal(old.events.length, count);
+});
+
+test('连续切换 20 次：停在最后点的那个，内容是它自己的', async () => {
+  const { c, start } = await scene('switch');
+  const names = Array.from({ length: 20 }, (_, i) => `对话${i + 1}号`);
+  names.forEach((n, i) => c.add(`c-${i}`, n, turns(3, n), { folder: `/项目${Math.floor(i / 4)}` }));
+  // 回得有快有慢，先点的常常后到
+  let k = 0; c.lag = () => [180, 20, 90, 5, 240, 60][k++ % 6];
+  await start(); await until('列表齐了', () => js('return document.querySelectorAll(".conv").length >= 20'));
+  for (const n of names) { await js(`app.chat.pick(${q(n)})`); await delay(25); }
+  const last = names.at(-1);
+  await shows(`${last}第 3 答`); await delay(800);
+  assert.equal(await js('return document.querySelector(".conv.cur .t").textContent'), last);
+  assert.equal((await said()).length, 6);
+  assert.ok((await said()).every((t) => t.startsWith(last)));
+});
+
+await run('chat', tests);

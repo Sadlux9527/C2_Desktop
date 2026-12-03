@@ -41,6 +41,7 @@ export function SplitPane() {
   const box = useRef<HTMLDivElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
+  const prev = useRef<{ first?: number; height: number }>({ height: 0 });
 
   const session = s.sessions.find((c) => c.id === s.id);
   const running = !!session?.running;
@@ -48,7 +49,12 @@ export function SplitPane() {
   useEffect(() => { follow.current = true; }, [s.id]);
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const first = s.items[0]?.id;
+    if (follow.current) el.scrollTop = el.scrollHeight;
+    // 往前加载了一页：保持视线不跳（和 Chat.tsx 一样）
+    else if (prev.current.first !== undefined && first !== prev.current.first) el.scrollTop += el.scrollHeight - prev.current.height;
+    prev.current = { first, height: el.scrollHeight };
   }, [s.items]);
   useEffect(() => {
     const el = ta.current;
@@ -142,6 +148,7 @@ export function SplitPane() {
         onScroll={(e) => {
           const el = e.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          prev.current.height = el.scrollHeight;
         }}
       >
         <div className="col split-col">
