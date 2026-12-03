@@ -5,6 +5,7 @@
 // - 默认标签优先取当前激活项目的预览标签；若「预览」已弹出成独立窗口，自动经 popout 通道转发到弹出窗口执行。
 // - 不切换 C2 的预览标签；截图带 selector 时元素不在视口里会先让页面滚过去。
 import * as native from "./native";
+import { ensureScript } from "./scripts";
 import { activeTab, previewSnapshot, tabLabel, type PvTab } from "./preview";
 import { devServerSnapshot } from "./devserver";
 import {
@@ -271,11 +272,7 @@ export function stopPreviewBus(): void {
 }
 
 /** 当前 c2-preview MCP 的标准命令（供设置页一键添加）。 */
-export async function previewMcpCommand(): Promise<string | null> {
-  const h = await native.hello();
-  if (!h?.dataDir) return null;
-  const script = `${h.dataDir}/c2-preview-mcp/server.mjs`;
-  const st = await native.stat(script).catch(() => null);
-  if (!st?.exists) return null;
+export async function previewMcpCommand(): Promise<string> {
+  const script = await ensureScript("c2-preview-mcp/server.mjs");
   return `${native.cmdPath((await native.findNode()) || "node")} "${script}"`;
 }

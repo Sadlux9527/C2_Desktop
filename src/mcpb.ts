@@ -3,6 +3,7 @@
 // 独立目录安装（C2Refresh/extensions/<id>/versions/<ver>/）→ 敏感凭据隔离存放 0600 secrets.json →
 // 升级保留旧版且新版启动并列出工具后才切换 → 注册到 C2 / 列出工具 / 试调 / 禁用 / 卸载。
 import * as native from "./native";
+import { ensureScript } from "./scripts";
 
 export interface McpbUserConfigField {
   type: string;
@@ -106,11 +107,7 @@ async function resolveRunner(): Promise<{ nodeBin: string; runnerPath: string; d
   const h = await native.hello();
   if (!h?.dataDir) throw new Error("原生通道不可用，无法管理本机 .mcpb 扩展");
   const dataDir = h.dataDir.replace(/\/+$/, "");
-  const runnerPath = `${dataDir}/mcpb-runner/runner.mjs`;
-  const rSt = await native.stat(runnerPath).catch(() => null);
-  if (!rSt?.exists) {
-    throw new Error("未找到 mcpb-runner/runner.mjs（请先运行 c2-ui-patch deploy 部署辅助脚本）");
-  }
+  const runnerPath = await ensureScript("mcpb-runner/runner.mjs");
   const nodeBin = await native.findNode();
   if (!nodeBin) throw new Error("未在本机找到 Node.js 运行时");
   return { nodeBin, runnerPath, dataDir };

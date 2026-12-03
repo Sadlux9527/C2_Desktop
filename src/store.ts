@@ -30,6 +30,10 @@ import {
 } from "./cloud/handoff";
 import { isShare, onShare, resetShare } from "./cloud/share";
 import { isBackup, onBackup, resetBackup } from "./cloud/backup";
+import {
+  hasOwnMcp, loadOwnMcp, mcpDrifted, mcpForKernel, mcpKey, mergeMcp, normalizeMcp, prepareMcp, sameMcp, saveOwnMcp,
+  type McpRuntimeState, type McpServerCfg,
+} from "./mcp";
 import { PROXY_BAD, onProxyStatus, resetNet, watchNetworkBack } from "./cloud/net";
 import { fetchResets, isResetEvent, onResetEvent, resetResets } from "./cloud/resets";
 import { onAccepted, resendUnacked, sendAcked, watchUnacked, type SentFrom } from "./cloud/send";
@@ -41,16 +45,6 @@ export type PanelTab = "changes" | "files" | "output" | "terminal" | "preview" |
 export type SettingsTab = "general" | "appearance" | "claude" | "instructions" | "mcp" | "snippets" | "cloud" | "plugins" | "subscription" | "support" | "account";
 export type ExportFormat = "md" | "html" | "full" | "raw" | "copy";
 export type SearchTab = "all" | "sessions" | "folders" | "skills" | "actions";
-
-/** 原版 C2 用 off: true 表示停用（app.js mcpOn）。enabled 是早先新界面写错的字段，读的时候折算成 off。 */
-export interface McpServerCfg { name: string; command?: string; args?: string[]; url?: string; off?: boolean; enabled?: boolean; [k: string]: any }
-export const mcpIsOn = (m: McpServerCfg) => !m.off;
-const normalizeMcp = (m: McpServerCfg): McpServerCfg => {
-  if (!("enabled" in m)) return m;
-  const { enabled, ...rest } = m;
-  return enabled === false ? { ...rest, off: true } : rest;
-};
-export interface McpRuntimeState { name: string; state?: string; status?: string; tools?: number; error?: string; [k: string]: any }
 
 export interface Session {
   id: string; title?: string; running?: boolean; archived?: boolean; updated_at: number;
@@ -194,7 +188,7 @@ interface S {
   fetchCCSettings(): void; saveCCSettings(values: Record<string, any>): void;
   fetchInstructions(): void; saveInstructions(text: string): void;
   fetchAccountInfo(): void; askAdmin(): void; redeemCard(code: string): Promise<void>; redeemMonth(): Promise<void>;
-  refreshMcp(): Promise<void>; toggleMcp(name: string, on: boolean): Promise<void>; reconnectMcp(name: string): Promise<void>; importMcp(): Promise<string>; addMcpServer(cfg: McpServerCfg): Promise<string>; removeMcpServer(name: string): Promise<{ ok: boolean; message: string }>;
+  refreshMcp(): Promise<void>; toggleMcp(name: string, on: boolean): Promise<void>; reconnectMcp(name: string): Promise<void>; importMcp(): Promise<string>; addMcpServer(cfg: McpServerCfg, replace?: string): Promise<{ ok: boolean; message: string }>; removeMcpServer(name: string): Promise<{ ok: boolean; message: string }>;
   setPick(p: Partial<Pick<S, "model" | "effort" | "folder">>): void; togglePlan(): void;
   rename(id: string, title: string): void; archive(id: string, archived: boolean): void; remove(id: string): void; search(q: string): void;
   switchAccount(id: string): Promise<void>; switchKernel(a: KernelAccount): Promise<void>; dismissSwitch(): void;
@@ -433,7 +427,29 @@ export const useC2 = create<S>((set, get) => {
     set((st) => ({ prefs: { ...st.prefs, folders } }));
   };
 
-  const loadPrefsFromC2 = () => invoke<Record<string, string>>("__prefs").then((v) => {
+  const pushMcp = async (list: McpServerCfg[]) => {
+    await prepareMcp(list).catch((e) => console.warn("[mcp] 写脚本", e));
+    await invoke("set_mcp", { servers: mcpForKernel(list) });
+  };
+  /** 改 MCP 列表都走这里：内核收下了才存 */
+  const changeMcp = async (next: McpServerCfg[]) => {
+    const prev = get().prefs.mcp;
+    await pushMcp(next);
+    set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
+    if (!isShell) persistToC2({ mcp: next });
+    await saveOwnMcp(next, prev);
+    await get().refreshMcp();
+  };
+  // 官方窗口自己刷新时也会盖掉内核的列表，而连接不断、这边收不到消息：隔一会儿核对一次，对不上就重新推
+  if (isShell && isEmbedded) setInterval(async () => {
+    if (!hasOwnMcp() || get().conn !== "ready") return;
+    try {
+      const have = await invoke<McpRuntimeState[]>("mcp_status", {}, 8000);
+      if (mcpDrifted(get().prefs.mcp, have)) await pushMcp(get().prefs.mcp);
+    } catch { /* 下次再看 */ }
+  }, 30_000);
+
+  const loadPrefsFromC2 = () => Promise.all([invoke<Record<string, string>>("__prefs"), loadOwnMcp()]).then(([v]) => {
     let p: any = {}; try { p = JSON.parse(v["c2ly-prefs"] || "{}"); } catch { /* */ }
     const accounts: Account[] = (p.connections || []).map((c: any) => ({ id: String(c.id), name: String(c.name || "C2") }));
     const name = accounts.find((c) => c.id === p.active)?.name || "";
@@ -442,6 +458,8 @@ export const useC2 = create<S>((set, get) => {
     const own: string[] = p.folders || [];
     const folders = [...new Set([...addedFolders(), ...own])];
     if (folders.length > own.length) invoke("set_folders", { folders }).catch((e) => console.warn("[store] set_folders", e));
+    const mcp = mergeMcp((Array.isArray(p.mcp) ? p.mcp : []).filter((m: any) => m && typeof m.name === "string").map(normalizeMcp));
+    if (isEmbedded && hasOwnMcp()) pushMcp(mcp).catch((e) => console.warn("[store] set_mcp", e));
     const prefs: Prefs = {
       folders, lastFolder: p.lastFolder || "", model: p.model || "", effort: p.effort || "",
       name, accounts, active: String(p.active || ""), snippets, editor: String(p.editor || "vscode"),
@@ -451,7 +469,7 @@ export const useC2 = create<S>((set, get) => {
       net: p.net !== false,
       hooks: !!p.hooks,
       keepRunning: !!p.keepRunning,
-      mcp: Array.isArray(p.mcp) ? p.mcp.filter((m: any) => m && typeof m.name === "string").map(normalizeMcp) : [],
+      mcp,
       askFirst: !!p.askFirst,
       place: p.place === "cloud" ? "cloud" : "computer",
       filesPlace: p.filesPlace === "cloud" ? "cloud" : p.filesPlace === "pc" ? "pc" : "",
@@ -1377,79 +1395,54 @@ export const useC2 = create<S>((set, get) => {
     async refreshMcp() {
       try {
         const st = await invoke<McpRuntimeState[]>("mcp_status");
-        set({ mcpState: Array.isArray(st) ? st : [] });
+        if (JSON.stringify(st) !== JSON.stringify(get().mcpState)) set({ mcpState: st });
       } catch { /* */ }
     },
     async toggleMcp(name, on) {
       const next = get().prefs.mcp.map((m) => {
         if (m.name !== name) return m;
-        const { off: _off, ...rest } = normalizeMcp(m);
+        const { off: _off, ...rest } = m;
         return on ? rest : { ...rest, off: true };
       });
-      set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
-      persistToC2({ mcp: next });
-      const active = next.filter(mcpIsOn);
-      try { await invoke("set_mcp", { servers: active }); } catch (e: any) { get().localNote(`更新 MCP 失败：${e?.message || String(e)}`, "err"); }
-      await get().refreshMcp();
+      try { await changeMcp(next); } catch (e: any) { get().localNote(`更新 MCP 失败：${e?.message || String(e)}`, "err"); }
     },
     async reconnectMcp(name) {
-      try {
-        const key = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
-        const st = await invoke<McpRuntimeState[]>("mcp_reconnect", { name: key });
-        if (Array.isArray(st)) set({ mcpState: st });
-        else await get().refreshMcp();
-      } catch { await get().refreshMcp(); }
+      try { set({ mcpState: await invoke<McpRuntimeState[]>("mcp_reconnect", { name: mcpKey(name) }) }); }
+      catch { await get().refreshMcp(); }
     },
     async importMcp() {
       try {
-        const r = await invoke<{ servers?: McpServerCfg[]; found?: string[]; skipped?: string[] }>("import_mcp");
-        const list = r?.servers || [];
-        const have = new Set(get().prefs.mcp.map((m) => m.name.toLowerCase()));
-        const added = list.filter((m) => !have.has(m.name.toLowerCase()));
-        if (added.length) {
-          const next = [...get().prefs.mcp, ...added];
-          set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
-          persistToC2({ mcp: next });
-          await invoke("set_mcp", { servers: next.filter(mcpIsOn) }).catch(() => {});
-          await get().refreshMcp();
-          return `已导入 ${added.length} 个 MCP 服务器：${added.map((x) => x.name).join("、")}`;
-        }
-        return "没有发现新的 MCP 配置。";
+        const r = await invoke<{ servers: McpServerCfg[]; found: string[]; skipped: string[] }>("import_mcp");
+        if (!r.found.length) return "没找到 Claude Desktop 或 Claude Code 的 MCP 配置。";
+        const have = get().prefs.mcp;
+        const added = r.servers.filter((m) => !have.some((x) => sameMcp(x.name, m.name)));
+        if (added.length) await changeMcp([...have, ...added]);
+        const skipped = r.skipped.length ? ` 远程服务器内核接不了，没有导入：${r.skipped.join("、")}。` : "";
+        return (added.length ? `已导入 ${added.length} 个 MCP 服务器：${added.map((x) => x.name).join("、")}。` : "没有发现新的 MCP 配置。") + skipped;
       } catch (e: any) {
         return `导入失败：${e?.message || String(e)}`;
       }
     },
-    async addMcpServer(cfg) {
-      const key = cfg.name.toLowerCase();
+    /** 加一个；replace 或同名的已有时换掉那一个，位置不变 */
+    async addMcpServer(cfg, replace = cfg.name) {
       const prev = get().prefs.mcp;
-      const exists = prev.some((m) => m.name.toLowerCase() === key);
-      const next = exists
-        ? prev.map((m) => (m.name.toLowerCase() === key ? normalizeMcp(cfg) : m))
-        : [...prev, normalizeMcp(cfg)];
+      const at = prev.findIndex((m) => sameMcp(m.name, replace));
       try {
-        await invoke("set_mcp", { servers: next.filter(mcpIsOn) });
-        set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
-        persistToC2({ mcp: next });
-        await get().refreshMcp();
-        return exists ? `已更新并启用 ${cfg.name}` : `已添加并启用 ${cfg.name}`;
+        await changeMcp(at < 0 ? [...prev, cfg] : prev.map((m, i) => (i === at ? cfg : m)));
+        return { ok: true, message: at < 0 ? `已添加 ${cfg.name}` : `已更新 ${cfg.name}` };
       } catch (e: any) {
-        // 失败时不留未生效的配置，设置页保留一键重试入口
-        return `保存 ${cfg.name} 失败：${e?.message || String(e)}`;
+        return { ok: false, message: `保存 ${cfg.name} 失败：${e?.message || String(e)}` };
       }
     },
     async removeMcpServer(name) {
-      const key = name.toLowerCase();
       const prev = get().prefs.mcp;
-      const next = prev.filter((m) => m.name.toLowerCase() !== key);
-      if (next.length === prev.length) return { ok: true, message: `C2 MCP 列表中未登记 ${name}` };
+      const next = prev.filter((m) => !sameMcp(m.name, name));
+      if (next.length === prev.length) return { ok: true, message: `列表里没有 ${name}` };
       try {
-        await invoke("set_mcp", { servers: next.filter(mcpIsOn) });
-        set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
-        persistToC2({ mcp: next });
-        await get().refreshMcp();
-        return { ok: true, message: `已从 C2 注销 ${name}` };
+        await changeMcp(next);
+        return { ok: true, message: `已删除 ${name}` };
       } catch (e: any) {
-        return { ok: false, message: `注销 ${name} 失败：${e?.message || String(e)}` };
+        return { ok: false, message: `删除 ${name} 失败：${e?.message || String(e)}` };
       }
     },
     setPick(p) { set(p); save(p); },

@@ -1424,7 +1424,10 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .mcp-acts { display: flex; align-items: center; gap: 8px; flex: none; }
 .mcp-st { font-size: 12px; color: var(--ink-3); }
 .mcp-st.ok { color: var(--ok); }
-.mcp-st.bad { color: var(--bad); }
+.mcp-st.bad { color: var(--bad); overflow-wrap: anywhere; }
+.mcp-cmd { overflow-wrap: anywhere; }
+.mcp-tools summary { width: fit-content; cursor: pointer; }
+.mcp-tools > span { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .snip-add { display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px; border-bottom: var(--hairline) solid var(--divider); }
 .usage-tbl { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .usage-tbl th, .usage-tbl td { padding: 8px 12px; border-bottom: var(--hairline) solid var(--divider); text-align: left; }
@@ -1826,6 +1829,9 @@ html.popout, html.popout body { background: var(--canvas); }
 .tk-form .set-textarea { font-family: var(--font-ui); }
 .tk-form .set-textarea + .set-actions { margin-top: 4px; }
 .tk-form label:not(:first-child) { margin-top: 6px; }
+.tk-form.mcp-form { align-items: stretch; gap: 6px; }
+.mcp-form .set-textarea, .mcp-form .set-input.code { font-family: var(--font-code); font-size: 12.5px; }
+.mcp-form [aria-invalid="true"] { border-color: var(--bad); }
 .tk-new:not(form) { color: var(--accent); font-weight: 500; }
 .set-pane[data-cloud] h3:has(+ .tk-msgs) { margin-top: 0; font-size: 14px; color: var(--ink); letter-spacing: normal; }
 .tk-msgs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

@@ -74,19 +74,35 @@ fn read(a: &Value) -> R {
 }
 
 /// 相对路径写进数据目录；绝对路径哪里都行，自动建父目录，非追加时先写临时文件再改名。
+/// 数据目录里的只给本人读写（MCP 列表、扩展的密钥）；别处改已有的文件时沿用它原来的权限（脚本的可执行位）。
 fn write(a: &Value) -> R {
     let p = path_arg(a, &data_dir())?;
     let data = payload(a)?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    let mut opt = std::fs::OpenOptions::new();
+    opt.create(true);
+    #[cfg(unix)]
+    let private = p.starts_with(data_dir());
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        opt.mode(0o600);
+    }
     if a["append"].as_bool() == Some(true) {
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| e.to_string())?;
+        let mut f = opt.append(true).open(&p).map_err(|e| e.to_string())?;
         f.write_all(&data).map_err(|e| e.to_string())?;
     } else {
         let tmp = p.with_file_name(format!(".{}.c2tmp-{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("f"), std::process::id()));
-        std::fs::write(&tmp, &data).map_err(|e| e.to_string())?;
-        if let Err(e) = std::fs::rename(&tmp, &p) {
+        let r = opt.write(true).truncate(true).open(&tmp).and_then(|mut f| {
+            #[cfg(unix)]
+            if let (false, Ok(m)) = (private, std::fs::metadata(&p)) {
+                f.set_permissions(m.permissions())?;
+            }
+            f.write_all(&data)
+        });
+        if let Err(e) = r.and_then(|_| std::fs::rename(&tmp, &p)) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e.to_string());
         }

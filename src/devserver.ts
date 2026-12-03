@@ -11,6 +11,7 @@
 // 服务器停没停：shell 下面还有没有子进程（pgrep -P），几秒查一次。终端里按 Ctrl+C、或者在终端标签关掉，都能看出来。
 import { useSyncExternalStore } from "react";
 import * as native from "./native";
+import { ensureScripts } from "./scripts";
 import { extractLocalUrls } from "./devflow";
 import { IS_WIN, baseName, joinPath, parentDir, trimSlash } from "./paths";
 import { initTerminals, newTerminal, onTerminalExit, onTerminalOutput, terminalDebug, terminalStatus, writeTerminal } from "./terminal";
@@ -28,7 +29,7 @@ export interface LaunchCfg {
   env?: Record<string, string>;
   port?: number;
   source: "launch.json" | "package.json";
-  /** 是否是 Vite 开发服务器：启动时若 C2Refresh/vite-wrapper 已部署，自动用 --config 包装，不改项目文件 */
+  /** 是否是 Vite 开发服务器：启动时用 C2Refresh/vite-wrapper 里的配置（--config）包一层，不改项目文件 */
   vite?: boolean;
   viteCwd?: string;
   vitePm?: "direct" | "pnpm" | "npm" | "yarn" | "bun";
@@ -252,15 +253,15 @@ export async function buildLaunchSpawn(folder: string, cfg: LaunchCfg): Promise<
   const baseCmd = cfg.rawCommand || cfg.command;
   const env: Record<string, string> = { ...(cfg.env || {}) };
   if (!cfg.vite) return { run: baseCmd, cwd, ...(Object.keys(env).length ? { env } : {}) };
-  const h = await native.hello();
-  if (!h?.dataDir) return { run: baseCmd, cwd, ...(Object.keys(env).length ? { env } : {}) };
-  const wrapDir = `${h.dataDir}/vite-wrapper`;
+  const dataDir = await ensureScripts((rel) => rel.startsWith("vite-wrapper/")).catch(() => "");
+  if (!dataDir) return { run: baseCmd, cwd, ...(Object.keys(env).length ? { env } : {}) };
+  const wrapDir = `${dataDir}/vite-wrapper`;
   const wrapCfg = `${wrapDir}/vite.config.mjs`;
-  if (!(await exists(wrapCfg))) return { run: baseCmd, cwd, ...(Object.keys(env).length ? { env } : {}) };
   env.C2_WRAPPER_DIR = wrapDir;
   env.C2_ORIG_ROOT = cfg.viteCwd || cwd;
   if (cfg.viteOrigConfig) env.C2_ORIG_CONFIG = cfg.viteOrigConfig;
-  const sep = cfg.vitePm === "npm" ? " -- " : " ";
+  // PowerShell 会把没加引号的 -- 吃掉，npm 就把 --config 当成自己的参数
+  const sep = cfg.vitePm === "npm" ? (IS_WIN ? ' "--" ' : " -- ") : " ";
   return { run: `${baseCmd}${sep}--config ${shq(wrapCfg)}`, cwd, env };
 }
 
