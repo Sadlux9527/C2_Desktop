@@ -1,12 +1,16 @@
 // 顶部的 C2 状态横条：没连上、窗口被关、正在重启、版本没核对过，各给一句话和能点的按钮。
 import { useEffect, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isFrame, isShell } from "../bridge";
+import { isCoreMode, isFrame, isShell } from "../bridge";
 import { useC2 } from "../store";
+import { CoreBar } from "./CoreConn";
 import { ask } from "./ui";
 
 export function ConnBar() {
-  if (isFrame) return null;
+  return isFrame ? null : isCoreMode ? <CoreBar /> : <OfficialBar />;
+}
+
+function OfficialBar() {
   const s = useC2(useShallow((s) => ({ conn: s.conn, detail: s.connDetail, c2: s.c2, job: s.ctlJob, status: s.status,
     running: s.sessions.filter((c) => c.running).length })));
   const st = useC2.getState();

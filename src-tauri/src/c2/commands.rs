@@ -608,7 +608,10 @@ pub(crate) fn download_show(path: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Official archives are shared read-only and partitioned by the server owner.
+/// Conversations that moved to this computer: one file each, in the official app's own
+/// folder (both programs read the same ones), one folder per account. For a moved
+/// conversation this file is the only copy, so it is written under another name, synced,
+/// and only then given its name; nothing here removes one unless asked for that very one.
 fn conv_dir(app: &AppHandle, account: &str) -> Result<PathBuf, String> {
     let plain = |s: &str| {
         !s.is_empty()
@@ -637,6 +640,144 @@ fn conv_path(app: &AppHandle, account: &str, id: &str) -> Result<PathBuf, String
         return Err("not a conversation".into());
     }
     Ok(conv_dir(app, account)?.join(format!("{id}.c2conv")))
+}
+
+/// The SHA-256 and the size of what a file holds on disk now.
+fn disk_digest(path: &std::path::Path) -> Result<serde_json::Value, String> {
+    use sha2::Digest;
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut sha = sha2::Sha256::new();
+    let size = std::io::copy(&mut f, &mut sha).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "digest": format!("{:x}", sha.finalize()), "size": size }))
+}
+
+/// Start receiving a conversation's package.
+#[tauri::command]
+pub(crate) fn conv_begin(app: AppHandle, account: String, id: String) -> Result<(), String> {
+    begin_archive(&conv_path(&app, &account, &id)?)
+}
+fn begin_archive(to: &std::path::Path) -> Result<(), String> {
+    let dir = to.parent().ok_or("not a conversation")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        o.mode(0o600);
+    }
+    o.open(to.with_extension("part"))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The next part of the package (base64, at most 1 MB): the bytes written so far.
+#[tauri::command]
+pub(crate) fn conv_write(
+    app: AppHandle,
+    account: String,
+    id: String,
+    data: String,
+) -> Result<u64, String> {
+    write_archive(&conv_path(&app, &account, &id)?, &data)
+}
+fn write_archive(to: &std::path::Path, data: &str) -> Result<u64, String> {
+    use base64::Engine as _;
+    use std::io::Write;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 1 << 20 {
+        return Err("a part is at most 1 MB".into());
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(to.with_extension("part"))
+        .map_err(|e| e.to_string())?;
+    f.write_all(&bytes).map_err(|e| e.to_string())?;
+    f.metadata().map(|m| m.len()).map_err(|e| e.to_string())
+}
+
+/// The package is whole (`ok`): it is synced to disk, takes its name, and what the disk
+/// then holds is hashed: that SHA-256, not what passed through memory, is what the
+/// server is told. Otherwise what was written is removed.
+#[tauri::command]
+pub(crate) async fn conv_end(
+    app: AppHandle,
+    account: String,
+    id: String,
+    ok: bool,
+) -> Result<serde_json::Value, String> {
+    let to = conv_path(&app, &account, &id)?;
+    tauri::async_runtime::spawn_blocking(move || end_archive(&to, ok))
+        .await
+        .map_err(|e| e.to_string())?
+}
+fn end_archive(to: &std::path::Path, ok: bool) -> Result<serde_json::Value, String> {
+    let part = to.with_extension("part");
+    if !ok {
+        let _ = std::fs::remove_file(&part);
+        return Ok(serde_json::Value::Null);
+    }
+    // Windows flushes a file only through a handle that may write it.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&part)
+        .and_then(|f| f.sync_all())
+        .and_then(|()| std::fs::rename(&part, to))
+        .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    if let Some(dir) = to.parent() {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all()); // the new name itself, on disk
+    }
+    disk_digest(to)
+}
+
+/// The SHA-256 and size of a conversation kept on this computer, read from disk.
+#[tauri::command]
+pub(crate) async fn conv_digest(
+    app: AppHandle,
+    account: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let path = conv_path(&app, &account, &id)?;
+    tauri::async_runtime::spawn_blocking(move || disk_digest(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A part of a conversation's package (base64, at most 1 MB), to send it back.
+#[tauri::command]
+pub(crate) fn conv_read(
+    app: AppHandle,
+    account: String,
+    id: String,
+    offset: u64,
+    len: u64,
+) -> Result<String, String> {
+    use base64::Engine as _;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f =
+        std::fs::File::open(conv_path(&app, &account, &id)?).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.take(len.min(1 << 20))
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(&buf))
+}
+
+/// Remove one conversation from this computer (it is on the server again, or the owner
+/// deleted it).
+#[tauri::command]
+pub(crate) fn conv_remove(app: AppHandle, account: String, id: String) -> Result<(), String> {
+    let path = conv_path(&app, &account, &id)?;
+    let _ = std::fs::remove_file(path.with_extension("part"));
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 fn conv_head(r: &mut impl std::io::BufRead) -> Option<serde_json::Value> {
     use std::io::{BufRead, Read};
@@ -1062,6 +1203,46 @@ pub(crate) fn chat_history(session: String) -> Result<(), String> {
 #[cfg(test)]
 mod archive_tests {
     use super::*;
+    /// 写到一半中断：只留 .part，正式文件（上一份）不动，重来一次从头写；核对的是磁盘上的字节。
+    #[test]
+    fn interrupted_move_keeps_the_old_file_and_a_retry_is_whole() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use sha2::Digest;
+        let dir = tempfile::tempdir().unwrap();
+        let id = "00000000-0000-0000-0000-000000000002";
+        let to = dir.path().join("acct").join(format!("{id}.c2conv"));
+        let pack = |text: &str| format!("C2CONV1\n{{\"id\":\"{id}\",\"events\":1}}\n[3,\"user\",\"{text}\"]\n");
+        let send = |data: &str| write_archive(&to, &STANDARD.encode(data)).unwrap();
+        begin_archive(&to).unwrap();
+        send(&pack("old"));
+        end_archive(&to, true).unwrap();
+
+        begin_archive(&to).unwrap();
+        send("C2CONV1\n{");
+        // 到这里断电
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), pack("old"));
+        assert_eq!(list_archives(to.parent().unwrap()).len(), 1);
+
+        begin_archive(&to).unwrap();
+        let whole = pack("new");
+        send(&whole[..20]);
+        assert_eq!(send(&whole[20..]), whole.len() as u64);
+        let done = end_archive(&to, true).unwrap();
+        assert_eq!(done["digest"], format!("{:x}", sha2::Sha256::digest(&whole)));
+        assert_eq!(done["size"], whole.len());
+        assert_eq!(done, disk_digest(&to).unwrap()); // 丢了确认：重开后重新算出同一个值
+        assert!(!to.with_extension("part").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(to.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+
+        begin_archive(&to).unwrap();
+        send("x");
+        assert!(end_archive(&to, false).unwrap().is_null());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), whole);
+    }
     #[test]
     fn lists_opens_and_searches_complete_packages_without_writing() {
         let dir = tempfile::tempdir().unwrap();

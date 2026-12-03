@@ -2,7 +2,7 @@
 // 主窗格和分屏共用。下载的进度放在 store 里（同一个文件在步骤行、文件卡、面板里是同一份状态）。
 import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isCoreMode, transport } from "../bridge";
+import { isCoreMode, readParentPrefs, transport, writeParentPrefs } from "../bridge";
 import { cloudOn, useC2, type Session } from "../store";
 import { PopItem, ask, choose, tell } from "./ui";
 import type { Item } from "../timeline";
@@ -109,7 +109,6 @@ export function LocalNote({ id }: { id: string | null }) {
   const to = useC2((s) => (s.convMove?.id === id ? s.convMove?.to : undefined));
   const { sendConvBack } = useC2.getState();
   if (!id || (!local && !to)) return null;
-  if (isCoreMode) return <div className="note">此对话保存在本机，内测期间只读。</div>;
   if (to) return <div className="note" role="status">{to === "back" ? "正在把对话送回云端…" : "正在把对话移到这台电脑…"}</div>;
   return (
     <div className="note">
@@ -123,10 +122,13 @@ export function LocalNote({ id }: { id: string | null }) {
 export function MoveItem({ c, onDone }: { c: Session; onDone: () => void }) {
   const on = useC2(cloudOn), busy = useC2((s) => !!s.convMove);
   const { sendConvBack, moveConvHere } = useC2.getState();
-  if (isCoreMode) return null;
   if (c.local) return <PopItem disabled={busy} onClick={() => { onDone(); void sendConvBack(c.id); }}>送回云端</PopItem>;
   if (!on || c.project_id || c.running) return null;
-  return <PopItem disabled={busy} onClick={() => { onDone(); void moveConvHere(c.id); }}>移到这台电脑</PopItem>;
+  const pinned: string[] = (isCoreMode && readParentPrefs()?.pinned) || [], kept = pinned.includes(c.id);
+  return <>
+    <PopItem disabled={busy} onClick={() => { onDone(); void moveConvHere(c.id); }}>移到这台电脑</PopItem>
+    {isCoreMode && <PopItem onClick={() => { onDone(); void writeParentPrefs({ pinned: kept ? pinned.filter((x) => x !== c.id) : [...pinned, c.id] }); }}>{kept ? "允许自动移到这台电脑" : "不自动移到这台电脑"}</PopItem>}
+  </>;
 }
 
 // ---- 只读分享链接 ----

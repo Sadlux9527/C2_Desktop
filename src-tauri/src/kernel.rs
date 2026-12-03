@@ -41,16 +41,107 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
-/// { id, found, alive, port, token, pid, version }；没有 bridge.json 时 found=false。
+/// { id, found, alive, running, port, token, pid, version }；没有 bridge.json 时 found=false。
+/// alive 只看 pid 在不在，running 还认过它就是官方程序。
 pub fn info(id: &str) -> Value {
     let Some(path) = config_dir(id).map(|d| d.join("bridge.json")) else { return json!({ "id": id, "found": false, "alive": false }) };
     let Ok(text) = std::fs::read_to_string(&path) else { return json!({ "id": id, "found": false, "alive": false }) };
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let pid = v["pid"].as_u64().unwrap_or(0) as u32;
+    let alive = pid_alive(pid);
     json!({
-        "id": id, "found": true, "alive": pid_alive(pid),
+        "id": id, "found": true, "alive": alive, "running": alive && running(id),
         "port": v["port"], "token": v["token"], "pid": pid, "version": v["version"],
     })
+}
+
+/// 官方是不是真的在跑。bridge.json 在官方异常退出后会留下，里面的 pid 可能已经归了别的程序，所以再认一下是不是它。
+pub fn running(id: &str) -> bool {
+    live_pid(id).is_some()
+}
+
+fn live_pid(id: &str) -> Option<u32> {
+    // 上次认过不是官方的 pid 就不再查：连着的时候每几秒看一次，Windows 上每查一次要起一个 tasklist
+    static GONE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    use std::sync::atomic::Ordering::Relaxed;
+    let text = std::fs::read_to_string(config_dir(id)?.join("bridge.json")).ok()?;
+    let pid = serde_json::from_str::<Value>(&text).ok()?["pid"].as_u64()? as u32;
+    if pid == 0 || pid == GONE.load(Relaxed) {
+        return None;
+    }
+    if pid_alive(pid) && is_kernel(pid, id) {
+        return Some(pid);
+    }
+    GONE.store(pid, Relaxed);
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn is_kernel(pid: u32, id: &str) -> bool {
+    use objc2_app_kit::NSRunningApplication;
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid as libc::pid_t)
+        .is_some_and(|a| a.bundleIdentifier().is_some_and(|b| b.to_string() == id))
+}
+
+#[cfg(windows)]
+fn is_kernel(pid: u32, _id: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .creation_flags(0x0800_0000)
+        .output();
+    out.is_ok_and(|o| o.status.success() && is_kernel_exe(&String::from_utf8_lossy(&o.stdout)))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn is_kernel(_pid: u32, _id: &str) -> bool {
+    true
+}
+
+/// tasklist 一行的第一格是程序名：装好的叫 C2 Cloud.exe 或 c2ly-desktop.exe。
+#[cfg(any(windows, test))]
+fn is_kernel_exe(csv: &str) -> bool {
+    let name = csv.trim().split(',').next().unwrap_or("").to_ascii_lowercase();
+    matches!(name.trim_matches('"'), "c2 cloud.exe" | "c2ly-desktop.exe")
+}
+
+/// 退出官方并等进程真的没了。官方开着「关窗后留在后台」时窗口是藏着的，客气的请求关不掉它，
+/// 过几秒就直接结束（用户已经点了同意）。
+pub fn quit(id: &str) -> Result<(), String> {
+    match live_pid(id) {
+        Some(pid) => end(pid, std::time::Duration::from_secs(6)),
+        None => Ok(()),
+    }
+}
+
+fn end(pid: u32, patience: std::time::Duration) -> Result<(), String> {
+    for force in [false, true] {
+        signal(pid, force);
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < patience {
+            if !pid_alive(pid) {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+    Err("官方 C2 Cloud 没有退出，请手动退出它再试".into())
+}
+
+#[cfg(unix)]
+fn signal(pid: u32, force: bool) {
+    unsafe { libc::kill(pid as libc::pid_t, if force { libc::SIGKILL } else { libc::SIGTERM }) };
+}
+
+#[cfg(windows)]
+fn signal(pid: u32, force: bool) {
+    use std::os::windows::process::CommandExt;
+    let pid = pid.to_string();
+    let mut args = vec!["/PID", &pid];
+    if force {
+        args.push("/F");
+    }
+    let _ = std::process::Command::new("taskkill").args(args).creation_flags(0x0800_0000).output();
 }
 
 /// 找 Windows 上装好的官方 exe：注册表卸载项里的 DisplayIcon，退到常见安装位置。
@@ -84,41 +175,55 @@ fn windows_exe() -> Option<PathBuf> {
 /// exe：Windows 上自定义安装位置时由页面传入。
 pub fn launch(id: &str, exe: Option<String>) -> Result<Value, String> {
     let cur = info(id);
-    if cur["alive"].as_bool() == Some(true) {
+    if cur["running"].as_bool() == Some(true) {
         return Ok(json!({ "launched": false, "running": true }));
     }
     start(id, exe)
 }
 
-/// open：没在跑就拉起；window：把官方窗口叫出来（再启动一次，官方的单实例 / Reopen 会显示窗口）；restart：关掉再开；hide：把官方窗口收起来。
+/// open：没在跑就拉起；window：把官方窗口叫出来（再启动一次，官方的单实例 / Reopen 会显示窗口）；restart：关掉再开；
+/// hide：把官方窗口收起来；quit：退出并等它真的没了（内置核心接管前）。
 pub fn ctl(id: &str, action: &str, exe: Option<String>) -> Result<Value, String> {
     match action {
         "open" => launch(id, exe),
         "window" => start(id, exe),
         "hide" => Ok(json!({ "hidden": hide(info(id)["pid"].as_u64().unwrap_or(0) as u32) })),
         "restart" => {
-            let pid = info(id)["pid"].as_u64().unwrap_or(0) as u32;
-            if pid_alive(pid) {
-                #[cfg(unix)]
-                unsafe {
-                    libc::kill(pid as libc::pid_t, libc::SIGTERM);
-                }
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string()]).creation_flags(0x0800_0000).output();
-                }
-                let t0 = std::time::Instant::now();
-                while pid_alive(pid) {
-                    if t0.elapsed() > std::time::Duration::from_secs(10) {
-                        return Err("C2 没有退出".into());
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                }
-            }
+            quit(id)?;
             start(id, exe)
         }
+        "quit" => quit(id).map(|()| json!({ "running": false })),
         _ => Err(format!("不认识的动作 {action}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_official_program_counts_as_running() {
+        assert!(is_kernel_exe("\"C2 Cloud.exe\",\"12\",\"Console\",\"1\",\"9 K\"\r\n"));
+        assert!(is_kernel_exe("\"c2ly-desktop.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
+        assert!(!is_kernel_exe("\"c2-desktop.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
+        assert!(!is_kernel_exe("INFO: No tasks are running which match the specified criteria."));
+        #[cfg(target_os = "macos")]
+        assert!(!is_kernel(std::process::id(), DEFAULT_ID)); // pid 活着，但不是官方程序
+    }
+
+    /// 赖着不退的进程：先客气地请，不理就结束，返回时进程真的没了。
+    #[cfg(unix)]
+    #[test]
+    fn takeover_waits_for_the_process_to_be_gone() {
+        for script in ["sleep 60", "trap '' TERM; while :; do sleep 1; done"] {
+            let mut child = std::process::Command::new("/bin/sh").args(["-c", script]).spawn().unwrap();
+            let pid = child.id();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let reap = std::thread::spawn(move || child.wait());
+            end(pid, std::time::Duration::from_millis(1500)).unwrap();
+            assert!(!pid_alive(pid));
+            reap.join().unwrap().unwrap();
+        }
     }
 }
 

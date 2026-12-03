@@ -1,6 +1,7 @@
 // 本机 MCP 服务器的列表：内核（官方 C2）只管启动和重试，列表由这边存。
 // 官方窗口每次加载都拿它自己存的那份盖掉内核的列表，而这边写不进它那份，所以另存一份 mcp.json，连上后再推给内核。
-// 文件在数据目录里，只有本人能读（env 里可能有密钥，见 native/fs.rs 的 write）。
+// Tauri 壳用系统凭据库保管密钥，本地 MCP 配置加密保存。
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import * as native from "./native";
 import { ensureScripts } from "./scripts";
 
@@ -47,11 +48,12 @@ export function loadOwnMcp(): Promise<void> {
   return (ownP ??= (async () => {
     const h = await native.hello();
     if (!h) return;
-    const path = `${h.dataDir}/${FILE}`;
-    if (!(await native.stat(path)).exists) return;
-    const v = JSON.parse(await native.readText(path));
+    const v: Own | null = isTauri()
+      ? await invoke("mcp_prefs")
+      : await native.stat(`${h.dataDir}/${FILE}`).then((st) => st.exists ? native.readText(st.path).then(JSON.parse) : null);
+    if (!v) return;
     own ??= { servers: (v.servers || []).filter((m: any) => typeof m?.name === "string").map(normalizeMcp), gone: v.gone || [] };
-  })().catch((e) => { ownP = null; console.warn("[mcp] 读 mcp.json", e); }));
+  })().catch((e) => { ownP = null; throw e; }));
 }
 
 export const hasOwnMcp = () => !!own;
@@ -72,9 +74,12 @@ export function mcpDrifted(list: McpServerCfg[], have: McpRuntimeState[]): boole
 
 export async function saveOwnMcp(next: McpServerCfg[], prev: McpServerCfg[]): Promise<void> {
   if (!(await native.available())) return;
+  await loadOwnMcp();
   const gone = [...new Set([...(own?.gone || []), ...prev.map((m) => m.name)])].filter((g) => !next.some((m) => sameMcp(m.name, g)));
-  own = { servers: next, gone };
-  await native.writeData(FILE, JSON.stringify(own, null, 2));
+  const config = { servers: next, gone };
+  if (isTauri()) await invoke("mcp_prefs", { next: config });
+  else await native.writeData(FILE, JSON.stringify(config, null, 2));
+  own = config;
 }
 
 /** 列表里用到的自带脚本先写好（新装的电脑、脚本随版本更新） */

@@ -4,6 +4,7 @@
 // 新的登录链接到了会照常显示出来。
 import { create } from "zustand";
 import { control, transport } from "../bridge";
+import { translateServerText } from "./server-text";
 
 export interface MemFile { project: string; name: string; text: string; modified: number }
 export interface Plugin { id: string; name: string; version?: string; description?: string; official?: boolean; installed?: boolean }
@@ -33,14 +34,13 @@ export const useCloudSet = create<CloudSet>(() => ({
 const set = useCloudSet.setState;
 const get = useCloudSet.getState;
 
-/** 服务器的英文原话：原版有翻译表（serverText），拿得到就用 */
+/** 服务器的英文原话翻成中文（server-text.ts）。老的 iframe 里能拿到原版自己的表，它认得的就用它的 */
 export function serverText(t: string): string {
-  if (/renewing on the website is not open yet/.test(t)) return "服务器还没开放网站续费。"; // 原版的表里没有这句
   try {
     const f = (window.parent as any)?.serverText;
-    if (typeof f === "function" && window.parent !== window) return String(f(t));
+    if (typeof f === "function" && window.parent !== window) { const v = String(f(t)); if (v !== t) return v; }
   } catch { /* */ }
-  return t;
+  return translateServerText(t);
 }
 
 function send(msg: Record<string, unknown>) {

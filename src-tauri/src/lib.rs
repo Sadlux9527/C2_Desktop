@@ -34,7 +34,7 @@ async fn kernel_launch(id: Option<String>, exe: Option<String>) -> Result<Value,
         .map_err(|e| e.to_string())?
 }
 
-/// 打开 / 叫出窗口 / 重启官方内核：action = open | window | restart
+/// 打开 / 叫出窗口 / 重启官方内核：action = open | window | hide | restart | quit
 #[tauri::command]
 async fn kernel_ctl(
     id: Option<String>,
@@ -103,6 +103,9 @@ pub fn run() {
             c2::set_folders,
             c2::set_keep_running,
             c2::core_prefs,
+            c2::core_proxy,
+            c2::mcp_prefs::mcp_prefs,
+            c2::quit_app,
             c2::probe_link,
             c2::pause,
             c2::resume,
@@ -135,6 +138,12 @@ pub fn run() {
             c2::commands::download_write,
             c2::commands::download_end,
             c2::commands::download_show,
+            c2::commands::conv_begin,
+            c2::commands::conv_write,
+            c2::commands::conv_end,
+            c2::commands::conv_digest,
+            c2::commands::conv_read,
+            c2::commands::conv_remove,
             c2::commands::conv_list,
             c2::commands::conv_events,
             c2::commands::conv_search,

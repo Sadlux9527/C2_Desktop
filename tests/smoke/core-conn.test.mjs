@@ -1,0 +1,160 @@
+// 内置核心的判断逻辑：激活码、停连原因、换地址、从官方导入、定时任务。不联网、不碰核心。
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { HOME_SERVER, inviteWhy, isCardKey, movedInvite, parseInvite, parseKey, whyText } from '../../src/core/invite.ts';
+import { LOST_WHY, onEndpoint, onStatus, PROXY_WHY } from '../../src/core/conn-state.ts';
+import { importOfficial } from '../../src/core/official.ts';
+import { scheduleDue } from '../../src/core/schedule.ts';
+
+const long = (v) => 'c2ly1.' + Buffer.from(JSON.stringify(v)).toString('base64url');
+const A = { u: 'wss://a.test:1', p: 'aa', c: 'CODE-A' }, B = { u: 'wss://b.test:2', p: 'bb', a: 'wss://b.test/link', c: 'CODE-B' };
+const rec = (o = {}) => ({ id: 'c1', name: '甲', url: A.u, pin: A.p, profile: '', joined: true, ...o });
+const rejected = (why) => `error|server rejected the device: ${why}`;
+
+test('四种激活码都认得，乱填的不认', () => {
+  assert.deepEqual(parseInvite(' abcd-12ef '), { ...HOME_SERVER, c: 'ABCD-12EF' });
+  assert.deepEqual(parseInvite('abcd12ef'), { ...HOME_SERVER, c: 'ABCD-12EF' });
+  assert.deepEqual(parseInvite(long(B).replace(/(.{20})/g, '$1\n')), B); // 邮件里折了行
+  assert.equal(parseKey('ABCD-EFGH-1234-5678').card, true);
+  assert.equal(parseKey(long(A)).card, false);
+  assert.equal(isCardKey(long(A)), false);
+  for (const bad of ['', '你好', 'abc', 'c2ly1.坏的', long({ u: 'http://x', c: 'x' }), long({ u: A.u })]) assert.equal(parseKey(bad), null, bad);
+});
+
+test('码属于另一台服务器：跟过去一次，指回自己的不跟', () => {
+  const detail = `unknown device — this invite is for another server: ${long(B)}`;
+  assert.deepEqual(movedInvite(detail, A.u), B);
+  assert.equal(movedInvite(detail, B.u), null);
+  const step = onStatus(rejected(detail), rec({ joined: undefined }), 0);
+  assert.equal(step.act, 'again');
+  assert.deepEqual(step.patch, { url: B.u, pin: B.p, alt: B.a });
+  assert.equal(step.invite.c, 'CODE-B');
+});
+
+test('激活码没被接受：每种原因都有中文说法', () => {
+  for (const [said, zh] of [
+    ['already used on 2026-11-02, by employee Ann', /2026-11-02 已经被 ID「Ann」用过/],
+    ['already used on 2026-11-02', /2026-11-02 已经用过/],
+    ['no such invite', /没有这个激活码/],
+    ['this invite expired on 2026-11-02 without being used', /2026-11-02 已过期/],
+    ['something new', /没有接受这个激活码/],
+  ]) {
+    const why = inviteWhy(`unknown device — ${said}`);
+    assert.match(why, zh);
+    const step = onStatus(rejected(`unknown device — ${said}`), rec({ joined: undefined }), 0);
+    assert.deepEqual([step.act, step.open, step.forget, step.why], ['stop', 'key', true, why]);
+  }
+});
+
+test('再试也没用的几种停下并说清原因', () => {
+  for (const [said, zh] of [
+    ['this device is disabled', /已不在这个账号下/],
+    ['this account has been blocked on this computer', /被拦下了/],
+    ['this account was signed in on another computer', /在另一台电脑上登录/],
+    ['this employee moved to another computer', /已换到另一台电脑/],
+    ['this device was signed out', /已被退出登录/],
+  ]) {
+    const step = onStatus(rejected(said), rec(), 0);
+    if (/signed in on/.test(said)) { assert.equal(step.act, undefined); assert.match(step.why, zh); continue; } // 官方也只显示，不停
+    assert.equal(step.act, 'stop', said);
+    assert.match(step.tell, zh);
+  }
+  const lost = onStatus(rejected('unknown device — an invite is required to register'), rec(), 0);
+  assert.deepEqual([lost.act, lost.open, lost.why, lost.patch], ['stop', 'key', LOST_WHY, { needInvite: true }]);
+});
+
+test('网断了一直重试；代理连不上三次才停；连上就清零', () => {
+  const net = onStatus('error|the server could not be reached', rec(), 0);
+  assert.equal(net.act, undefined);
+  assert.match(net.why, /会自动重试/);
+  let fails = 0, step;
+  for (const act of [undefined, undefined, 'stop']) {
+    step = onStatus('error|the proxy refused the connection (407)', rec(), fails);
+    assert.equal(step.act, act);
+    fails = step.proxyFails;
+  }
+  assert.deepEqual([step.tell, step.open], [PROXY_WHY, 'conn']);
+  assert.equal(onStatus('online', rec(), 2).proxyFails, 0);
+});
+
+test('刚加的账号没成功就去掉，切回原来的；成功了就转正', () => {
+  const added = rec({ id: 'c9', joined: undefined, from: 'c1', joinName: '乙' });
+  assert.equal(onStatus(rejected('unknown device — no such invite'), added, 0).act, 'drop');
+  const on = onStatus('online', added, 0);
+  assert.equal(on.patch.joined, true);
+  assert.ok('from' in on.patch && on.patch.from === undefined && 'joinName' in on.patch);
+  assert.equal(on.forget, true);
+});
+
+test('换地址：新地址成功后丢掉旧的，失败三次换回旧的', () => {
+  const next = onEndpoint({ url: B.u, pin: B.p, alt: B.a }, rec());
+  assert.deepEqual(next, { url: B.u, pin: B.p, alt: B.a, prevUrl: A.u, prevPin: A.p });
+  assert.equal(onEndpoint({ url: A.u, pin: A.p }, rec()), null);
+  assert.equal(onEndpoint({ url: 'http://x' }, rec()), null);
+  // 核心自己用旧地址重连上的，不算新地址成功
+  assert.ok(!('prevUrl' in onStatus('online', rec(next), 0).patch));
+  let c = rec({ ...next, newFails: 0 });
+  assert.ok('prevUrl' in onStatus('online', c, 0).patch);
+  for (const n of [1, 2]) {
+    const s = onStatus('error|the server could not be reached', c, 0);
+    assert.deepEqual([s.patch, s.act], [{ newFails: n }, undefined]);
+    c = { ...c, ...s.patch };
+  }
+  const back = onStatus('error|connection timed out', c, 0);
+  assert.equal(back.act, 'again');
+  assert.deepEqual([back.patch.url, back.patch.pin], [A.u, A.p]);
+});
+
+test('连不上的原因是中文', () => {
+  assert.match(whyText('server refused login: this device is disabled'), /已不在这个账号下/);
+  assert.match(whyText('server refused login: this account is online on another computer'), /请手动点「连接」/);
+  assert.match(whyText('the server could not prove who it is: its certificate is not the pinned one'), /证书对不上/);
+  assert.equal(whyText(''), '');
+});
+
+test('从官方导入：逐项带过来，激活码剔掉，这边改过的保留', () => {
+  const official = {
+    active: 'c2', connected: true, autoConnect: false, wait: 30, proxy: ' http://u:PW@h:1 ',
+    connections: [
+      { id: 'c1', name: '甲', url: A.u, pin: A.p, invite: 'SECRET1', invites: ['SECRET2'] },
+      { id: 'c2', name: '乙', url: B.u, pin: B.p, alt: B.a, root: '/w', profile: 'p2', joined: true, inviteText: 'SECRET3' },
+      { id: 'c3', name: '换身份换到一半', url: A.u, pin: A.p, profile: 'new', prevProfile: 'old', pending: 'SECRET4', joined: true },
+      { id: 'c4', name: '没登记成功', url: A.u, pin: A.p, profile: 'p4', from: 'c1' },
+    ],
+    folders: ['/a', '/b'], consent: 'exec', denyAsk: true, writesInFolder: true, net: false, hooks: true, keepRunning: true,
+    askFirst: true, place: 'cloud', filesPlace: 'pc', exportWork: true, editor: 'cursor', snippets: [{ n: '问好', v: '你好' }],
+    lastFolder: '/b', model: 'm', effort: 'high', me: { c2: 'me2', gone: 'x' }, autoMove: false, pinned: ['x1'],
+    backupDir: '/bk', backupKeep: 99, backupDay: '20261201',
+    schedules: [{ id: 's1', n: '日报', v: '写日报', folder: '/a', at: '09:30', days: 'weekdays', on: true, last: '2026-12-02' }],
+    mcp: [{ name: 'one', command: 'x' }],
+  };
+  const { prefs, proxy, mcp } = importOfficial(official, {}, ['/mine']);
+  assert.ok(!/SECRET|PW/.test(JSON.stringify(prefs)));
+  assert.equal(proxy, 'http://u:PW@h:1');
+  assert.deepEqual(mcp, official.mcp);
+  for (const k of ['active', 'connected', 'autoConnect', 'wait', 'consent', 'denyAsk', 'writesInFolder', 'net', 'hooks', 'keepRunning', 'askFirst',
+    'place', 'filesPlace', 'exportWork', 'editor', 'snippets', 'lastFolder', 'model', 'effort', 'autoMove', 'pinned', 'backupDir', 'backupDay', 'schedules']) {
+    assert.deepEqual(prefs[k], official[k], k);
+  }
+  assert.equal(prefs.backupKeep, 30);
+  assert.deepEqual(prefs.me, { c2: 'me2' });
+  assert.deepEqual(prefs.folders, ['/mine', '/a', '/b', '/w']);
+  assert.deepEqual(prefs.connections.map((c) => [c.id, c.profile, c.joined]), [['c1', '', true], ['c2', 'p2', true], ['c3', 'old', true]]);
+  // 这边把权限改成了全确认，官方还是旧值：以这边为准；官方后来又改过的，以官方为准
+  assert.equal(importOfficial(official, { consent: { was: 'exec', now: 'all' } }).prefs.consent, 'all');
+  assert.equal(importOfficial(official, { consent: { was: 'skip', now: 'all' } }).prefs.consent, 'exec');
+});
+
+test('定时任务：到点两小时内跑一次，工作日、关掉的、今天跑过的不跑', () => {
+  const s = { id: 's', n: 'x', v: '做事', at: '09:00', days: 'weekdays', on: true, last: '' };
+  const at = (d, h, m = 0) => new Date(2026, 11, d, h, m); // 2026-12-03 是周四
+  assert.equal(scheduleDue(s, at(3, 8, 59)), false);
+  assert.equal(scheduleDue(s, at(3, 9)), true);
+  assert.equal(scheduleDue(s, at(3, 10, 59)), true);
+  assert.equal(scheduleDue(s, at(3, 11)), false);
+  assert.equal(scheduleDue(s, at(5, 9)), false);
+  assert.equal(scheduleDue({ ...s, days: 'daily' }, at(5, 9)), true);
+  assert.equal(scheduleDue({ ...s, last: '2026-12-03' }, at(3, 9)), false);
+  assert.equal(scheduleDue({ ...s, last: '2026-12-02' }, at(3, 9)), true);
+  for (const off of [{ on: false }, { v: ' ' }, { at: '' }]) assert.equal(scheduleDue({ ...s, ...off }, at(3, 9)), false);
+});

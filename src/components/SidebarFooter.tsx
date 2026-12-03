@@ -1,7 +1,8 @@
 // 侧栏底栏：额度条、切换账号菜单、设置入口与快速外观（从 Sidebar.tsx 拆出；使用统一 useTheme，不再持有过期主题副本覆盖设置页）。
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isEmbedded } from "../bridge";
+import { isCoreMode, isEmbedded } from "../bridge";
+import { askKey, disconnect, pairPhone, useConn } from "../core/conn";
 import type { KernelKey } from "../kernels";
 import { liveQuota, useC2 } from "../store";
 import { PALETTES, updateTheme, useTheme, type Appearance, type Motion } from "../theme";
@@ -43,7 +44,8 @@ function AccountMenu({ label, row }: { label: string; row: React.RefObject<HTMLD
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<{ id: string; name: string; other: boolean } | null>(null);
   const go = useRef<HTMLButtonElement>(null);
-  const busy = conn === "switching" || (!!switchJob && switchJob.ok === undefined);
+  const link = useConn(useShallow((s) => ({ busy: !!s.busy, running: s.running })));
+  const busy = link.busy || conn === "switching" || (!!switchJob && switchJob.ok === undefined);
   const close = () => { setOpen(false); setConfirm(null); };
   useEffect(() => { if (confirm) go.current?.focus(); }, [confirm]);
   const doSwitch = (r: { id: string; other: boolean }) => {
@@ -54,7 +56,7 @@ function AccountMenu({ label, row }: { label: string; row: React.RefObject<HTMLD
   const otherName = kernel === "cloud" ? "C2" : "C2 Cloud";
   return (
     <>
-      <button ref={btn} type="button" className="name acct" aria-haspopup="menu" aria-expanded={open} disabled={busy || rows.length === 0}
+      <button ref={btn} type="button" className="name acct" aria-haspopup="menu" aria-expanded={open} disabled={busy || (rows.length === 0 && !isCoreMode)}
         onClick={(e) => {
           const next = !open; setOpen(next); setConfirm(null);
           if (next && kernel) void import("../kernels").then(async (k) => useC2.setState({ otherAccounts: await k.otherAccounts() }));
@@ -100,6 +102,11 @@ function AccountMenu({ label, row }: { label: string; row: React.RefObject<HTMLD
           })}
           <div className="pop-sep" role="separator" />
           <PopItem onClick={() => { close(); useC2.getState().openSettings("account"); }}>账号与用量…</PopItem>
+          {isCoreMode && <>
+            <PopItem onClick={() => { close(); askKey(rows.length ? "add" : "first"); }}>{rows.length ? "添加账号…" : "输入激活码…"}</PopItem>
+            {link.running && <PopItem onClick={() => { close(); void pairPhone().catch((e) => useC2.getState().localNote(`没拿到二维码：${e?.message || e}`, "err")); }}>在手机上使用…</PopItem>}
+            {link.running && <PopItem onClick={() => { close(); void disconnect(); }}>断开连接</PopItem>}
+          </>}
           <PopItem onClick={() => { close(); useC2.getState().openSettings("general"); }}>设置中心…</PopItem>
           {untested && <><div className="pop-sep" role="separator" /><p className="pop-note">C2 {c2!.version} 还没核对过，先按顶部提示核对再切换</p></>}
         </div>

@@ -16,8 +16,10 @@ tauri-build = { version = "2", features = [] }
 c2ly-core = { git = "https://github.com/c2lycloud/c2-cloud-client.git", rev = "162274b050c978beb9f3435da1f3a8cce15f124a" }
 c2ly-protocol = { git = "https://github.com/c2lycloud/c2-cloud-client.git", rev = "162274b050c978beb9f3435da1f3a8cce15f124a" }
 keyring = "3"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "time"] }
 zeroize = "1"
+sha2 = "0.10"
+ring = "0.17"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
@@ -52,7 +54,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
 rcgen = "0.13"
-sha2 = "0.10"
 tokio-rustls = "0.25"
 tokio-tungstenite = "0.21"
 tempfile = "3"

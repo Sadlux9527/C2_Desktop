@@ -2,7 +2,7 @@
 import { WaitDots } from "./WaitDots";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isEmbedded, isShell } from "../bridge";
+import { isCoreMode, isEmbedded, isShell } from "../bridge";
 import { mcpIsOn, mcpKey, sameMcp, type McpRuntimeState, type McpServerCfg } from "../mcp";
 import { AppVersionCtl } from "./AppUpdate";
 import { McpForm } from "./McpForm";
@@ -27,6 +27,8 @@ import {
 } from "../attention";
 import { PopItem, Popover, Segments, Switch, ask, menuKeys } from "./ui";
 import { previewMcpCommand } from "../preview-bus";
+import { SchedulesTab } from "./CoreAuto";
+import { CoreConnSec } from "./CoreConn";
 import { CoreMode } from "./CoreMode";
 import { CloudTab, PluginsTab } from "./CloudSettings";
 import { SubscriptionTab, SupportTab } from "./CloudBilling";
@@ -55,6 +57,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "instructions", label: "长期指令" },
   { id: "mcp", label: "MCP 扩展" },
   { id: "snippets", label: "提示片段" },
+  ...(isCoreMode ? [{ id: "schedules" as const, label: "定时任务" }] : []),
   { id: "cloud", label: "云端与登录" },
   { id: "plugins", label: "插件" },
   { id: "subscription", label: "订阅" },
@@ -125,16 +128,17 @@ function GeneralTab() {
           {EDITORS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
       </SettingRow>
-      {isShell && <CoreMode />}
       <VscodeExtRow />
       <SettingRow title="关闭窗口后保持运行" desc="关掉主窗口后继续保持与服务器的连接（点击程序坞图标可重开窗口）">
         <Switch on={prefs.keepRunning} onChange={(v) => setLocalPref("keepRunning", v)} label="关闭窗口后保持运行" />
       </SettingRow>
       {isShell && (
-        <SettingRow title="C2 Desktop 版本" desc="有新版时会在对话上方提示，点了才安装。C2 Cloud 由它自己更新">
+        <SettingRow title="C2 Desktop 版本" desc={`有新版时会在对话上方提示，点了才安装。${isCoreMode ? "内置核心跟着一起更新" : "C2 Cloud 由它自己更新"}`}>
           <AppVersionCtl />
         </SettingRow>
       )}
+
+      {isShell && <CoreMode />}
 
       <h3>通知、提示音与小螃蟹</h3>
       <SettingRow title="后台系统通知" desc="窗口在后台时，遇到审批、提问、计划或任务结束自动合并推送（自动关闭原窗口重复提醒）">
@@ -1571,10 +1575,12 @@ function AccountTab() {
         </div>
       )}
 
+      {isCoreMode ? <CoreConnSec /> : <>
       <h3>账号管理</h3>
       <div className="sp-sec">
         <div className="sp-row"><span className="sp-k">添加或删除账号</span><span className="sp-v">{isEmbedded ? "放 use-orig-ui 开关后按 Cmd+Shift+R，切回原版界面操作" : "菜单栏「Claude → 显示 C2 原窗口」"}</span></div>
       </div>
+      </>}
 
       <h3>续期与兑换</h3>
       <div className="set-actions">
@@ -1660,6 +1666,7 @@ export function SettingsModal() {
             {tab === "instructions" && <InstructionsTab />}
             {tab === "mcp" && <McpTab />}
             {tab === "snippets" && <SnippetsTab />}
+            {isCoreMode && tab === "schedules" && <SchedulesTab />}
             {cloud && tab === "cloud" && <CloudTab />}
             {cloud && tab === "plugins" && <PluginsTab />}
             {cloud && tab === "subscription" && <SubscriptionTab />}

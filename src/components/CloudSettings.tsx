@@ -11,6 +11,7 @@ import {
   startLogin, submitCode, submitToken, useCloudSet, type MemFile, type Plugin,
 } from "../cloud/settings";
 import { pickImport, showExport, startExport, startImport, useBackup } from "../cloud/backup";
+import { BackupSec } from "./CoreAuto";
 import { Switch, ask } from "./ui";
 import { WaitDots } from "./WaitDots";
 
@@ -205,8 +206,8 @@ function LocalSec() {
   return (
     <section data-cloud="local">
       <h3>保存在这台电脑上的对话</h3>
-      {isCoreMode ? <p className="set-d">内测期间可以阅读和搜索官方本机对话。</p> : <p className="set-d">完成的对话可以移到这台电脑上，并从服务器清除：服务器要等这里确认存好之后才删除。之后仍可在这里阅读；在其中发消息时，会自动送回云端继续。这些对话只在这台电脑上，换电脑之前请先把它们送回云端。</p>}
-      {!isCoreMode && autoMove !== null && (
+      <p className="set-d">完成的对话可以移到这台电脑上，并从服务器清除：服务器要等这里确认存好之后才删除。之后仍可在这里阅读；在其中发消息时，会自动送回云端继续。这些对话只在这台电脑上，换电脑之前请先把它们送回云端。</p>
+      {autoMove !== null && (
         <Row title="自动移到这台电脑" desc={moveMin ? `对话闲置 ${moveMin} 分钟后自动移走（时间由管理员设置）。置顶的对话不会被移走。` : "管理员没有开启自动移动；仍可在对话的菜单里手动移走。"}>
           <Switch on={autoMove && moveMin > 0} disabled={!moveMin} onChange={(v) => void change(v)} label="自动移到这台电脑" />
         </Row>
@@ -276,6 +277,7 @@ export function CloudTab() {
       </Row>
       <MemorySec />
       <LocalSec />
+      {isCoreMode && <BackupSec />}
       <DataSec />
     </div>
   );

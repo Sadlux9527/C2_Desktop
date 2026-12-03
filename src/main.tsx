@@ -5,6 +5,8 @@ import { applyTheme, loadTheme } from "./theme";
 import { announce } from "./native";
 import { watchAppUpdate } from "./app-update";
 import { isShell } from "./bridge";
+import { startAuto } from "./core/auto";
+import { initCore, ownsCore } from "./core/conn";
 import { bootMark, warmHistoryDb } from "./history-cache";
 import { isPopout, popoutTab } from "./popout-link";
 import "katex/dist/katex.min.css";
@@ -53,5 +55,7 @@ if (isPopout) {
   void import("./preview-bus").then((m) => m.startPreviewBus());
   void import("./selfcheck").then((m) => m.startSelfCheckWatcher());
   void import("./kernels").then((m) => m.initKernels());
-  if (isShell) watchAppUpdate();
+  // 内置核心：同意隐私条款之后才联网，查更新也等到那时
+  if (ownsCore) { startAuto(); void initCore(watchAppUpdate); }
+  else if (isShell) watchAppUpdate();
 }

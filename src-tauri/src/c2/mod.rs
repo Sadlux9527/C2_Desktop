@@ -2,6 +2,8 @@
 //! Apache-2.0, Copyright 2026 The C2 Cloud authors. See third-party/c2-cloud-client.
 pub(crate) mod commands;
 mod identity;
+pub(crate) mod mcp_prefs;
+mod settings;
 
 use c2ly_core::{
     consent::{Ask, Consent, Mode},
@@ -15,7 +17,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
+use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex, Notify};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +34,9 @@ pub struct Connection {
     writes_in_folder: bool,
     net: bool,
     folders: Vec<String>,
+    /// 激活码 / 加入码 / 席位卡：只随这次启动交给核心，停下就没了，不进设置、不进日志。
+    #[serde(default)]
+    invite: Option<String>,
 }
 struct Prepared {
     conn: Connection,
@@ -39,6 +44,7 @@ struct Prepared {
 }
 struct Running {
     ctl: Arc<Control>,
+    wake: Arc<Notify>,
     task: tauri::async_runtime::JoinHandle<()>,
 }
 #[derive(Default)]
@@ -110,7 +116,7 @@ impl Events {
 pub struct Core {
     embedded: std::sync::atomic::AtomicBool,
     keep_running: std::sync::atomic::AtomicBool,
-    prefs: Mutex<Value>,
+    prefs: Mutex<Option<Value>>,
     lifecycle: AsyncMutex<Lifecycle>,
     events: Mutex<Events>,
     consent: Mutex<Option<Arc<Consent>>>,
@@ -118,6 +124,7 @@ pub struct Core {
 
 #[tauri::command]
 pub async fn core_prepare(
+    app: AppHandle,
     state: State<'_, Core>,
     connection: Connection,
 ) -> Result<String, String> {
@@ -126,12 +133,22 @@ pub async fn core_prepare(
         return Err("请先断开内置核心".into());
     }
     lifecycle.prepared = None;
+    let service = settings::proxy_service(&app.config().identifier);
+    let mut connection = connection;
+    connection.invite = connection.invite.filter(|s| !s.trim().is_empty());
     if Mode::parse(&connection.consent).is_none() || connection.consent.trim().is_empty() {
         return Err("请选择权限模式".into());
     }
     let prepared = tauri::async_runtime::spawn_blocking(move || {
-        let identity = identity::Identity::read(connection.profile.as_deref())?;
-        Ok::<_, &'static str>(Prepared {
+        let profile = connection.profile.as_deref();
+        let identity = match connection.invite {
+            Some(_) => identity::Identity::read_or_create(profile)?,
+            None => identity::Identity::read(profile)?,
+        };
+        if let Some(proxy) = &connection.proxy {
+            connection.proxy = Some(settings::full_proxy(&service, proxy)?);
+        }
+        Ok::<_, String>(Prepared {
             conn: connection,
             identity,
         })
@@ -199,7 +216,7 @@ pub async fn start(app: AppHandle, state: State<'_, Core>) -> Result<(), String>
     if life.running.is_some() {
         return Err("内置核心已运行".into());
     }
-    if crate::kernel::info(crate::kernel::DEFAULT_ID)["alive"] == true {
+    if official_running().await {
         return Err("请先退出官方 C2 Cloud，再连接".into());
     }
     identity::check_backend()?;
@@ -235,23 +252,121 @@ pub async fn start(app: AppHandle, state: State<'_, Core>) -> Result<(), String>
     c2ly_core::set_alt(conn.alt.filter(|s| !s.is_empty()));
     c2ly_core::set_connect_timeout(conn.wait);
     let ctl = Control::new();
+    let wake = Arc::new(Notify::new());
     let signal = ctl.clone();
+    let changed = wake.clone();
+    let watched = app.clone();
     let task = tauri::async_runtime::spawn(async move {
-        run_device_loop(&conn.url, None, root, signal, consent, &|line| {
-            report(&app, generation, line)
-        })
-        .await;
+        let log = |line| report(&app, generation, line);
+        if let Some(invite) = conn.invite {
+            run_registration(&conn.url, invite, root, &signal, &changed, consent, &log).await;
+        } else {
+            run_device_loop(&conn.url, None, root, signal, consent, &log).await;
+        }
     });
-    life.running = Some(Running { ctl, task });
+    life.running = Some(Running { ctl, wake, task });
+    tauri::async_runtime::spawn(yield_to_official(watched, generation));
     Ok(())
+}
+
+// 官方 0.1.47 的 supervisor 会为每次重连复制激活码。登记连接用官方单次会话接口，
+// 保留第一次成功的会话，并在收到 online 时立即释放激活码，后续只用设备身份。
+async fn run_registration(
+    url: &str,
+    invite: String,
+    root: PathBuf,
+    ctl: &Control,
+    changed: &Notify,
+    consent: Arc<Consent>,
+    log: &(dyn Fn(String) + Send + Sync),
+) {
+    use std::time::Duration;
+    let invite = Mutex::new(Some(zeroize::Zeroizing::new(invite)));
+    let report = |line: String| {
+        if line == "status:online" {
+            invite.lock().unwrap().take();
+        }
+        log(line);
+    };
+    let mut backoff = 1;
+    while !ctl.is_stopped() {
+        if ctl.is_paused() {
+            log("status:paused".into());
+            changed.notified().await;
+            continue;
+        }
+
+        log("status:connecting".into());
+        let code = invite.lock().unwrap().as_deref().cloned();
+        let result = tokio::select! {
+            result = c2ly_core::run_m2_logged(url, code, root.clone(), consent.clone(), &report) => result,
+            _ = async {
+                while !ctl.is_stopped() && !ctl.is_paused() {
+                    changed.notified().await;
+                }
+            } => continue,
+        };
+        let wait = match result {
+            Ok(n) => {
+                log(format!("status:offline|session ended (served {n}); reconnecting"));
+                backoff = 1;
+                1
+            }
+            Err(e) => {
+                log(format!("status:error|{e}"));
+                let wait = backoff;
+                backoff = (backoff * 2).min(10);
+                wait
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(wait), changed.notified()).await;
+    }
+    log("status:stopped".into());
+}
+
+async fn official_running() -> bool {
+    tauri::async_runtime::spawn_blocking(|| crate::kernel::running(&crate::kernel::kernel_id(None)))
+        .await
+        .unwrap_or(false)
+}
+
+/// 两边用同一个设备身份，同时连会互相顶。连着的时候官方被打开了（手动点开、开机自启），
+/// 这边让开，由页面问要不要再接管。
+async fn yield_to_official(app: AppHandle, generation: u64) {
+    let state = app.state::<Core>();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        if state.events.lock().unwrap().generation != generation
+            || state.lifecycle.lock().await.running.is_none()
+        {
+            return;
+        }
+        if official_running().await {
+            break;
+        }
+    }
+    let mut life = state.lifecycle.lock().await;
+    if state.events.lock().unwrap().generation != generation || life.running.is_none() {
+        return;
+    }
+    let _ = halt(&state, &mut life).await;
+    let mut events = state.events.lock().unwrap();
+    let event = events.event("c2ly-official", Value::Null);
+    events.latest.insert(event.name.clone(), event.clone());
+    let _ = app.emit("core-event", event);
 }
 
 #[tauri::command]
 pub async fn stop(state: State<'_, Core>) -> Result<(), String> {
     let mut life = state.lifecycle.lock().await;
+    halt(&state, &mut life).await
+}
+
+async fn halt(state: &Core, life: &mut Lifecycle) -> Result<(), String> {
     life.prepared = None;
     if let Some(run) = life.running.take() {
         run.ctl.stop();
+        run.wake.notify_one();
         let result = run.task.await;
         *state.consent.lock().unwrap() = None;
         state.events.lock().unwrap().pending.clear();
@@ -269,6 +384,7 @@ pub async fn is_running(state: State<'_, Core>) -> Result<bool, ()> {
 pub async fn network_back(state: State<'_, Core>) -> Result<(), ()> {
     if let Some(run) = &state.lifecycle.lock().await.running {
         run.ctl.nudge();
+        run.wake.notify_one();
     }
     Ok(())
 }
@@ -381,20 +497,45 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 #[tauri::command]
-pub fn core_prefs(state: State<Core>, patch: Option<serde_json::Map<String, Value>>) -> Value {
+pub fn core_prefs(
+    app: AppHandle,
+    state: State<Core>,
+    patch: Option<serde_json::Map<String, Value>>,
+) -> Result<Value, String> {
+    let path = settings::path(&app.config().identifier);
     let mut prefs = state.prefs.lock().unwrap();
+    let now = prefs.get_or_insert_with(|| settings::load(&path));
     if let Some(patch) = patch {
-        if !prefs.is_object() {
-            *prefs = json!({});
+        let mut next = now.clone();
+        let map = next.as_object_mut().unwrap();
+        map.extend(patch);
+        map.retain(|_, v| !v.is_null());
+        settings::clean(map);
+        if next != *now {
+            settings::store(&path, &next)?;
+            *now = next;
         }
-        prefs.as_object_mut().unwrap().extend(patch);
     }
-    prefs.clone()
+    Ok(now.clone())
+}
+/// 存代理：密码进系统钥匙串，返回写进设置的地址（不带密码）。
+#[tauri::command]
+pub async fn core_proxy(app: AppHandle, proxy: String) -> Result<String, String> {
+    let service = settings::proxy_service(&app.config().identifier);
+    tauri::async_runtime::spawn_blocking(move || settings::save_proxy(&service, &proxy))
+        .await
+        .map_err(|_| "代理没能存下来")?
+}
+/// 不同意隐私条款时退出；留在后台时也靠它真正退出。
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 #[tauri::command]
 pub async fn probe_link(state: State<'_, Core>) -> Result<(), ()> {
     if let Some(run) = &state.lifecycle.lock().await.running {
         run.ctl.probe();
+        run.wake.notify_one();
     }
     Ok(())
 }
@@ -402,6 +543,7 @@ pub async fn probe_link(state: State<'_, Core>) -> Result<(), ()> {
 pub async fn pause(state: State<'_, Core>) -> Result<(), ()> {
     if let Some(run) = &state.lifecycle.lock().await.running {
         run.ctl.pause();
+        run.wake.notify_one();
     }
     Ok(())
 }
@@ -409,6 +551,7 @@ pub async fn pause(state: State<'_, Core>) -> Result<(), ()> {
 pub async fn resume(state: State<'_, Core>) -> Result<(), ()> {
     if let Some(run) = &state.lifecycle.lock().await.running {
         run.ctl.resume();
+        run.wake.notify_one();
     }
     Ok(())
 }

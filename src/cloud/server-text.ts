@@ -1,0 +1,117 @@
+// 服务器的英文原话 → 中文。规则取自 c2lycloud/c2-cloud-client 162274b apps/desktop/ui/i18n.js 的 serverText（Apache-2.0，Copyright 2026 The C2 Cloud authors），
+// 只留中文；核心升版时对照那张表更新。纯函数，不引别的模块，单元测试直接加载。
+
+type Rule = [RegExp, (m: RegExpMatchArray) => string];
+
+/** UTC 的钟点 → 本机时间 */
+function utcClock(h: number, min: number, ampm: string) {
+  const d = new Date(), hh = (h % 12) + (/pm/i.test(ampm) ? 12 : 0);
+  d.setUTCHours(hh, min, 0, 0);
+  if (d.getTime() < Date.now() - 3600e3) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+}
+function ruleWhy(w: string) {
+  if (/safety rules/.test(w)) return "试图绕过安全规则";
+  if (/sexual/.test(w)) return "色情内容";
+  return "公司禁用词";
+}
+
+const RULES: Rule[] = [
+  [/renewing on the website is not open yet/, () => "服务器还没开放网站续费。"], // 官方的表里没有这句
+  [/^(\d+) conversations are already working/, (m) => `已有 ${m[1]} 个对话在运行（你的上限）；等一个结束或先停止它。`],
+  [/^the server is busy \(memory\)/, () => "服务器繁忙（内存不足），请稍后再试。"],
+  [/^the service is locked: (.*)$/s, (m) => `服务已锁定：${m[1]}`],
+  [/^paused: (.*)$/s, (m) => `已暂停：${m[1]}`],
+  [/^this device has used its 24 h budget/, () => "这台设备 24 小时预算已用完"],
+  [/^no such conversation/, () => "没有这个对话"],
+  [/^not connected to the server/, () => "没有连接到服务器"],
+  [/^stopped by the user$/, () => "已被你停止"],
+  [/^no Claude Code sign-in for this device/, () => "还没登录你的 Claude 账号：设置 → 账号 → 登录我的 Claude 账号，登录后点“重试”。"],
+  [/Not logged in/, () => "还没登录你的 Claude 账号：设置 → 账号 → 登录我的 Claude 账号，登录后点“重试”。"],
+  // 官方的表里这句排在后面，会先被下一条接走
+  [/this card key is not valid for this account(?: \((\d+) tries left\))?/, (m) => "这个卡密对当前账号无效。" + (m[1] ? `（还能试 ${m[1]} 次）` : "")],
+  [/this card key is not valid/, () => "激活码不对，请核对邮件里的 16 位激活码。"],
+  [/this card key was already used/, () => "这个激活码已经用过了。"],
+  [/was revoked by the administrator/, () => "这个激活码已被作废。"],
+  [/had to be used by (.*?) \(French time\)/, (m) => `这个激活码已过期（应在法国时间 ${m[1]} 前使用）。`],
+  [/renews an existing account/, () => "这个激活码是续费用的：请在已有的账号里输入（设置 → 订阅）。"],
+  [/no free seat right now/, () => "现在没有空位了，请稍后再试，或写信到 support@c2ly.com。"],
+  [/too many codes were refused from this network/, () => "这个网络试错的次数太多，请 10 分钟后再试。"],
+  [/this device belongs to no account|device is disabled/, () => "这台电脑已不在这个账号下（账号换到了别的电脑，或被停用）。需要的话用新的激活码或加入码重新加入。"],
+  [/has been blocked/, () => "这个账号已在另一台电脑上使用，这台被拦下了。请写信到 support@c2ly.com。"],
+  [/the device disconnected during this call/, () => "网络短暂中断，已自动恢复。"],
+  [/the administrator has paused your use of Claude until further notice/, () => "管理员已暂停你使用 Claude，恢复前不能发送新消息。"],
+  [/the administrator has paused your use of Claude until (.*)/, (m) => `管理员已暂停你使用 Claude，${m[1]} 恢复。`],
+  [/already sent; the administrator has been told/, () => "已经发过了，管理员已收到通知。"],
+  [/this button is no longer offered/, () => "这个按钮已经取消了。"],
+  [/this file is (\d+) MB; the largest that can be sent is (\d+) MB/, (m) => `这个文件有 ${m[1]} MB，最大只能发 ${m[2]} MB。`],
+  [/^there is no such file: (.*)$/s, (m) => `云端没有这个文件：${m[1]}（可能已被移动或删除）。`],
+  [/^there is no such folder: (.*)$/s, (m) => `云端没有这个文件夹：${m[1]}。`],
+  [/No space left on device/, () => "云端磁盘已满，文件没有写进去。请先删掉不需要的文件。"],
+  [/this conversation is working; it can move once it has finished/, () => "这个对话还在运行，等它结束后才能移走。"],
+  [/this conversation is still closing; try again in a moment/, () => "这个对话正在收尾，稍等一下再试。"],
+  [/is not on its way to your computer/, () => "这个对话没有在移动中（它又被使用了，或移动超时），它仍在服务器上。"],
+  [/changed during the move; it stays on the server|changed while it was being packed/, () => "移动过程中对话有了变化，它仍留在服务器上。"],
+  [/this conversation is in use again; it stays on the server/, () => "这个对话又在使用了，它仍留在服务器上。"],
+  [/too large to move \((\d+) MB\)/, (m) => `这个对话太大（${m[1]} MB），不能移走，它留在服务器上。`],
+  [/keeps too many files beside its record to move/, () => "这个对话附带的文件太多，不能移走，它留在服务器上。"],
+  [/did not leave this server for your computer/, () => "这个对话不是从这台服务器移到你电脑上的，不能送回。"],
+  [/this conversation is already on the server/, () => "这个对话已经在服务器上了。"],
+  [/is not the package the server made/, () => "这不是服务器当初发出的那份副本，服务器上什么都没有改动。"],
+  [/is not what the server sent/, () => "这台电脑上存下的内容和服务器发出的不一致，服务器上什么都没有删除。"],
+  [/conversations move to the computer on a server with cloud containers/, () => "这台服务器没有开启云端容器，对话不会移到电脑上。"],
+  [/^Claude did not accept this code: (.*) Open the new link and use the code it gives\.$/s, (m) => `Claude 没有接受这个授权码（${m[1]}）。已为你生成新的登录链接：请重新打开「打开登录页面」，用新页面给的授权码。`],
+  [/^no sign-in is waiting; start again/, () => "这次登录已经结束（授权码只能用一次）。已为你生成新的登录链接，请重新打开登录页面。"],
+  [/^Claude Code made a sign-in key, but the server could not read it/, () => "Claude 已经生成了登录密钥，但服务器没能读出来。请点「登录我的 Claude 账号」重新开始。"],
+  [/^the sign-in failed; start again|^the sign-in did not finish; start again/, () => "登录没有完成。请点「登录我的 Claude 账号」重新开始。"],
+  [/^the sign-in ended, but Claude Code does not say it is signed in/, () => "登录流程结束了，但 Claude Code 没有显示已登录。请重新开始。"],
+  [/^the sign-in ended without a token; start again/, () => "登录没有完成，也没有拿到登录密钥。请点「登录我的 Claude 账号」重新开始。"],
+  [/the file changed while it was being read/, () => "下载过程中文件被改动了，请重新下载。"],
+  [/a part arrived damaged/, () => "有一段数据传坏了，请重新下载。"],
+  [/too many downloads at once/, () => "同时下载的文件太多，等一个完成再试。"],
+  [/no free name in the Downloads folder/, () => "「下载」文件夹里同名文件太多，请先整理一下。"],
+  [/this is not a path of the work folder/, () => "这不是云端工作文件夹里的路径。"],
+  [/files are kept in cloud containers, which this server does not offer/, () => "这台服务器没有开启云端容器。"],
+  [/your cloud storage is full: (\d+) MB of (\d+) MB used/, (m) => `云端磁盘已满：已用 ${m[1]} MB / ${m[2]} MB。请先删掉不需要的文件。`],
+  [/(\d+) files are already on their way/, (m) => `已经有 ${m[1]} 个文件在上传，等一个传完再发。`],
+  [/send the file again|no answer from the server|not the size it was said to be/, () => "传输中断了，请重新发送这个文件。"],
+  [/files are sent to cloud containers, which this server does not offer/, () => "这台服务器没有开启云端容器，不能上传文件。"],
+  [/a folder cannot be sent; compress it first/, () => "文件夹不能直接发送，请先压缩成 zip。"],
+  [/this file was not dropped or chosen here/, () => "只能发送你拖进来或亲自选择的文件。"],
+  [/the subscription sign-in is managed by the administrator/, () => "订阅登录由管理员在后台管理。"],
+  [/the administrator has locked this for you/, () => "管理员已锁定这一项，你不能修改。"],
+  [/the administrator does not allow the model (\S+) for you \(allowed: (.*)\)/, (m) => `管理员不允许你使用 ${m[1]} 模型（可用：${m[2]}）。`],
+  [/the administrator allows you effort up to (\S+)/, (m) => `管理员允许你使用的最高思考强度是 ${m[1]}。`],
+  [/your 5-hour subscription use is at (\d+)% \(the limit here is (\d+)%\); it resets (.*)/, (m) => `5 小时额度已用 ${m[1]}%（上限 ${m[2]}%），${m[3]} 重置。`],
+  [/your weekly subscription use is at (\d+)% \(the limit here is (\d+)%\); it resets (.*)/, (m) => `本周额度已用 ${m[1]}%（上限 ${m[2]}%），${m[3]} 重置。`],
+  [/^(\d+) point\(s\) left; valid until (.*)$/, (m) => `月卡已到账，剩余 ${m[1]} 积分，有效期至 ${m[2]}。`],
+  [/^(\d+) point\(s\) left$/, (m) => `月卡已到账，剩余 ${m[1]} 积分。`],
+  [/your account expired on (.*) \(French time\)/, (m) => `账号已于 ${m[1]}（法国时间）到期。请在账号菜单 →「输入卡密」里续期，或联系管理员。`],
+  [/this account is online on another computer/, () => "这个账号正在另一台电脑上使用。要在这台电脑用，请手动点「连接」，另一台会被下线。"],
+  [/this account was signed in on another computer/, () => "这个账号在另一台电脑上登录了，这台已下线。"],
+  [/too many wrong card keys; try again after (.*) \(French time\)/, (m) => `卡密输错次数太多，请在 ${m[1]}（法国时间）之后再试。`],
+  [/this card key was already used/, () => "这个卡密已经用过了。"],
+  [/this card key was revoked/, () => "这个卡密已被管理员作废。"],
+  [/this card key had to be used by (.*) \(French time\)/, (m) => `这个卡密必须在 ${m[1]}（法国时间）前使用，已过期。请向管理员要一个新的。`],
+  [/a card key has 16 letters and digits/, () => "卡密是 16 位字母和数字，如 ABCD-EFGH-JKLM-NPQR。"],
+  [/this message was blocked: it breaks the company's usage rules \(([^)]*)\)\. (?:Warning (\d+) of (\d+)|Your use is now paused)/, (m) => {
+    const why = ruleWhy(m[1]);
+    return m[2]
+      ? `这条消息已被拦截：违反公司使用规则（${why}）。警告 ${m[2]}/${m[3]}：第 ${m[3]} 次将暂停你的使用。`
+      : `这条消息已被拦截：违反公司使用规则（${why}）。你的使用已暂停，请联系管理员。`;
+  }],
+  [/your weekly quota resets (.*) \(French time\); your account is paused/, (m) => `你的周额度 ${m[1]}（法国时间）重置，账号已暂停，需要管理员手动开启。`],
+  [/your use is paused for breaking the company's usage rules \(([^)]*)\)/, (m) => `你因违反公司使用规则（${ruleWhy(m[1])}）已被暂停使用，请联系管理员。`],
+  [/You've hit your (\d+)-hour limit · resets (\d{1,2})(?::(\d{2}))?\s*(am|pm) \(UTC\)/i, (m) => {
+    const at = utcClock(+m[2], +(m[3] || 0), m[4]);
+    return `Claude 订阅的 ${m[1]} 小时额度用完了，${at} 恢复。`;
+  }],
+  [/You've hit your weekly limit/i, () => "Claude 订阅的本周额度用完了，下周重置后才能继续。需要的话请联系管理员。"],
+  [/this invite expired on (\S+) without being used/, (m) => `这个邀请码 ${m[1]} 已过期（生成后 12 小时内要用）。请向管理员要一个新的。`],
+];
+
+/** 认得的翻成中文，不认得的原样返回 */
+export function translateServerText(msg: string): string {
+  for (const [re, f] of RULES) { const m = msg?.match(re); if (m) return f(m); }
+  return msg;
+}

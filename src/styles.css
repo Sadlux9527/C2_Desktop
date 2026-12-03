@@ -1849,3 +1849,21 @@ html.popout, html.popout body { background: var(--canvas); }
 .reset-name { font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reset-sub { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .vsx-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* 内置核心：隐私条款、激活码、手机扫码（原生 dialog）和连接、定时任务的设置 */
+dialog.core-dlg { position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 64px); color: var(--ink); overscroll-behavior: contain; }
+dialog.core-dlg:not([open]) { display: none; }
+dialog.core-dlg.wide { width: min(640px, calc(100% - 48px)); }
+dialog.core-dlg::backdrop { background: var(--scrim, rgb(0 0 0 / .4)); }
+.core-terms { flex: 1 1 auto; min-height: 120px; max-height: 55dvh; overflow: auto; overscroll-behavior: contain; user-select: text; }
+.core-terms p { margin: 0 0 10px; }
+.core-terms h3 { margin: 14px 0 4px; font: 500 13.5px/1.5 var(--font-ui); color: var(--ink); }
+.core-form { display: flex; flex-direction: column; gap: 12px; }
+.core-field { display: flex; flex-direction: column; gap: 5px; }
+.core-field > label { font-size: 13px; font-weight: 500; }
+.core-field [aria-invalid] { border-color: var(--bad); }
+.core-bad { font-size: 12px; line-height: 1.5; color: var(--bad); }
+.core-qr { align-self: center; width: 220px; height: 220px; padding: 10px; border-radius: var(--r-s); background: #fff; }
+.core-grow { flex: 1 1 140px; min-width: 0; }
+.set-input.core-num { min-width: 0; width: 96px; }
+.core-task { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 10px 12px; border: var(--hairline) solid var(--border-2); border-radius: var(--r-pop); background: var(--card); }
+.core-task-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
