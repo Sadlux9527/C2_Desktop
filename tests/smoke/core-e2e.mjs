@@ -124,6 +124,15 @@ async function screenshot(name, selector) {
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(join(shotDir, `${name}.png`), Buffer.from(png, 'base64'));
 }
+/** 失败时留下程序输出和截图，CI 上传 */
+async function keepFailure(name) {
+  const dir = process.env.C2DESK_E2E_OUT;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${name}-app.log`), logs);
+  const { png } = await js('return await app.native.snapshot({ maxWidth: 1200 })');
+  writeFileSync(join(dir, `${name}-failed.png`), Buffer.from(png, 'base64'));
+}
 const online = (ms) => until('在线', () => js('return app.useConn.getState().running && !app.useConn.getState().busy && app.useC2.getState().status === "online"'), ms);
 let child;
 const appEnv = { ...process.env };
@@ -527,6 +536,7 @@ try {
       failed++; console.log(`✖ ${name}\n${e.stack}`);
       console.log('界面：', await js('return app.text().slice(0, 1500)').catch((x) => x.message));
       console.log('状态：', await js('return JSON.stringify(app.useConn.getState())').catch((x) => x.message));
+      await keepFailure('core').catch((x) => console.log('没留下现场：', x.message));
       break; // 后面的接着前面的状态跑，没必要继续
     }
   }

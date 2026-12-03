@@ -5,12 +5,14 @@
 ## 离线复测
 
 ```sh
-pnpm typecheck
-node --experimental-strip-types --test tests/smoke/core-events.test.mjs tests/smoke/core-conn.test.mjs
-(cd src-tauri && cargo tree --locked --offline -d && cargo test --locked --offline --lib)
-C2DESK_SMOKE=1 pnpm tauri build --config src-tauri/tauri.core-test.conf.json --debug --no-bundle --target universal-apple-darwin -- --locked
-node tests/smoke/run-core.mjs src-tauri/target/universal-apple-darwin/debug/urd-desktop
-C2DESK_E2E_SHOTS="$PWD/tmp/core-stage23" node tests/smoke/core-e2e.mjs src-tauri/target/universal-apple-darwin/debug/urd-desktop
+pnpm verify   # 全部：类型检查、前端和 Rust 测试、构建 coretest、双窗口冒烟、端到端
+pnpm test     # 只要类型检查和前端测试
+```
+
+每步的输出和失败截图在 `tmp/verify/`。构建过一次以后，可以单独跑端到端的前几个场景：
+
+```sh
+C2DESK_E2E_SHOTS="$PWD/tmp/core-stage23" node tests/smoke/core-e2e.mjs src-tauri/target/debug/urd-desktop 换地址
 ```
 
 Rust 回环服务器使用内存中的合成身份，检查 WSS 指纹、代理拒绝、签名登录、收发和重连。首个任务要求写文件，核对授权拒绝后文件仍不存在。事件测试让快照和实时事件交错到达。原生冒烟页启动两个窗口，在主窗口刷新后检查权限快照及子窗口报到。Windows 可通过手动工作流 `smoke-windows` 的 `core-embed` 作业运行原生构建和双窗冒烟。

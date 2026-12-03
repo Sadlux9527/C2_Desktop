@@ -49,8 +49,14 @@ jobs:
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
+  # 测试不过就不打包
+  test:
     needs: check
+    if: needs.check.outputs.go == 'true'
+    uses: ./.github/workflows/test.yml
+
+  build:
+    needs: [check, test]
     if: needs.check.outputs.go == 'true'
     strategy:
       fail-fast: false
@@ -84,8 +90,6 @@ jobs:
           workspaces: src-tauri -> target
 
       - run: pnpm install --frozen-lockfile
-
-      - run: pnpm typecheck
 
       # 只有配了证书才把签名变量放进环境；空变量会让打包去导入一个空证书而失败
       - name: macOS 签名变量
