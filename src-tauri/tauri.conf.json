@@ -37,5 +37,11 @@
       "icons/icon.ico"
     ],
     "macOS": { "minimumSystemVersion": "12.0" }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYwQUNFQjA5MDczM0IzMDMKUldRRHN6TUhDZXVzOExadUNLUjFkd0FZUnhZYmlGd1pFYkhKUXpzc256ODlJV2ZPZmk1akczYjUK",
+      "endpoints": ["https://github.com/Sadlux9527/C2_Desktop/releases/latest/download/latest.json"]
+    }
   }
 }

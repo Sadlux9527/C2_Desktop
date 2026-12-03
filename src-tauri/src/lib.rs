@@ -33,6 +33,12 @@ async fn kernel_ctl(id: Option<String>, action: String, exe: Option<String>) -> 
     tauri::async_runtime::spawn_blocking(move || kernel::ctl(&id, &action, exe)).await.map_err(|e| e.to_string())?
 }
 
+/// 更新装好后重启自己（走正常退出，终端会收掉）。
+#[tauri::command]
+fn relaunch(app: AppHandle) {
+    app.request_restart();
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -53,7 +59,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![native, kernel_info, kernel_launch, kernel_ctl])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![native, kernel_info, kernel_launch, kernel_ctl, relaunch])
         .on_window_event(native::on_window_event)
         .build(ctx)
         .expect("启动失败")

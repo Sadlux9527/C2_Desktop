@@ -2,8 +2,9 @@
 import { WaitDots } from "./WaitDots";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isEmbedded } from "../bridge";
+import { isEmbedded, isShell } from "../bridge";
 import { mcpIsOn, mcpKey, sameMcp, type McpRuntimeState, type McpServerCfg } from "../mcp";
+import { AppVersionCtl } from "./AppUpdate";
 import { McpForm } from "./McpForm";
 import { cloudOn, useC2, type ConsentMode, type SettingsTab } from "../store";
 import {
@@ -127,6 +128,11 @@ function GeneralTab() {
       <SettingRow title="关闭窗口后保持运行" desc="关掉主窗口后继续保持与服务器的连接（点击程序坞图标可重开窗口）">
         <Switch on={prefs.keepRunning} onChange={(v) => setLocalPref("keepRunning", v)} label="关闭窗口后保持运行" />
       </SettingRow>
+      {isShell && (
+        <SettingRow title="C2 Desktop 版本" desc="有新版时会在对话上方提示，点了才安装。C2 Cloud 由它自己更新">
+          <AppVersionCtl />
+        </SettingRow>
+      )}
 
       <h3>通知、提示音与小螃蟹</h3>
       <SettingRow title="后台系统通知" desc="窗口在后台时，遇到审批、提问、计划或任务结束自动合并推送（自动关闭原窗口重复提醒）">

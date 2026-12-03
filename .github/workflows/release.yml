@@ -7,6 +7,9 @@
 #   APPLE_SIGNING_IDENTITY      证书名（钥匙串里显示的那个）
 # 签名身份固定，朋友授过的系统权限才不会随更新失效。不做公证（要付费开发者账号）。
 # Windows 首版不签：自签对 SmartScreen 基本没用，首次运行点「更多信息 → 仍要运行」。
+#
+# 自动更新：TAURI_SIGNING_PRIVATE_KEY 给更新包签名（公钥在 tauri.conf.json），连同 latest.json 传到 Release。
+# 草稿发布以后，装着的 C2 Desktop 才会提示更新。
 name: release
 
 on:
@@ -22,7 +25,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 已经发布的版本不重打：别人可能正在下载，换掉安装包会和 latest.json 里的签名对不上。
+  # 发布草稿时 GitHub 会新建标签，又触发一次，也在这里停下。
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.c.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(jq -r .version src-tauri/tauri.conf.json)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "::warning::$tag 已经发布，没有重新打包。要出新版先改版本号。"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.go == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +108,8 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: C2 Desktop v__VERSION__
@@ -92,4 +120,20 @@ jobs:
             需要先装好官方 C2 Cloud（0.1.47 以上），C2 Desktop 会自动连上它。
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          updaterJsonPreferNsis: true
+          args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
+
+  # 两个系统同时改 latest.json，可能互相盖掉一边；少了哪边，那边的人就收不到更新
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(jq -r .version src-tauri/tauri.conf.json)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
+          gh release download "$tag" -p latest.json
+          jq '.version, (.platforms | keys)' latest.json
+          jq -e '.platforms | has("darwin-aarch64") and has("darwin-x86_64") and has("windows-x86_64")' latest.json

@@ -17,6 +17,6 @@ export default defineConfig({
   build: {
     target: ["es2022", "safari16", "chrome105"],
     // C2DESK_SMOKE=1 时把冒烟页也打进去，用打包产物（tauri:// 协议）跑一遍
-    rollupOptions: process.env.C2DESK_SMOKE ? { input: { main: "index.html", smoke: "tests/smoke/index.html", link: "tests/smoke/link.html" } } : undefined,
+    rollupOptions: process.env.C2DESK_SMOKE ? { input: { main: "index.html", smoke: "tests/smoke/index.html", link: "tests/smoke/link.html", update: "tests/smoke/update.html" } } : undefined,
   },
 });

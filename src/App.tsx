@@ -12,6 +12,7 @@ import { Chat } from "./components/Chat";
 import { Composer } from "./components/Composer";
 import { Consents } from "./components/Consent";
 import { UpdateBar } from "./components/Update";
+import { AppUpdateBar } from "./components/AppUpdate";
 import { ConnBar } from "./components/ConnBar";
 import { DialogHost, hasOpenPopovers, subscribePopovers } from "./components/ui";
 
@@ -223,6 +224,7 @@ export default function App() {
         />
         <ConnBar />
         <UpdateBar />
+        <AppUpdateBar />
         {s.btwReturn && <Suspense fallback={null}><BtwReturnBar /></Suspense>}
         {s.error && <div className="connbar err" onClick={() => useC2.setState({ error: "" })}>{s.error}（点击关闭）</div>}
         <div className={"split-stage" + (s.splitSession ? " is-split" : "")} ref={stageRef}>

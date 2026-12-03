@@ -2,6 +2,8 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { applyTheme, loadTheme } from "./theme";
 import { announce } from "./native";
+import { watchAppUpdate } from "./app-update";
+import { isShell } from "./bridge";
 import { bootMark, warmHistoryDb } from "./history-cache";
 import { isPopout, popoutTab } from "./popout-link";
 import "katex/dist/katex.min.css";
@@ -33,4 +35,5 @@ if (isPopout) {
   void import("./preview-bus").then((m) => m.startPreviewBus());
   void import("./selfcheck").then((m) => m.startSelfCheckWatcher());
   void import("./kernels").then((m) => m.initKernels());
+  if (isShell) watchAppUpdate();
 }
