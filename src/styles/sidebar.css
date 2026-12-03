@@ -3,7 +3,7 @@
 .side { position: relative; flex: none; display: flex; flex-direction: column; background: var(--sidebar); border-right: 0.5px solid var(--border-2); min-width: 200px; }
 .side-top { padding: 12px 8px 4px; display: flex; flex-direction: column; gap: 2px; }
 .brand { display: flex; align-items: center; gap: 5px; padding: 2px 8px 8px; }
-.brand-mark { flex: none; display: block; width: 18px; height: 18px; background: url("/urd.svg") center / contain no-repeat; }
+.brand-mark { flex: none; display: block; width: 18px; height: 18px; background: url("/urd-small.svg") center / contain no-repeat; }
 .brand-custom-img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; flex: none; }
 .brand-custom-name { font-family: var(--font-brand); font-size: 16px; font-weight: 600; line-height: 18px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
