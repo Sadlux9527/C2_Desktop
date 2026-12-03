@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { control, isCoreMode, isEmbedded, transport } from "../bridge";
 import { ask, choose, tell } from "../components/ui";
-import { loadOwnMcp, mcpForKernel, mergeMcp, prepareMcp } from "../mcp";
+import { loadOwnMcp, mcpForKernel, coreMcp, prepareMcp } from "../mcp";
 import { LOST_WHY, onEndpoint, onStatus, type ConnRec } from "./conn-state";
 import { importFromOfficial, officialInfo, openOfficial, quitOfficial } from "./import";
 import { altOf, isCardKey, parseKey } from "./invite";
@@ -75,7 +75,7 @@ async function pushLocal() {
   await invoke("set_keep_running", { on: !!p.keepRunning });
   await invoke("set_hooks", { on: !!p.hooks });
   await loadOwnMcp().catch((e) => { void tell({ title: "MCP 设置未载入", body: msg(e) }); });
-  const list = mergeMcp([]);
+  const list = coreMcp();
   await prepareMcp(list).catch((e) => console.warn("[core] MCP 脚本", e));
   await invoke("set_mcp", { servers: mcpForKernel(list) }).catch((e) => console.warn("[core] set_mcp", e));
 }
@@ -111,7 +111,7 @@ async function takeOver(sure: boolean, first = !conns().length): Promise<boolean
   if (!(await officialInfo()).running) { set({ official: false }); return true; }
   set({ official: true });
   if (!sure && !(await ask({
-    title: "退出官方 C2 Cloud，由 C2 Desktop 接管？",
+    title: "退出官方 C2 Cloud，由 Foldlane 接管？",
     body: (first ? "会先把官方里的账号、权限、文件夹、MCP、定时任务等设置导入过来，再让它退出。\n" : "")
       + "两边用的是同一个设备身份，只能有一个连着。官方里正在运行的命令会中断。",
     ok: first ? "导入并接管" : "接管", cancel: "先不接管",
@@ -131,7 +131,7 @@ async function takeOver(sure: boolean, first = !conns().length): Promise<boolean
 
 const importedNote = () => void tell({
   title: "官方里的设置已导入",
-  body: "以后的改动存在 C2 Desktop 里，不会写回官方 C2 Cloud。\n\n要卸载官方程序的话，Windows 的卸载界面里千万别勾「删除应用数据」：登录身份和存在本机的对话是两边共用的，删了就没了。",
+  body: "以后的改动存在 Foldlane 里，不会写回官方 C2 Cloud。\n\n要卸载官方程序的话，Windows 的卸载界面里千万别勾「删除应用数据」：登录身份和存在本机的对话是两边共用的，删了就没了。",
   ok: "知道了",
 });
 
@@ -302,7 +302,7 @@ async function firstTime() {
   if (k.found && !code) {
     const what = await choose({
       title: "这台电脑上用过官方 C2 Cloud",
-      body: "可以打开它，把账号和设置导入过来，不用重新激活；导入后它会退出，由 C2 Desktop 连接。",
+      body: "可以打开它，把账号和设置导入过来，不用重新激活；导入后它会退出，由 Foldlane 连接。",
       ok: "打开官方并导入", extra: "输入激活码", cancel: "以后再说",
     });
     if (what === "cancel") return;

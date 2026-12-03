@@ -1,4 +1,4 @@
-//! 内置模式的设置文件：C2 Desktop 数据目录下的 core-prefs.json，仅本人可读，这份说了算。
+//! 内置模式的设置文件：Foldlane 数据目录下的 core-prefs.json，仅本人可读，这份说了算。
 //! 激活码从不进这里；代理密码单独存系统钥匙串，文件里只留不带密码的地址。
 use serde_json::{json, Map, Value};
 use std::{
@@ -10,10 +10,10 @@ use zeroize::Zeroizing;
 /// 官方早先的版本会把用过的激活码留在连接里，导入和保存都剔掉。
 const CODES: [&str; 4] = ["invite", "inviteText", "pending", "invites"];
 
-/// 测试副本（com.c2desktop.app.coretest）和正式版共用数据目录，文件名分开。
+/// 测试副本（io.foldlane.desktop.coretest）和正式版共用数据目录，文件名分开。
 pub fn path(identifier: &str) -> PathBuf {
     let name = match identifier {
-        "com.c2desktop.app" => "core-prefs.json".into(),
+        "io.foldlane.desktop" => "core-prefs.json".into(),
         other => format!("core-prefs.{other}.json"),
     };
     crate::native::data_dir().join(name)
@@ -49,7 +49,8 @@ fn vault(service: &str, proxy: &str) -> keyring::Result<Box<keyring::credential:
 }
 
 pub fn proxy_service(identifier: &str) -> String {
-    format!("{identifier}.proxy")
+    // 沿用正式版钥匙串服务名，让已有的代理密码在改名后仍可用。
+    if identifier == "io.foldlane.desktop" { "com.c2desktop.app.proxy".into() } else { format!("{identifier}.proxy") }
 }
 
 /// 存代理：密码进钥匙串，返回可以写进设置文件的地址。

@@ -236,7 +236,7 @@ if (typeof window !== "undefined") {
 }
 
 /** 统一上报需要关注的事件：前台/后台按档位播提示音，后台经 200ms 合并窗口发系统通知。 */
-export function reportAttention(event: AttentionEvent, body: string, title = "Claude") {
+export function reportAttention(event: AttentionEvent, body: string, title = "Foldlane") {
   const p = currentPrefs;
   syncParentNotifyDedup(p);
 
@@ -265,7 +265,7 @@ export function sendTestNotification() {
   syncParentNotifyDedup(currentPrefs);
   playCue("done", currentPrefs.soundLevel === "off" ? "medium" : currentPrefs.soundLevel, true);
   return transport.invoke("notify", {
-    title: "Claude",
+    title: "Foldlane",
     body: "这是一条测试通知：后台任务完成或需要批准时会收到类似提醒。",
     sound: currentPrefs.soundLevel === "off",
   }).catch(() => {});

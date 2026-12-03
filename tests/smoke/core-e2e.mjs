@@ -155,7 +155,7 @@ function leaks(home, secrets) {
   return bad;
 }
 const dataFile = (home, name) => join(home, 'Library/Application Support/C2Refresh', name);
-const corePrefs = (home) => JSON.parse(readFileSync(dataFile(home, 'core-prefs.com.c2desktop.app.coretest.json'), 'utf8'));
+const corePrefs = (home) => JSON.parse(readFileSync(dataFile(home, 'core-prefs.io.foldlane.desktop.coretest.json'), 'utf8'));
 
 // ---- 场景 ----
 const tests = [];
@@ -319,9 +319,9 @@ test('官方被打开就让开；拒绝接管不抢；同意后等它退出再�
   await delay(4000);
   assert.equal(C.hellos.length, n, '让开后还在连');
   assert.equal(o.exitCode ?? o.signalCode, null, '不该动官方');
-  // 官方先开着，再开 C2 Desktop：先问
+  // 官方先开着，再开 Foldlane：先问
   await shut(); await open(home1);
-  await dialog(/由 C2 Desktop 接管/); await click('先不接管');
+  await dialog(/由 Foldlane 接管/); await click('先不接管');
   await sees(/官方 C2 Cloud 开着/); await delay(4000);
   assert.equal(C.hellos.length, n, '拒绝后还在连');
   assert.equal(o.exitCode ?? o.signalCode, null);
@@ -429,7 +429,7 @@ test('定时任务：到点发一次，刷新后不重复', async () => {
   await js('app.useC2.getState().closeSettings()');
 });
 
-test('从官方导入：先导入再请它退出，设置逐项一致，删过的 MCP 不复活，激活码不带过来', async () => {
+test('从官方导入：先导入再请它退出，设置逐项一致，MCP 以官方为准，激活码不带过来', async () => {
   await shut();
   const exact = {
     consent: 'exec', denyAsk: true, writesInFolder: true, net: false, hooks: true, askFirst: true, place: 'cloud', filesPlace: 'pc',
@@ -456,7 +456,7 @@ test('从官方导入：先导入再请它退出，设置逐项一致，删过�
   const p = corePrefs(home2);
   for (const k of Object.keys(exact)) assert.deepEqual(p[k], exact[k], k);
   assert.deepEqual([p.active, p.connections[0].profile, p.folders, p.me], ['c2', 'old', ['/tmp'], { c2: 'me-B' }]);
-  assert.deepEqual((await js('return app.useC2.getState().prefs.mcp.map((m) => m.name)')).sort(), ['keep', 'mine']);
+  assert.deepEqual((await js('return app.useC2.getState().prefs.mcp.map((m) => m.name)')).sort(), ['dropped', 'keep']);
   assert.deepEqual(leaks(home2, ['IMPORT-SECRET', 'IMPORTED-MCP-SECRET', 'LEGACY-MCP-SECRET']), []);
   const mcpFile = JSON.parse(readFileSync(dataFile(home2, 'mcp.json'), 'utf8'));
   assert.equal(typeof mcpFile.sealedV1, 'string');
@@ -466,7 +466,7 @@ test('从官方导入：先导入再请它退出，设置逐项一致，删过�
   await until('加密的 MCP 配置已读回', async () => {
     const mcp = await js('return app.useC2.getState().prefs.mcp');
     return mcp.some((m) => m.name === 'keep' && m.env.TOKEN === 'IMPORTED-MCP-SECRET') &&
-      mcp.some((m) => m.name === 'mine' && m.env.TOKEN === 'LEGACY-MCP-SECRET');
+      mcp.some((m) => m.name === 'dropped') && !mcp.some((m) => m.name === 'mine');
   });
 });
 

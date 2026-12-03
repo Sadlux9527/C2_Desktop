@@ -24,7 +24,7 @@ export function SidebarRail({
   const curFolder = useC2(folderOf);
   const { newChat, openSearch, setShortcutsOpen, openSettings, pickWorkspace } = useC2.getState();
   const brandTheme = useTheme();
-  const brandMode = brandTheme.brandMode || "claude";
+  const brandMode = brandTheme.brandMode || "default";
 
   return (
     <aside className="side-rail" aria-label="收起的侧栏快捷轨">

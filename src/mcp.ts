@@ -1,8 +1,5 @@
-// 本机 MCP 服务器的列表：内核（官方 C2）只管启动和重试，列表由这边存。
-// 官方窗口每次加载都拿它自己存的那份盖掉内核的列表，而这边写不进它那份，所以另存一份 mcp.json，连上后再推给内核。
-// Tauri 壳用系统凭据库保管密钥，本地 MCP 配置加密保存。
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import * as native from "./native";
+// 内置核心的 MCP 配置加密保存在本机。桥接模式直接使用官方窗口的列表。
+import { invoke } from "@tauri-apps/api/core";
 import { ensureScripts } from "./scripts";
 
 /** 官方用 off: true 表示停用（app.js mcpOn）。enabled 是早先新界面写错的字段，读的时候折算成 off。 */
@@ -37,49 +34,20 @@ export const mcpForKernel = (list: McpServerCfg[]) =>
   list.filter(mcpIsOn).map(({ name, command, url, env }) => ({ name, ...(command ? { command } : {}), ...(url ? { url } : {}), ...(env ? { env } : {}) }));
 
 // ---- mcp.json ----
-const FILE = "mcp.json";
-/** gone：在这边删掉、但官方窗口那份里可能还有的 */
-interface Own { servers: McpServerCfg[]; gone: string[] }
-let own: Own | null = null;
-let ownP: Promise<void> | null = null;
+let servers: McpServerCfg[] = [];
+let loaded: Promise<void> | null = null;
 
-/** 读一次，之后以内存里的为准。 */
+export const coreMcp = () => servers;
 export function loadOwnMcp(): Promise<void> {
-  return (ownP ??= (async () => {
-    const h = await native.hello();
-    if (!h) return;
-    const v: Own | null = isTauri()
-      ? await invoke("mcp_prefs")
-      : await native.stat(`${h.dataDir}/${FILE}`).then((st) => st.exists ? native.readText(st.path).then(JSON.parse) : null);
-    if (!v) return;
-    own ??= { servers: (v.servers || []).filter((m: any) => typeof m?.name === "string").map(normalizeMcp), gone: v.gone || [] };
-  })().catch((e) => { ownP = null; throw e; }));
+  return loaded ??= invoke<{ servers: McpServerCfg[] } | null>("mcp_prefs").then((v) => {
+    servers = (v?.servers || []).filter((m) => typeof m?.name === "string").map(normalizeMcp);
+  }).catch((e) => { loaded = null; throw e; });
 }
 
-export const hasOwnMcp = () => !!own;
-
-/** 这边存的 + 官方窗口里另外加的 */
-export function mergeMcp(official: McpServerCfg[]): McpServerCfg[] {
-  if (!own) return official;
-  const { servers, gone } = own;
-  return [...servers, ...official.filter((m) => !servers.some((x) => sameMcp(x.name, m.name)) && !gone.some((g) => sameMcp(g, m.name)))];
-}
-
-/** 内核里的和这边的对不上：该开的没有，或者关掉、删掉的又回来了。官方窗口里新加的不算。 */
-export function mcpDrifted(list: McpServerCfg[], have: McpRuntimeState[]): boolean {
-  if (!own) return false;
-  const inKernel = (name: string) => have.some((x) => x.name === mcpKey(name));
-  return list.some((m) => (m.command || m.url) && mcpKey(m.name) && mcpIsOn(m) !== inKernel(m.name)) || own.gone.some(inKernel);
-}
-
-export async function saveOwnMcp(next: McpServerCfg[], prev: McpServerCfg[]): Promise<void> {
-  if (!(await native.available())) return;
+export async function saveOwnMcp(next: McpServerCfg[]): Promise<void> {
   await loadOwnMcp();
-  const gone = [...new Set([...(own?.gone || []), ...prev.map((m) => m.name)])].filter((g) => !next.some((m) => sameMcp(m.name, g)));
-  const config = { servers: next, gone };
-  if (isTauri()) await invoke("mcp_prefs", { next: config });
-  else await native.writeData(FILE, JSON.stringify(config, null, 2));
-  own = config;
+  await invoke("mcp_prefs", { next: { servers: next } });
+  servers = next;
 }
 
 /** 列表里用到的自带脚本先写好（新装的电脑、脚本随版本更新） */

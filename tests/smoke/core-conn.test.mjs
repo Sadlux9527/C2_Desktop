@@ -112,7 +112,7 @@ test('连不上的原因是中文', () => {
   assert.equal(whyText(''), '');
 });
 
-test('从官方导入：逐项带过来，激活码剔掉，这边改过的保留', () => {
+test('从官方导入：逐项带过来，激活码剔掉，使用官方值', () => {
   const official = {
     active: 'c2', connected: true, autoConnect: false, wait: 30, proxy: ' http://u:PW@h:1 ',
     connections: [
@@ -128,7 +128,7 @@ test('从官方导入：逐项带过来，激活码剔掉，这边改过的保�
     schedules: [{ id: 's1', n: '日报', v: '写日报', folder: '/a', at: '09:30', days: 'weekdays', on: true, last: '2026-12-02' }],
     mcp: [{ name: 'one', command: 'x' }],
   };
-  const { prefs, proxy, mcp } = importOfficial(official, {}, ['/mine']);
+  const { prefs, proxy, mcp } = importOfficial(official);
   assert.ok(!/SECRET|PW/.test(JSON.stringify(prefs)));
   assert.equal(proxy, 'http://u:PW@h:1');
   assert.deepEqual(mcp, official.mcp);
@@ -138,11 +138,8 @@ test('从官方导入：逐项带过来，激活码剔掉，这边改过的保�
   }
   assert.equal(prefs.backupKeep, 30);
   assert.deepEqual(prefs.me, { c2: 'me2' });
-  assert.deepEqual(prefs.folders, ['/mine', '/a', '/b', '/w']);
+  assert.deepEqual(prefs.folders, ['/a', '/b', '/w']);
   assert.deepEqual(prefs.connections.map((c) => [c.id, c.profile, c.joined]), [['c1', '', true], ['c2', 'p2', true], ['c3', 'old', true]]);
-  // 这边把权限改成了全确认，官方还是旧值：以这边为准；官方后来又改过的，以官方为准
-  assert.equal(importOfficial(official, { consent: { was: 'exec', now: 'all' } }).prefs.consent, 'all');
-  assert.equal(importOfficial(official, { consent: { was: 'skip', now: 'all' } }).prefs.consent, 'exec');
 });
 
 test('定时任务：到点两小时内跑一次，工作日、关掉的、今天跑过的不跑', () => {

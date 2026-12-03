@@ -1,6 +1,6 @@
-// 第一次用内置核心时，从正在运行的官方 C2 Cloud 读一次它存的设置，搬到 C2 Desktop 自己这份里。
+// 第一次用内置核心时，从正在运行的官方 C2 Cloud 读一次它存的设置，搬到 Foldlane 自己这份里。
 import { invoke } from "@tauri-apps/api/core";
-import { hasOwnMcp, loadOwnMcp, mergeMcp, normalizeMcp, saveOwnMcp, type McpServerCfg } from "../mcp";
+import { normalizeMcp, saveOwnMcp, type McpServerCfg } from "../mcp";
 import { importOfficial } from "./official";
 import { writeCorePrefs } from "./transport";
 
@@ -42,12 +42,10 @@ export async function importFromOfficial(wait = 0): Promise<void> {
     try { official = await readOfficial(); break; }
     catch (e) { if (Date.now() >= until) throw e; await new Promise((r) => setTimeout(r, 1500)); }
   }
-  const ui = JSON.parse(localStorage.getItem("c2-refresh") || "{}");
-  const { prefs, proxy, mcp } = importOfficial(official, ui.own, Array.isArray(ui.added) ? ui.added : []);
+  const { prefs, proxy, mcp } = importOfficial(official);
   if (!prefs.active) throw new Error("官方 C2 Cloud 里还没有账号");
   // 密码进系统钥匙串，设置里只留地址
   if (proxy) prefs.proxy = await invoke<string>("core_proxy", { proxy });
-  await loadOwnMcp();
-  if (mcp.length || hasOwnMcp()) await saveOwnMcp(mergeMcp((mcp as McpServerCfg[]).map(normalizeMcp)), []);
+  await saveOwnMcp((mcp as McpServerCfg[]).map(normalizeMcp));
   await writeCorePrefs({ ...prefs, importedAt: new Date().toISOString() });
 }

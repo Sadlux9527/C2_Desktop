@@ -325,7 +325,7 @@ async fn run_registration(
 }
 
 async fn official_running() -> bool {
-    tauri::async_runtime::spawn_blocking(|| crate::kernel::running(&crate::kernel::kernel_id(None)))
+    tauri::async_runtime::spawn_blocking(|| crate::kernel::running(&crate::kernel::kernel_id()))
         .await
         .unwrap_or(false)
 }

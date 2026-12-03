@@ -26,7 +26,7 @@ export type Motion = "system" | "reduced" | "always";
 export type UiFont = "default" | "system" | "inter";
 export type ProseFont = "serif" | "serif-song" | "sans" | "system";
 export type CodeFont = "anthropic" | "jetbrains" | "system";
-export type BrandMode = "claude" | "hidden" | "custom";
+export type BrandMode = "default" | "hidden" | "custom";
 
 export interface CustomColors {
   accent?: string;
@@ -46,7 +46,7 @@ export interface Theme {
   proseFont: ProseFont;
   codeFont: CodeFont;
   custom: CustomColors;
-  /** 品牌栏：默认 Claude、隐藏、或自定义名称与图标（DSH brand） */
+  /** 品牌栏：默认 Foldlane、隐藏、或自定义名称与图标（DSH brand） */
   brandMode?: BrandMode;
   brandName?: string;
   brandIcon?: string;
@@ -95,6 +95,7 @@ export function loadTheme(): Theme {
     const raw = JSON.parse(localStorage.getItem(KEY) || "{}");
     // 剔除已下架的壁纸大字段，避免旧配置中的 base64 data URL 反复序列化占用配额
     const { wallpaper: _w, wallpaperOpacity: _wo, wallpaperBlur: _wb, ...rest } = raw || {};
+    if (rest.brandMode === "claude") rest.brandMode = "default";
     return { ...DEFAULT, ...rest, custom: { ...(rest.custom || {}) } };
   } catch {
     return { ...DEFAULT, custom: {} };
@@ -179,7 +180,7 @@ export function applyTheme(t: Theme, withFlip = false, persist = true) {
   setOrDel("--link", c.link);
 
   // 品牌（DSH brand）
-  root.dataset.brand = t.brandMode || "claude";
+  root.dataset.brand = t.brandMode || "default";
   delete root.dataset.wallpaper;
   root.style.removeProperty("--c2-wallpaper");
   root.style.removeProperty("--c2-wallpaper-opacity");

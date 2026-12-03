@@ -23,7 +23,7 @@ class BootErrorBoundary extends Component<{ children: ReactNode }, { error: Erro
     const detail = `${this.state.error.stack || this.state.error.message}\n\nUA: ${navigator.userAgent}`;
     return (
       <div style={{ padding: "48px 32px", fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif", color: "#1c1917", lineHeight: 1.6, maxWidth: 720, margin: "0 auto" }}>
-        <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>C2 Desktop 界面渲染出错</h2>
+        <h2 style={{ margin: "0 0 12px", fontSize: 18 }}>Foldlane 界面渲染出错</h2>
         <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", background: "#f5f5f4", padding: 12, borderRadius: 8, fontSize: 12, overflow: "auto" }}>{detail}</pre>
         <button type="button" onClick={() => location.reload()} style={{ marginTop: 12, padding: "6px 14px", borderRadius: 6, border: "1px solid #d6d3d1", background: "#fff", cursor: "pointer" }}>重新加载</button>
       </div>
@@ -54,7 +54,6 @@ if (isPopout) {
   void import("./terminal").then((m) => m.initTerminals());
   void import("./preview-bus").then((m) => m.startPreviewBus());
   void import("./selfcheck").then((m) => m.startSelfCheckWatcher());
-  void import("./kernels").then((m) => m.initKernels());
   // 内置核心：同意隐私条款之后才联网，查更新也等到那时
   if (ownsCore) { startAuto(); void initCore(watchAppUpdate); }
   else if (isShell) watchAppUpdate();

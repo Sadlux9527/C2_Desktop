@@ -372,21 +372,16 @@ const popoutTransport: C2Transport = {
 // 壳里的实现：直接连官方内核的 bridge（协议见官方仓 apps/desktop/src-tauri/src/bridge.rs）。
 //   连上先发 {t:"hello",token}，回 {t:"hello",version,state:[{name,payload}]}；之后 {t:"invoke",id,cmd,args} / {t:"reply"} / {t:"event"}。
 //   bridge.json 由 Rust 读（kernel_info），token 只在内存里。每次重连重新读，官方重启后端口和 token 都会变。
-//   官方没在跑就拉起一次（kernel_launch）；连上后把官方设成后台模式（窗口不显示、不占 Dock）。
+//   官方没在跑就拉起一次（kernel_launch）；保持官方窗口自己的显示与后台设置。
 // ---------------------------------------------------------------------------
 
 let shellPrefs: any = null;
-const KERNEL_KEY = "c2desk-kernel"; // 测试时可指到别的内核副本，比如 com.c2ly.cloud.bgtest
-const BG_KEY = "c2desk-bg"; // "0" = 不把官方设成后台模式
-
-export const kernelId = (): string | undefined => { try { return localStorage.getItem(KERNEL_KEY) || undefined; } catch { return undefined; } };
-
 interface KernelInfo { id: string; found: boolean; alive: boolean; port?: number; token?: string; pid?: number; version?: string }
 
 /** 官方的 __setPrefs：写进它窗口里的 prefs 并立刻生效。0.1.47 还没有这个命令，会失败。 */
 async function writeShellPrefs(patch: Record<string, unknown>): Promise<boolean> {
   try { await shellTransport.invoke("__setPrefs", { prefs: patch }, 10000); }
-  catch (e) { console.warn("[bridge] __setPrefs", e); return false; }
+  catch { return false; }
   shellPrefs = { ...(shellPrefs || {}), ...JSON.parse(JSON.stringify(patch)) };
   return true;
 }
@@ -405,10 +400,7 @@ function createShellTransport(): C2Transport {
   let launchTried = false;
   let launchErr = "";
   let probeTimer = 0;
-  let kernelPid = 0;
-  let hiddenPid = 0;
-  let hideWanted = false;
-  let online = false;
+
 
   const setSt = (s: ConnState, detail?: string) => { st = s; sConn.forEach((f) => f(s, detail)); };
   const emitS = (name: string, payload: unknown) => {
@@ -438,7 +430,7 @@ function createShellTransport(): C2Transport {
     try {
       await send("__version", {}, 8000, true);
       clearInterval(probeTimer); probeTimer = 0;
-      if (st !== "ready") { setSt("ready"); void afterReady(); }
+      if (st !== "ready") setSt("ready");
     } catch (e) {
       if (WINDOW_CLOSED.test(String((e as Error)?.message))) {
         if (st !== "window_closed") setSt("window_closed", String((e as Error).message));
@@ -447,39 +439,16 @@ function createShellTransport(): C2Transport {
     }
   };
 
-  /** 收起官方窗口：等它登录在线了再收（第一次用要在它窗口里同意条款、登录），同一个官方进程只收一次，之后用户自己叫出来的不再动。 */
-  const hideKernel = () => {
-    if (!hideWanted || !online || !kernelPid || hiddenPid === kernelPid) return;
-    hiddenPid = kernelPid;
-    tauriInvoke("kernel_ctl", { id: kernelId(), action: "hide" }).catch((e) => console.warn("[bridge] hide", e));
-  };
-  const noteStatus = (name: string, payload: unknown) => {
-    if (name !== "c2ly-status") return;
-    online = String(payload || "").split("|")[0] === "online";
-    hideKernel();
-  };
-
-  const afterReady = async () => {
-    let bg = true;
-    try { bg = localStorage.getItem(BG_KEY) !== "0"; } catch { /* */ }
-    // 官方没合进后台模式时这个命令不存在，改由壳把它的窗口收起来
-    send("set_background_mode", { on: bg }, 5000, true).catch(() => { hideWanted = bg; hideKernel(); });
-    try {
-      const v = await send<Record<string, string>>("__prefs", {}, 10000, true);
-      shellPrefs = JSON.parse(v["c2ly-prefs"] || "{}");
-    } catch { /* */ }
-  };
-
   async function connect() {
     if (sock) return;
     let k: KernelInfo;
-    try { k = await tauriInvoke<KernelInfo>("kernel_info", { id: kernelId() }); }
+    try { k = await tauriInvoke<KernelInfo>("kernel_info"); }
     catch (e) { setSt("c2_not_running", String(e)); later(3000); return; }
     if (!k.found || !k.alive || !k.port) {
       if (!launchTried) {
         launchTried = true;
         setSt("restarting", "正在打开 C2 Cloud…");
-        try { await tauriInvoke("kernel_launch", { id: kernelId() }); launchErr = ""; }
+        try { await tauriInvoke("kernel_launch"); launchErr = ""; }
         catch (e) { launchErr = String(e); setSt("c2_not_running", launchErr); later(3000); return; }
         later(1000);
         return;
@@ -491,8 +460,6 @@ function createShellTransport(): C2Transport {
     if (st !== "restarting" && st !== "switching") setSt("connecting");
     const ws = new WebSocket(`ws://127.0.0.1:${k.port}/`);
     sock = ws;
-    kernelPid = k.pid || 0;
-    hideWanted = online = false;
     let helloed = false;
     ws.onopen = () => ws.send(JSON.stringify({ t: "hello", token: k.token }));
     ws.onmessage = (e) => {
@@ -504,12 +471,12 @@ function createShellTransport(): C2Transport {
         launchErr = "";
         sInfoV = { version: String(m.version || k.version || ""), tested: true };
         sInfo.forEach((f) => f(sInfoV!));
-        for (const x of Array.isArray(m.state) ? m.state : []) { const p = parsePayload(x.payload); emitS(x.name, p); noteStatus(x.name, p); }
+        for (const x of Array.isArray(m.state) ? m.state : []) { const p = parsePayload(x.payload); emitS(x.name, p); }
         void probe();
         startProbe(1500);
         return;
       }
-      if (m.t === "event") { const p = parsePayload(m.payload); emitS(m.name, p); noteStatus(m.name, p); return; }
+      if (m.t === "event") { const p = parsePayload(m.payload); emitS(m.name, p); return; }
       if (m.t === "reply") {
         const p = sPending.get(m.id);
         if (!p) return;
@@ -546,6 +513,10 @@ function createShellTransport(): C2Transport {
     invoke<T = unknown>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 60000): Promise<T> {
       // 打开链接不必经官方窗口，壳自己开
       if (cmd === "open_url") return tauriInvoke<T>("plugin:opener|open_url", { url: args.url });
+      if (cmd === "__prefs") return send<Record<string, string>>(cmd, args, timeoutMs).then((v) => {
+        shellPrefs = JSON.parse(v["c2ly-prefs"] || "{}");
+        return v as T;
+      });
       return send<T>(cmd, args, timeoutMs);
     },
     on(name: string, h: Handler) {
@@ -568,7 +539,7 @@ export async function kernelCtl(action: "open" | "window" | "restart"): Promise<
   if (action === "window" && shellTransport.state() === "ready") {
     try { await shellTransport.invoke("show_window", {}, 5000); return; } catch { /* 没合进后台模式的官方没有这个命令，退到再启动一次 */ }
   }
-  await tauriInvoke("kernel_ctl", { id: kernelId(), action });
+  await tauriInvoke("kernel_ctl", { action });
 }
 
 /** 经本地转发服务 /c2 的实现（token 留在服务里）。 */

@@ -62,7 +62,7 @@ export async function runSchedule(task: Schedule) {
     await saveSchedules(schedules().map((x) => (x.id === task.id ? { ...x, last: dayKey(new Date()) } : x)));
     st().newChat();
     if (task.folder) st().setPick({ folder: task.folder });
-    if (getAttentionPrefs().notifyEnabled && !document.hasFocus()) transport.invoke("notify", { title: "C2 Desktop", body: `定时任务“${task.n}”已开始`, sound: false }).catch(() => {});
+    if (getAttentionPrefs().notifyEnabled && !document.hasFocus()) transport.invoke("notify", { title: "Foldlane", body: `定时任务“${task.n}”已开始`, sound: false }).catch(() => {});
     await st().send(task.v, [], null);
   } catch (e) {
     st().localNote(`定时任务“${task.n}”没有发出：${e instanceof Error ? e.message : e}`, "err");

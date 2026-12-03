@@ -32,7 +32,7 @@ export async function initWinChrome(): Promise<void> {
   const h = await hello();
   if (!h || h.win !== 0 || !(await has("win.chrome"))) return;
   try {
-    const r = await call<{ lights: Rect; fullscreen: boolean }>("win.chrome", { hide: true, lightsY: LIGHTS_CY, title: "Claude", appName: "Claude" }, 5000);
+    const r = await call<{ lights: Rect; fullscreen: boolean }>("win.chrome", { hide: true, lightsY: LIGHTS_CY, title: "Foldlane", appName: "Foldlane" }, 5000);
     apply(r.lights, r.fullscreen);
   } catch (e) {
     console.warn("[winchrome]", e);

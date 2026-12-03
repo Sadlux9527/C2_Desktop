@@ -7,9 +7,12 @@ use std::path::PathBuf;
 pub const DEFAULT_ID: &str = "com.c2ly.cloud";
 
 /// 内核的 bundle id / identifier；测试时用 C2_KERNEL_ID 指到别的副本（例如 com.c2ly.cloud.bgtest）。
-pub fn kernel_id(id: Option<String>) -> String {
-    id.filter(|s| !s.trim().is_empty())
-        .or_else(|| std::env::var("C2_KERNEL_ID").ok().filter(|s| !s.trim().is_empty()))
+pub fn kernel_id() -> String {
+    if !cfg!(debug_assertions) { return DEFAULT_ID.to_string(); }
+    std::env::var("C2_KERNEL_ID").ok()
+        .filter(|id| id.strip_prefix("com.c2ly.cloud.").is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'.')
+        }))
         .unwrap_or_else(|| DEFAULT_ID.to_string())
 }
 
@@ -205,7 +208,7 @@ mod tests {
     fn only_the_official_program_counts_as_running() {
         assert!(is_kernel_exe("\"C2 Cloud.exe\",\"12\",\"Console\",\"1\",\"9 K\"\r\n"));
         assert!(is_kernel_exe("\"c2ly-desktop.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
-        assert!(!is_kernel_exe("\"c2-desktop.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
+        assert!(!is_kernel_exe("\"foldlane.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
         assert!(!is_kernel_exe("INFO: No tasks are running which match the specified criteria."));
         #[cfg(target_os = "macos")]
         assert!(!is_kernel(std::process::id(), DEFAULT_ID)); // pid 活着，但不是官方程序

@@ -15,7 +15,6 @@ import * as native from "./native";
 import { FILE_MANAGER, IS_WIN, joinPath } from "./paths";
 import { bootMark, peekPage, readPage, readSessionsCache, samePage, savePage, saveSessionsCache } from "./history-cache";
 import type { ChatEvent } from "./timeline";
-import type { KernelAccount, KernelKey } from "./kernels";
 import { isConvEvent, listLocal, localEvents, moveHere, onConvAnswer, removeLocal, searchLocal, sendBack, type LocalConv } from "./cloud/convs";
 import { downloadCloud, isFileEvent, isOnline, onFileAnswer, setOnline } from "./cloud/files";
 import { cloudUndo, isUndoEvent, onUndoAnswer, type CloudRecord } from "./cloud/panel";
@@ -31,10 +30,10 @@ import {
 import { isShare, onShare, resetShare } from "./cloud/share";
 import { isBackup, onBackup, resetBackup } from "./cloud/backup";
 import {
-  hasOwnMcp, loadOwnMcp, mcpDrifted, mcpForKernel, mcpKey, mergeMcp, normalizeMcp, prepareMcp, sameMcp, saveOwnMcp,
+  loadOwnMcp, mcpForKernel, mcpKey, coreMcp, normalizeMcp, prepareMcp, sameMcp, saveOwnMcp,
   type McpRuntimeState, type McpServerCfg,
 } from "./mcp";
-import { KERNEL_CMD, remember, settle, type OwnKey, type OwnPrefs } from "./own-prefs";
+import { KERNEL_CMD, officialPrefs, type PrefKey } from "./kernel-prefs";
 import { isLocalBackup, onLocalBackup, resetLocalBackup } from "./core/local-backup";
 import { PREFS_EVENT, ownsCore, switchTo } from "./core/conn";
 import { parseInvite } from "./core/invite";
@@ -120,7 +119,7 @@ interface S {
   error: string;
   switchJob: SwitchJob | null;
   /** 当前界面跑在哪个内核里（kernels.ts）；另一个内核的账号，合并进账号菜单 */
-  kernel: KernelKey | null; otherAccounts: KernelAccount[];
+
   update: UpdateView | null; applying: "" | "working" | string; // applying：空 / 正在装 / 失败原因
   c2: C2Info | null; ctlJob: CtlJob | null;
   rewind: Rewind | null; shell: ShellRun[];
@@ -196,7 +195,7 @@ interface S {
   refreshMcp(): Promise<void>; toggleMcp(name: string, on: boolean): Promise<void>; reconnectMcp(name: string): Promise<void>; importMcp(): Promise<string>; addMcpServer(cfg: McpServerCfg, replace?: string): Promise<{ ok: boolean; message: string }>; removeMcpServer(name: string): Promise<{ ok: boolean; message: string }>;
   setPick(p: Partial<Pick<S, "model" | "effort" | "folder">>): void; togglePlan(): void;
   rename(id: string, title: string): void; archive(id: string, archived: boolean): void; remove(id: string): void; search(q: string): void;
-  switchAccount(id: string): Promise<void>; switchKernel(a: KernelAccount): Promise<void>; dismissSwitch(): void;
+  switchAccount(id: string): Promise<void>; dismissSwitch(): void;
   refreshUpdate(): Promise<void>; inspectUpdate(): Promise<void>; applyUpdate(): Promise<void>; dismissUpdate(): void; revealUpdate(): void;
   c2Action(act: "open" | "window" | "restart"): Promise<void>; trustVersion(): Promise<void>;
   startRewind(session: string, at: string | null, text: string, atMs?: number): void; cancelRewind(): void;
@@ -317,8 +316,6 @@ const save = (o: Record<string, unknown>) => {
   try { localStorage.setItem(LS, JSON.stringify({ ...readSaved(), ...o })); } catch { /* */ }
 };
 
-/** 在这边加过的工作区。官方只认自己窗口里存的那份，每次启动、切账号都会拿它盖掉内核的列表，所以这里另记一份，连上后补推。 */
-const addedFolders = (): string[] => (Array.isArray(saved.added) ? saved.added : []);
 let pickingFolder = false;
 
 export const useC2 = create<S>((set, get) => {
@@ -421,32 +418,23 @@ export const useC2 = create<S>((set, get) => {
   };
 
   // 设置写回原版 C2：只在内嵌模式下有意义（浏览器开发模式没有原版窗口可写）。
-  // 老 iframe 模式写不进去时只提示，不退回直接写 localStorage，那样会被原版 savePrefs() 覆盖；壳里另外自己记着，不用提示。
   const persistToC2 = async (patch: Record<string, unknown>) => {
-    if (!isEmbedded || await writeParentPrefs(patch) || isShell) return;
-    get().localNote("这次改动已经生效，但没能写回 C2 原窗口的设置，C2 重启后会恢复成原来的值。按 Cmd+Shift+R 刷新整个窗口后再改一次。", "warn");
+    if (isEmbedded && !(await writeParentPrefs(patch))) {
+      get().localNote("改动仅对本次使用生效。要保留这个设置，请在 C2 Cloud App 中修改。", "warn");
+    }
   };
-
-  // 用官方核心时，壳里改过的设置自己记着，连上后重新生效（own-prefs.ts）；内置核心的设置就是自己那份，直接写
-  const ownPrefs = (): OwnPrefs => (isShell && isEmbedded && !isCoreMode && saved.own) || {};
-  const pushOwn = () => Promise.all(Object.entries(ownPrefs()).map(([key, e]) => {
-    const cmd = KERNEL_CMD[key as OwnKey]?.(e.now as never);
-    return cmd && invoke(...cmd);
-  }));
-  const changePref = async <K extends OwnKey>(key: K, value: Prefs[K]) => {
+  const changePref = async <K extends PrefKey>(key: K, value: Prefs[K]) => {
     const cmd = KERNEL_CMD[key]?.(value);
     if (cmd) await invoke(...cmd);
-    if (isShell && isEmbedded && !isCoreMode) save({ own: remember(ownPrefs(), key, get().prefs[key], value) });
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
-    void persistToC2({ [key]: value });
+    await persistToC2({ [key]: value });
   };
 
   /** 把文件夹加到工作区列表最前面，告诉内核，并记下来 */
   const allowFolder = async (path: string) => {
     const folders = [...new Set([path, ...get().prefs.folders])];
     await invoke("set_folders", { folders });
-    if (isCoreMode) await writeParentPrefs({ folders });
-    else save({ added: [...new Set([path, ...addedFolders()])] });
+    await persistToC2({ folders });
     set((st) => ({ prefs: { ...st.prefs, folders } }));
   };
 
@@ -456,67 +444,24 @@ export const useC2 = create<S>((set, get) => {
   };
   /** 改 MCP 列表都走这里：内核收下了才存 */
   const changeMcp = async (next: McpServerCfg[]) => {
-    const prev = get().prefs.mcp;
     await pushMcp(next);
     set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
-    if (!isShell) void persistToC2({ mcp: next });
-    await saveOwnMcp(next, prev);
+    if (isCoreMode) await saveOwnMcp(next);
+    else await persistToC2({ mcp: next });
     await get().refreshMcp();
   };
-  // 官方窗口自己刷新时也会盖掉内核的列表和设置，而连接不断、这边收不到消息：隔一会儿核对一次
-  if (isShell && isEmbedded && !isCoreMode) setInterval(() => {
-    if (get().conn !== "ready") return;
-    if (hasOwnMcp()) invoke<McpRuntimeState[]>("mcp_status", {}, 8000).then((have) => {
-      if (mcpDrifted(get().prefs.mcp, have)) return pushMcp(get().prefs.mcp);
-    }).catch(() => { /* 下次再看 */ });
-    if (Object.keys(ownPrefs()).length) invoke<Record<string, string>>("__prefs", {}, 8000).then((v) => {
-      const before = ownPrefs();
-      const { own, prefs } = settle(before, officialPrefs(JSON.parse(v["c2ly-prefs"])));
-      // 没变的不动：新对话在哪里运行可能临时换过
-      const moved = (Object.keys(before) as OwnKey[]).filter((k) => own[k] !== before[k]);
-      if (moved.length) {
-        save({ own });
-        set((s) => ({ prefs: { ...s.prefs, ...Object.fromEntries(moved.map((k) => [k, prefs[k]])) } }));
-      }
-      return pushOwn();
-    }).catch(() => { /* 下次再看 */ });
-  }, 30_000);
-
-  /** 官方存的设置里这边也能改的几项，补上默认值 */
-  const officialPrefs = (p: any): Pick<Prefs, OwnKey> => ({
-    snippets: (Array.isArray(p.snippets) ? p.snippets : []).filter((x: any) => x && typeof x.n === "string" && typeof x.v === "string" && x.n && x.v),
-    editor: String(p.editor || "vscode"),
-    consent: p.consent === "exec" || p.consent === "all" ? p.consent : "skip",
-    denyAsk: !!p.denyAsk,
-    writesInFolder: !!p.writesInFolder,
-    net: p.net !== false,
-    hooks: !!p.hooks,
-    keepRunning: !!p.keepRunning,
-    askFirst: !!p.askFirst,
-    place: p.place === "cloud" ? "cloud" : "computer",
-    filesPlace: p.filesPlace === "cloud" ? "cloud" : p.filesPlace === "pc" ? "pc" : "",
-    exportWork: !!p.exportWork,
-  });
-
-  const loadPrefsFromC2 = () => Promise.all([invoke<Record<string, string>>("__prefs"), loadOwnMcp().catch(() => {})]).then(([v]) => {
+  const officialBridge = isShell && isEmbedded && !isCoreMode;
+  const loadPrefsFromC2 = () => Promise.all([invoke<Record<string, string>>("__prefs"), isCoreMode ? loadOwnMcp().catch(() => {}) : undefined]).then(([v]) => {
     let p: any = {}; try { p = JSON.parse(v["c2ly-prefs"] || "{}"); } catch { /* */ }
     const accounts: Account[] = (p.connections || []).map((c: any) => ({ id: String(c.id), name: String(c.name || "C2") }));
     const name = accounts.find((c) => c.id === p.active)?.name || "";
     const official = officialPrefs(p);
-    const mine = isCoreMode ? { own: ownPrefs(), prefs: {} } : settle(ownPrefs(), official);
-    if (!isCoreMode && Object.keys(ownPrefs()).length) {
-      save({ own: mine.own });
-      pushOwn().catch((e) => console.warn("[store] 重新下发设置", e));
-    }
-    const theirs: string[] = p.folders || [];
-    const folders = [...new Set([...addedFolders(), ...theirs])];
-    if (folders.length > theirs.length) invoke("set_folders", { folders }).catch((e) => console.warn("[store] set_folders", e));
-    const mcp = mergeMcp((Array.isArray(p.mcp) ? p.mcp : []).filter((m: any) => m && typeof m.name === "string").map(normalizeMcp));
-    if (!isCoreMode && isEmbedded && hasOwnMcp()) pushMcp(mcp).catch((e) => console.warn("[store] set_mcp", e));
+    const folders = Array.isArray(p.folders) ? p.folders : [];
+    const mcp = isCoreMode ? coreMcp() : (Array.isArray(p.mcp) ? p.mcp : []).filter((m: any) => m && typeof m.name === "string").map(normalizeMcp);
     const prefs: Prefs = {
       folders, lastFolder: p.lastFolder || "", model: p.model || "", effort: p.effort || "",
       name, accounts, active: String(p.active || ""), mcp,
-      ...official, ...mine.prefs,
+      ...official,
       me: String(p.me?.[p.active] || ""),
     };
     set((s) => ({
@@ -524,15 +469,19 @@ export const useC2 = create<S>((set, get) => {
       sessions: s.sessions.length ? s.sessions : (readSessionsCache<Session>(prefs.active) || []),
       usage: s.usage || loadUsageCache(prefs.active),
       member: s.member || (isEmbedded ? name : ""),
-      model: saved.model ?? prefs.model,
-      effort: saved.effort ?? prefs.effort,
-      folder: s.folder || saved.folder || prefs.lastFolder || prefs.folders[0] || "",
+      model: officialBridge ? prefs.model : saved.model ?? prefs.model,
+      effort: officialBridge ? prefs.effort : saved.effort ?? prefs.effort,
+      folder: (!officialBridge && (s.folder || saved.folder)) || prefs.lastFolder || prefs.folders[0] || "",
     }));
     // 若刚才已有服务器会话列表到了但 prefs.active 还没回来，这里顺手落一份缓存
     const curSessions = get().sessions;
     if (sessionsFromServer && prefs.active && curSessions.length) saveSessionsCache(prefs.active, onServer(curSessions));
     void loadLocal();
   }).catch(() => {});
+
+  if (officialBridge) window.addEventListener("focus", () => {
+    if (get().settingsTab && get().conn === "ready") void loadPrefsFromC2();
+  });
 
   // 内置核心：core/conn.ts 改了连接或切了账号。换了账号就先把上一个账号的东西清掉
   if (ownsCore) window.addEventListener(PREFS_EVENT, () => {
@@ -660,7 +609,7 @@ export const useC2 = create<S>((set, get) => {
     set({ update: { notice, current: notice.current, dismissed: dismissedVer === notice.version, job: null } });
   };
   on("c2ly-update", (payload: any) => {
-    if (isCoreMode) { if (payload?.version) get().localNote(`官方核心有新版 ${payload.version}，等 C2 Desktop 更新后就会用上。`); return; }
+    if (isCoreMode) { if (payload?.version) get().localNote(`官方核心有新版 ${payload.version}，等 Foldlane 更新后就会用上。`); return; }
     if (!isEmbedded) { setTimeout(() => get().refreshUpdate(), 400); return; }
     takeUpdate(payload);
   });
@@ -1090,7 +1039,6 @@ export const useC2 = create<S>((set, get) => {
     flash: null, lastActivity: Date.now(), lastKind: "",
     error: "",
     switchJob: null,
-    kernel: null, otherAccounts: [],
     update: null, applying: "",
     c2: null, ctlJob: null,
     rewind: null, shell: [],
@@ -1432,6 +1380,7 @@ export const useC2 = create<S>((set, get) => {
       void changePref("snippets", snippets);
     },
     openSettings(tab = "general") {
+      if (officialBridge && get().conn === "ready") void loadPrefsFromC2();
       set({ settingsTab: tab, cardNotice: null, instNotice: "" });
       if (tab === "claude" && !get().ccValues) get().fetchCCSettings();
       if (tab === "instructions" && get().instructions === null) get().fetchInstructions();
@@ -1524,7 +1473,13 @@ export const useC2 = create<S>((set, get) => {
         return { ok: false, message: `删除 ${name} 失败：${e?.message || String(e)}` };
       }
     },
-    setPick(p) { set(p); save(p); },
+    setPick(p) {
+      set(p);
+      if (officialBridge) {
+        const { folder, ...patch } = p;
+        void persistToC2(folder === undefined ? patch : { ...patch, lastFolder: folder });
+      } else save(p);
+    },
     togglePlan() { const k = get().current || ""; set((s) => ({ planBy: { ...s.planBy, [k]: !s.planBy[k] } })); },
     rename(id, title) { control({ t: "chat_rename", session: id, title }).catch(() => {}); },
     archive(id, archived) { control({ t: "chat_archive", session: id, archived }).catch(() => {}); if (archived && id === get().current) get().newChat(); },
@@ -1595,7 +1550,7 @@ export const useC2 = create<S>((set, get) => {
       if (isShell) {
         // 壳里以单账号为主：账号在官方 C2 Cloud 窗口里切，这里只把它叫出来
         const name = get().prefs.accounts.find((a) => a.id === id)?.name || id;
-        set({ switchJob: { id, name, phase: "failed", detail: "C2 Desktop 里请在 C2 Cloud 窗口切换账号，已把它叫出来", ok: false } });
+        set({ switchJob: { id, name, phase: "failed", detail: "Foldlane 里请在 C2 Cloud 窗口切换账号，已把它叫出来", ok: false } });
         void kernelCtl("window").catch(() => undefined);
         return;
       }
@@ -1634,22 +1589,6 @@ export const useC2 = create<S>((set, get) => {
         if (j.ok !== undefined) break;
       }
       if (get().switchJob?.ok) setTimeout(() => { if (get().switchJob?.ok) set({ switchJob: null }); }, 4000);
-    },
-    async switchKernel(a) {
-      if (switchingNative) return;
-      switchingNative = true;
-      const job = (phase: string, detail: string, ok?: boolean) => set({ switchJob: { id: a.id, name: a.name, phase, detail, ok } });
-      job("switching", "正在切到另一个程序");
-      try {
-        const k = await import("./kernels");
-        await k.switchToOtherKernel(a, (d) => job("switching", d));
-        // 自己已经藏起来了，下次被叫回前台时不要再挂着进度条
-        set({ switchJob: null });
-      } catch (e: any) {
-        job("failed", e?.message || String(e), false);
-      } finally {
-        switchingNative = false;
-      }
     },
     dismissSwitch() { set({ switchJob: null }); },
 
@@ -2058,10 +1997,10 @@ export const useC2 = create<S>((set, get) => {
   };
 });
 
-/** 当前账号是不是 C2 Cloud。只有 Cloud 才有的功能都看这个，desk 账号界面不变。 */
-export const cloudOn = (s: Pick<S, "usage" | "accountInfo" | "kernel">) => !!(s.usage?.cloud || s.accountInfo?.cloud || s.kernel === "cloud");
+/** 当前账号是不是 C2 Cloud（桌面客户端固定使用 Cloud）。 */
+export const cloudOn = (s: Pick<S, "usage" | "accountInfo">) => !!(s.usage?.cloud || s.accountInfo?.cloud || isShell || isEmbedded);
 
-type PlaceS = Pick<S, "usage" | "accountInfo" | "kernel" | "current" | "sessions" | "prefs">;
+type PlaceS = Pick<S, "usage" | "accountInfo" | "current" | "sessions" | "prefs">;
 /** C2 Cloud：当前对话（新对话看底栏选的）在这台电脑上跑。新对话默认本机，选了云端才去云端（照原版）。 */
 export function onComputer(s: PlaceS): boolean {
   if (!cloudOn(s)) return false;
@@ -2071,7 +2010,7 @@ export function onComputer(s: PlaceS): boolean {
 /** 当前对话在云端容器里跑：文件要上传，改动和输出从步骤里来。 */
 export const convCloud = (s: PlaceS) => cloudOn(s) && !onComputer(s);
 /** 侧栏分组：云端对话（不是搬到本机的、也不是在本机跑的）。 */
-export const sessionInCloud = (s: Pick<S, "usage" | "accountInfo" | "kernel">, c: Session) => cloudOn(s) && !c.local && !c.on_computer;
+export const sessionInCloud = (s: Pick<S, "usage" | "accountInfo">, c: Session) => cloudOn(s) && !c.local && !c.on_computer;
 
 // 订阅和工单：连上服务器、也认出是 Cloud 账号了才问（两件事谁先到都行）；换账号、断线重连后再问一次
 let billed = false;

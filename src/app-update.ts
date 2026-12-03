@@ -1,4 +1,4 @@
-// C2 Desktop 自己的更新（官方 C2 Cloud 的在 components/Update.tsx）。
+// Foldlane 自己的更新（官方 C2 Cloud 的在 components/Update.tsx）。
 // 读 GitHub 最新 Release 里的 latest.json，有新版只提示；点了才下载，核对签名，装好重启。
 import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";

@@ -1,4 +1,4 @@
-//! C2 Desktop：可通过本机 bridge 连接官方窗口，也可手动接管到内置核心。
+//! Foldlane：可通过本机 bridge 连接官方窗口，也可手动接管到内置核心。
 //! 页面连 bridge 在 src/bridge.ts；页面要的本机能力走 native 命令（src-tauri/src/native）。
 
 mod c2;
@@ -21,14 +21,14 @@ async fn native(
 
 /// 读官方的 bridge.json，看进程在不在。
 #[tauri::command]
-fn kernel_info(id: Option<String>) -> Value {
-    kernel::info(&kernel::kernel_id(id))
+fn kernel_info() -> Value {
+    kernel::info(&kernel::kernel_id())
 }
 
 /// 官方没在跑时拉起它。
 #[tauri::command]
-async fn kernel_launch(id: Option<String>, exe: Option<String>) -> Result<Value, String> {
-    let id = kernel::kernel_id(id);
+async fn kernel_launch(exe: Option<String>) -> Result<Value, String> {
+    let id = kernel::kernel_id();
     tauri::async_runtime::spawn_blocking(move || kernel::launch(&id, exe))
         .await
         .map_err(|e| e.to_string())?
@@ -37,11 +37,10 @@ async fn kernel_launch(id: Option<String>, exe: Option<String>) -> Result<Value,
 /// 打开 / 叫出窗口 / 重启官方内核：action = open | window | hide | restart | quit
 #[tauri::command]
 async fn kernel_ctl(
-    id: Option<String>,
     action: String,
     exe: Option<String>,
 ) -> Result<Value, String> {
-    let id = kernel::kernel_id(id);
+    let id = kernel::kernel_id();
     tauri::async_runtime::spawn_blocking(move || kernel::ctl(&id, &action, exe))
         .await
         .map_err(|e| e.to_string())?

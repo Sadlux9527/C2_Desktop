@@ -1,12 +1,13 @@
 [package]
-name = "c2-desktop"
+name = "foldlane"
 version = "0.2.0"
 description = "C2 Cloud 的第三方桌面客户端（自用）"
+license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.92"
 
 [lib]
-name = "c2_desktop_lib"
+name = "foldlane_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -608,7 +608,8 @@ export function Sidebar({
         : sidebarGroup === "tree" ? (treeSpecialTop.length + treeNodes.length + treeSpecialBottom.length) > 0
           : wsGroups.length > 0);
 
-  const brandMode = brandTheme.brandMode || "claude";
+  const brandMode = brandTheme.brandMode || "default";
+  const brandName = (brandMode === "custom" && brandTheme.brandName) || "Foldlane";
 
   return (
     <aside
@@ -627,17 +628,10 @@ export function Sidebar({
         onContextMenu={(e) => { e.preventDefault(); setNavMenu({ x: e.clientX, y: e.clientY, open: true }); }}
       >
         {brandMode !== "hidden" && (
-          brandMode === "custom" ? (
-            <div className="brand is-custom" aria-label={brandTheme.brandName || "Claude"}>
-              {brandTheme.brandIcon ? <img className="brand-custom-img" src={brandTheme.brandIcon} alt="" /> : <span className="brand-mark" />}
-              <span className="brand-custom-name">{brandTheme.brandName || "Claude"}</span>
-            </div>
-          ) : (
-            <div className="brand" role="img" aria-label="Claude">
-              <span className="brand-mark" />
-              <span className="brand-word" />
-            </div>
-          )
+          <div className="brand" aria-label={brandName}>
+            {brandMode === "custom" && brandTheme.brandIcon ? <img className="brand-custom-img" src={brandTheme.brandIcon} alt="" /> : <span className="brand-mark" />}
+            <span className="brand-custom-name">{brandName}</span>
+          </div>
         )}
         <button type="button" className="newchat" onClick={newChat} title={keys("新对话（Cmd+N）")}>
           <span className="nav-ic plus">

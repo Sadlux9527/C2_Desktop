@@ -24,7 +24,7 @@ export function CoreBar() {
   let text = s.busy, actions = null;
   if (!s.busy) {
     if (s.official) {
-      text = "官方 C2 Cloud 开着，C2 Desktop 没有连接。两边用同一个设备身份，只能有一个连着。";
+      text = "官方 C2 Cloud 开着，Foldlane 没有连接。两边用同一个设备身份，只能有一个连着。";
       actions = btn(s.conn ? "退出官方并接管" : "导入设置并接管", () => void connect(true), true);
     } else if (!s.conn) {
       text = s.why || "还没有账号。";
