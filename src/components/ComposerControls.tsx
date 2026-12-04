@@ -1,7 +1,7 @@
 // 输入框底栏的 DSH 风格弹层控件：权限单选卡、模型选择卡、推理等级滑块、上下文占用圆环、+ 快捷菜单。
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { onComputer, useC2, type ConsentMode } from "../store";
-import { ChevronDownIcon, CloudIcon, FolderIcon, LaptopIcon, PlusIcon, ShieldIcon } from "./icons";
+import { CloudIcon, FolderIcon, LaptopIcon, PlusIcon, ShieldIcon } from "./icons";
 import { PopItem, Popover, menuKeys, tell, useHoverPopover } from "./ui";
 import { SwapText } from "./Motion";
 import { contextScale, fixedTokens, timeRows, tok, tokenRows, type StatRow } from "../ctx-stats";
@@ -31,8 +31,6 @@ const CONSENTS: { id: ConsentMode; name: string; short: string; desc: string }[]
   { id: "all", name: "命令和写文件都问", short: "全确认", desc: "运行命令与修改文件前都需要你批准" },
 ];
 
-const ChevronDown = () => <ChevronDownIcon size={12} className="caret-svg" />;
-
 /** 权限模式单选弹层（DSH permissions.css 风格） */
 export function PermPicker() {
   const mode = useC2((s) => s.prefs.consent);
@@ -52,9 +50,8 @@ export function PermPicker() {
         title="权限模式：控制 Claude 在本机执行命令或写文件前是否询问"
         onClick={() => setOpen(!open)}
       >
-        <ShieldIcon size={14} />
+        {cur.id === "skip" && <ShieldIcon size={14} />}
         <span>{cur.short}</span>
-        <ChevronDown />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" className="perm-pop" label="权限模式">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -163,7 +160,6 @@ export function FolderPicker({
         onClick={() => { if (folder || folders.length) setOpen(!open); else onAddFolder(); }}
       >
         <FolderIcon /><span className="chip-trunc">{folder ? baseName(folder) : "选择工作区"}</span>
-        <ChevronDown />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" className="ws-pop" label="工作区">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -215,9 +211,8 @@ export function PlaceChip() {
         title={tip}
         onClick={() => { if (fixed) void tell({ title: "运行位置", body: tip }); else setOpen(!open); }}
       >
-        <cur.Icon size={14} />
+        {!pc && <CloudIcon size={14} />}
         <span>{cur.name}</span>
-        {!fixed && <ChevronDown />}
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" className="perm-pop place-pop" label="在哪里运行">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -260,7 +255,6 @@ export function ModelPicker({ value, onChange }: { value: string; onChange: (v: 
         onClick={() => setOpen(!open)}
       >
         <span className="chip-trunc"><SwapText text={cur.short} dir={dir.current} shift /></span>
-        <ChevronDown />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above" className="model-pop" label="选择模型">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -316,7 +310,6 @@ export function EffortPicker({ value, onChange }: { value: string; onChange: (v:
         onClick={() => setOpen(!open)}
       >
         <SwapText text={value ? `强度 ${cur.short}` : "默认强度"} dir={dir.current} shift />
-        <ChevronDown />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above" className="effort-pop" label="推理等级">
         {/* 档位名、data-*、--pos 这些由 effort.ts 写，这里不要再给它们写值 */}

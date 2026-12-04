@@ -1,0 +1,36 @@
+import { expect, test } from "vitest";
+import { displayTitle } from "../../src/title";
+
+test.each([
+  // 附件：有正文显示正文，没有就显示文件名；标签会被截断在任何地方
+  ['<c2-attachment name="修改说明-第二版.pptx" type="pptx" path="/Users/me/x.pptx">', "修改说明-第二版.pptx"],
+  ['<c2-attachment name="修改说明-第二版.pptx" type="pptx" path="/Users/me/doc', "修改说明-第二版.pptx"],
+  ['<c2-attachment name="很长很长的文件名被截', "很长很长的文件名被截"],
+  ['<c2-attachment name="a &amp; b &quot;x&quot;.pdf" type="pdf">第一页</c2-attachment>', 'a & b "x".pdf'],
+  ['<c2-attachment name="a>b.md" type="text">正文\n</c2-attachment>\n\n帮我改一下', "帮我改一下"],
+  ['<c2-attachment name="a.md">1</c2-attachment>\n<c2-attachment name="b.md">2</c2-attachment>\n对比这两份', "对比这两份"],
+  ['<c2-attachment name="a.md">1</c2-attachment>\n<c2-attachment name="b.m', "a.md"],
+  ['<c2-attachment name="a.md">1</c2-attachment>\n/Users/me/work/b.md 也看看', "b.md 也看看"],
+  ["<c2-attachment ", "<c2-attachment"],
+  // 路径
+  ["/Users/me/work/shop/docs/接续提示词.md 你来接着做", "接续提示词.md 你来接着做"],
+  ["/Users/me/work/我的 方案.md 看看", "我的 方案.md 看看"],
+  ["/Users/me/shop 里的 src/a.ts 报错", "shop 里的 src/a.ts 报错"],
+  ["/Users/me/shop/ 看看这个项目", "shop/ 看看这个项目"],
+  ["C:\\Users\\me\\docs\\方案.md 你觉得呢", "方案.md 你觉得呢"],
+  ["C:/Users/me/docs/方案.md 你觉得呢", "方案.md 你觉得呢"],
+  ["@电池组二维码标签方案.md 你觉得怎么样", "电池组二维码标签方案.md 你觉得怎么样"],
+  ["@src/components/a.tsx 报错", "a.tsx 报错"],
+  ['@"my docs/新 方案.md" 看看', "新 方案.md 看看"],
+  ['"/Users/me/my docs/新 方案.md" 看看', "新 方案.md 看看"],
+  // 认不出的原样
+  ["首页加载慢，看看原因", "首页加载慢，看看原因"],
+  ["/goal 把测试修好", "/goal 把测试修好"],
+  ["@小王 说的那个问题", "@小王 说的那个问题"],
+  ['"引用一句话" 是什么意思', '"引用一句话" 是什么意思'],
+  ["https://example.com/a/b 打不开", "https://example.com/a/b 打不开"],
+  ["", "（无标题）"],
+  [null, "（无标题）"],
+])("%s", (raw, shown) => {
+  expect(displayTitle(raw)).toBe(shown);
+});

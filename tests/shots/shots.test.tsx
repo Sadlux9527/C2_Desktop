@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import App from "../../src/App";
+import { closeAllPopovers } from "../../src/components/ui";
 import { useConn } from "../../src/core/conn";
 import { useC2 } from "../../src/store";
 import { applyTheme, loadTheme, updateTheme } from "../../src/theme";
@@ -50,6 +51,8 @@ const shots: Record<string, () => unknown> = {
   search: () => st().openSearch("all"),
   chat: talking,
   "quota-high": () => usage(91, 64),
+  "quota-pop": () => page.getByRole("button", { name: /^5 小时/ }).click(),
+  rail: () => page.getByRole("button", { name: "收起侧栏" }).first().click(),
   narrow: async () => { await page.viewport(820, 820); await panel("files")(); },
   split: async () => { await talking(); st().openSplit("d"); await history("d", talk); },
   ...Object.fromEntries(["changes", "files", "output", "terminal", "preview", "artifacts", "tasks", "details"].map((t) => [`panel-${t}`, panel(t)])),
@@ -76,6 +79,8 @@ test("拍图", { timeout: 300_000 }, async () => {
     for (const [name, go] of Object.entries(shots)) {
       if (!only.test(`${mode}-${name}`)) continue;
       await page.viewport(1280, 820);
+      closeAllPopovers();
+      document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
       await usage(11, 7);
       await go();

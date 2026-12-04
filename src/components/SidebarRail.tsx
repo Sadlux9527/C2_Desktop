@@ -1,7 +1,8 @@
 // 收起后的 52px 快捷图标轨（从 Sidebar.tsx 拆出；读取统一 useUiPrefs 与 useTheme）。
-import { FolderPlusIcon, KeyboardIcon, PlusIcon, ProjectIcon, SearchIcon, SettingsIcon, ZapIcon } from "./icons";
+import { ClockIcon, FolderPlusIcon, KeyboardIcon, PlusIcon, ProjectIcon, SearchIcon, SettingsIcon, ZapIcon } from "./icons";
 import { UrdMark } from "./Brand";
 import { useShallow } from "zustand/react/shallow";
+import { isCoreMode } from "../bridge";
 import { useProject } from "../project/store";
 import { folderOf, useC2 } from "../store";
 import { useUiPrefs } from "../ui-prefs";
@@ -61,6 +62,11 @@ export function SidebarRail({
         {entries.project && curFolder && (
           <button type="button" className="rail-btn" onClick={() => useProject.getState().openPage(curFolder)} title="项目资料" aria-label="项目资料">
             <ProjectIcon />
+          </button>
+        )}
+        {isCoreMode && entries.schedules && (
+          <button type="button" className="rail-btn" onClick={() => openSettings("schedules")} title="定时任务" aria-label="定时任务">
+            <ClockIcon />
           </button>
         )}
         <button type="button" className="rail-btn" onClick={() => void pickWorkspace()} title="添加工作区…" aria-label="添加工作区">

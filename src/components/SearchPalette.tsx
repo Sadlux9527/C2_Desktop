@@ -7,6 +7,7 @@ import { folderOf, useC2, type SearchTab } from "../store";
 import { useUiPrefs } from "../ui-prefs";
 import { CloseIcon, SearchIcon } from "./icons";
 import { Segments } from "./ui";
+import { displayTitle } from "../title";
 
 interface PaletteItem {
   id: string;
@@ -77,9 +78,9 @@ export function SearchPalette() {
     if (s.tab === "all" || s.tab === "sessions") {
       const sorted = [...s.sessions].sort((a, b) => Number(!!b.running) - Number(!!a.running) || b.updated_at - a.updated_at);
       for (const c of sorted) {
-        const title = c.title || "（无标题）";
+        const title = displayTitle(c.title);
         const hit = s.hits[c.id];
-        if (!kw || title.toLowerCase().includes(kw) || hit || (c.folder || "").toLowerCase().includes(kw)) {
+        if (!kw || title.toLowerCase().includes(kw) || (c.title || "").toLowerCase().includes(kw) || hit || (c.folder || "").toLowerCase().includes(kw)) {
           out.push({
             id: `sess:${c.id}`,
             group: "对话",

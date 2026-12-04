@@ -1,4 +1,4 @@
-import { conv, got, list, show } from "./mount";
+import { conv, got, list, push, show } from "./mount";
 import { beforeEach, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Sidebar } from "../../src/components/Sidebar";
@@ -77,4 +77,32 @@ test("删除要先确认，确认后才告诉服务器", async () => {
   await remove();
   await userEvent.click(page.getByRole("dialog").getByRole("button", { name: /删除/ }));
   await expect.poll(() => got("chat_delete")).toEqual([{ t: "chat_delete", session: "h" }]);
+});
+
+test("拿附件和路径开头的对话显示文件名，重命名框里还是原来的标题", async () => {
+  const raw = '<c2-attachment name="修改说明.pptx" type="pptx" path="/Users/me/doc';
+  await list(conv("x", raw), conv("y", "/Users/me/work/接续提示词.md 你来接着做"));
+  await expect.poll(rows).toEqual(expect.arrayContaining(["修改说明.pptx", "接续提示词.md 你来接着做"]));
+  await userEvent.click(row("修改说明.pptx"), { button: "right" });
+  await userEvent.click(page.getByText("重命名…"));
+  await expect.element(page.getByRole("dialog", { name: "重命名对话" }).getByRole("textbox")).toHaveValue(raw);
+  await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "取消" }));
+  await expect.element(page.getByRole("dialog", { name: "重命名对话" })).not.toBeInTheDocument();
+});
+
+test("额度是一行，点开看进度和重置时间；快用完时重置时间直接写在外面", async () => {
+  const at = Math.floor(Date.now() / 1000);
+  const usage = (h5: number) => push("c2ly-usage", { me: "me-a", quota: [{ name: "five_hour", utilization: h5, resets_at: at + 9000 }, { name: "seven_day", utilization: 7, resets_at: at + 400000 }] });
+  await usage(11);
+  const line = page.getByRole("button", { name: /^5 小时/ });
+  await expect.element(line).toHaveTextContent("5 小时 11% · 本周 7%");
+  const reset = page.getByText(/2 小时 \d+ 分后重置/);
+  await expect.element(reset.first()).not.toBeVisible();
+  await userEvent.click(line);
+  await expect.element(reset.first()).toBeVisible();
+  await expect.element(page.getByRole("progressbar", { name: "5 小时" })).toHaveAttribute("aria-valuenow", "11");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(reset.first()).not.toBeVisible();
+  await usage(91);
+  await expect.element(page.getByText(/^5 小时额度 2 小时 \d+ 分后重置$/)).toBeVisible();
 });

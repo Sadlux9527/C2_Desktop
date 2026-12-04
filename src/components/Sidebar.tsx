@@ -1,10 +1,11 @@
 // 侧栏（照 DSH：顶部快捷入口、工作区视图下拉 + 日期切换铃铛 + 分组/排序/筛选菜单 + 添加工作区、按工作区/工作区树/单列表/按日期展示、跨平台指针拖拽排序、行尾相对时间与状态点）。
 // 树/排序纯逻辑在 src/sidebar/tree.ts，底栏在 SidebarFooter.tsx，窄轨在 SidebarRail.tsx，UI 偏好在 src/ui-prefs.ts。
-import { ArchiveIcon, CalendarIcon, ChevronDownIcon, CopyIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderTreeIcon, HistoryIcon, KeyboardIcon, ListIcon, ManualSortIcon, MessageIcon, MessagePlusIcon, MoreIcon, PencilIcon, PlusIcon, ProjectIcon, RestoreIcon, SearchIcon, SlidersIcon, StarIcon, TrashIcon, ZapIcon } from "./icons";
+import { ArchiveIcon, CalendarIcon, ChevronDownIcon, ClockIcon, CopyIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderTreeIcon, HistoryIcon, KeyboardIcon, ListIcon, ManualSortIcon, MessageIcon, MessagePlusIcon, MoreIcon, PencilIcon, PlusIcon, ProjectIcon, RestoreIcon, SearchIcon, SlidersIcon, StarIcon, TrashIcon, ZapIcon } from "./icons";
 import { UrdLogo, UrdMark } from "./Brand";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { prefetchPage } from "../history-cache";
+import { isCoreMode } from "../bridge";
 import { useProject } from "../project/store";
 import { cloudOn, folderOf, useC2, type Session } from "../store";
 import { useUiPrefs, type SidebarFilter } from "../ui-prefs";
@@ -28,6 +29,7 @@ import {
   type WsGroup,
 } from "../sidebar/tree";
 import { useSidebarDrag } from "../sidebar/drag";
+import { displayTitle } from "../title";
 
 export { SidebarRail } from "./SidebarRail";
 
@@ -374,7 +376,7 @@ export function Sidebar({
     const isDraggingSelf = dragState?.kind === "conv" && dragState.from === c.id;
     const statusMark = renderStatus(st);
     const meta = [c.local && "保存在这台电脑上", c.folder && lastName(c.folder), new Date(c.updated_at * 1000).toLocaleString()].filter(Boolean).join(" · ");
-    const fullTitle = c.title || "（无标题）";
+    const fullTitle = displayTitle(c.title);
 
     return (
       <div
@@ -664,6 +666,15 @@ export function Sidebar({
               <ProjectIcon className="ni ni-folder" />
             </span>
             <span className="nav-label">项目资料</span>
+          </button>
+        )}
+
+        {isCoreMode && entries.schedules && (
+          <button type="button" className="side-nav" onClick={() => useC2.getState().openSettings("schedules")} title="到点自动发一条消息">
+            <span className="nav-ic">
+              <ClockIcon className="ni ni-keys" />
+            </span>
+            <span className="nav-label">定时任务</span>
           </button>
         )}
       </div>

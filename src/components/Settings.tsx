@@ -656,6 +656,7 @@ function SidebarSettingsSection() {
     ["skills", "技能与命令"],
     ["shortcuts", keys("快捷键总表（⌘/）")],
     ["project", "项目资料"],
+    ...(isCoreMode ? [["schedules", "定时任务"] as [SidebarEntryId, string]] : []),
   ];
   return (
     <>

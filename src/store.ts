@@ -41,6 +41,7 @@ import { PROXY_BAD, onProxyStatus, resetNet, watchNetworkBack } from "./cloud/ne
 import { fetchResets, isResetEvent, onResetEvent, resetResets } from "./cloud/resets";
 import { asDraftImg, useDrafts } from "./drafts";
 import { lostRewinds, onAccepted, onCreated, onHistoryUsers, onIdle, onLanded, onRefused, restoreUnacked, resendUnacked, sendAcked, sendRewind, takeBack, watchUnacked, whereOf, type SentFrom, type Waiting } from "./cloud/send";
+import { displayTitle } from "./title";
 
 let rewindModP: Promise<typeof import("./rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("./rewind"));
@@ -761,7 +762,7 @@ export const useC2 = create<S>((set, get) => {
       const job = fullExportJob; fullExportJob = null;
       set({ exporting: false });
       const conv: Partial<Session> = s.sessions.find((c) => c.id === job.session) || {};
-      const title = conv.title || "未命名对话";
+      const title = displayTitle(conv.title, "未命名对话");
       const raw = job.parts.join("");
       void import("./export").then(({ fullTranscriptToMarkdown, safeFileName }) => {
         const name = safeFileName(title) + (job.fmt === "raw" ? ".jsonl" : "（完整记录）.md");
@@ -781,7 +782,7 @@ export const useC2 = create<S>((set, get) => {
         clearTimeout(job.timer);
         const conv: Partial<Session> = s.sessions.find((c) => c.id === job.session) || {};
         void import("./export").then(({ exportToMarkdown }) => {
-          const md = exportToMarkdown(conv.title || "未命名对话", conv, job.events);
+          const md = exportToMarkdown(displayTitle(conv.title, "未命名对话"), conv, job.events);
           job.resolve(md.length > 8000 ? md.slice(-8000) : md);
         }).catch(job.reject);
         return;
@@ -792,7 +793,7 @@ export const useC2 = create<S>((set, get) => {
         const job = exportJob; exportJob = null;
         set({ exporting: false });
         const conv: Partial<Session> = s.sessions.find((c) => c.id === job.session) || {};
-        const title = conv.title || "未命名对话";
+        const title = displayTitle(conv.title, "未命名对话");
         void import("./export").then(({ exportToHtml, exportToMarkdown, safeFileName }) => {
           if (job.fmt === "copy") {
             return navigator.clipboard.writeText(exportToMarkdown(title, conv, job.events))
@@ -908,7 +909,7 @@ export const useC2 = create<S>((set, get) => {
       set(patch);
       if (was && v.text === "idle") {
         flash("happy");
-        reportAttention("finished", `「${target?.title || "对话"}」已完成`, "Claude 已完成");
+        reportAttention("finished", `「${displayTitle(target?.title, "对话")}」已完成`, "Claude 已完成");
         if (v.session === s.current) { flushStream(); tl?.expireCards(); sync(); }
         if (v.session === s.splitSession) { flushSplitStream(); splitTl?.expireCards(); syncSplit(); }
         const dir = target?.folder || (v.session === s.current ? folderOf(get()) : "");
@@ -1774,7 +1775,7 @@ export const useC2 = create<S>((set, get) => {
       const st = get();
       const origSession = st.current;
       const origFolder = folderOf(st);
-      const origTitle = st.sessions.find((c) => c.id === origSession)?.title || "当前对话";
+      const origTitle = displayTitle(st.sessions.find((c) => c.id === origSession)?.title, "当前对话");
       // 提取当前对话最近几轮用户与回答摘要，限制在 6000 字符内
       const snippets: string[] = [];
       for (const it of st.items) {
@@ -1809,7 +1810,7 @@ export const useC2 = create<S>((set, get) => {
         const events = await localEvents(account(), sessionId);
         const conv: Partial<Session> = get().sessions.find((c) => c.id === sessionId) || {};
         const { exportToMarkdown } = await import("./export");
-        return exportToMarkdown(conv.title || "未命名对话", conv, events).slice(-8000);
+        return exportToMarkdown(displayTitle(conv.title, "未命名对话"), conv, events).slice(-8000);
       }
       return new Promise<string>((resolve, reject) => {
         if (peekJob) { clearTimeout(peekJob.timer); peekJob.reject(new Error("已有正在读取的会话")); peekJob = null; }
@@ -1828,7 +1829,7 @@ export const useC2 = create<S>((set, get) => {
       const s = get();
       await ensureOnServer(sessionId);
       await chatSend({ session: sessionId, text: t, model: s.model || null, effort: s.effort || null, images: [], plan: false }, t, "other");
-      const target = s.sessions.find((c) => c.id === sessionId)?.title || sessionId;
+      const target = displayTitle(s.sessions.find((c) => c.id === sessionId)?.title, sessionId);
       get().localNote(`已向对话「${target}」发送消息`);
     },
     takeBackSend(id) {

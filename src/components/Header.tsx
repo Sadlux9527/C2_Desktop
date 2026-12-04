@@ -11,6 +11,7 @@ import { useUiPrefs, type ViewMode } from "../ui-prefs";
 import { CheckIcon, ChevronDownIcon, CloseIcon, DotIcon, FolderIcon, LaptopIcon, MoreIcon, PendingIcon, RefreshIcon } from "./icons";
 import { PopItem, Popover, ask, menuKeys, tell } from "./ui";
 import { MoveItem, ShareItem, askRemove } from "./Cloud";
+import { displayTitle } from "../title";
 
 const VIEW_TABS: { value: ViewMode; label: string; title: string }[] = [
   { value: "chat", label: "对话", title: "精简阅读视图（Ctrl+O）" },
@@ -183,7 +184,7 @@ export function Header({
   useEffect(() => { setEditing(false); setMenuOpen(false); setViewOpen(false); }, [s.current]);
   useEffect(() => { if (editing) { inputRef.current?.focus(); inputRef.current?.select(); } }, [editing]);
 
-  const title = s.session?.title || "（无标题）";
+  const title = displayTitle(s.session?.title);
   const folder = s.session?.folder;
 
   const startRename = () => {

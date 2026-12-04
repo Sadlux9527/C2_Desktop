@@ -8,7 +8,7 @@ export type SidebarFilter = "active" | "archived" | "all";
 export type SidebarDensity = "relaxed" | "compact";
 export type SidebarStatusSide = "right" | "left";
 export type SidebarCollapsedMode = "rail" | "hidden";
-export type SidebarEntryId = "search" | "skills" | "shortcuts" | "project";
+export type SidebarEntryId = "search" | "skills" | "shortcuts" | "project" | "schedules";
 export type RunningStyle = "breathe" | "shimmer" | "ring";
 export type MessageEnter = "flight" | "grow";
 export type TurnNavPosition = "left-top" | "left-center" | "right-center";
@@ -51,6 +51,7 @@ function initEntries(): Record<SidebarEntryId, boolean> {
     skills: raw.skills !== false,
     shortcuts: raw.shortcuts === true,
     project: raw.project !== false,
+    schedules: raw.schedules !== false,
   };
 }
 

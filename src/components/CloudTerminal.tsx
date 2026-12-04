@@ -8,6 +8,7 @@ import {
 } from "../cloud/term";
 import { CloseIcon, PlusIcon } from "./icons";
 import { ask } from "./ui";
+import { displayTitle } from "../title";
 
 function Screen({ view }: { view: CloudTermView }) {
   const box = useRef<HTMLDivElement>(null);
@@ -35,7 +36,7 @@ export function CloudTerminalTab() {
   const { conv, running, titles } = useC2(useShallow((st) => ({
     conv: st.current || "",
     running: !!st.sessions.find((c) => c.id === st.current)?.running,
-    titles: st.sessions.map((c) => `${c.id}\u0001${c.title || ""}`).join("\u0002"),
+    titles: st.sessions.map((c) => `${c.id}\u0001${displayTitle(c.title, "")}`).join("\u0002"),
   })));
   const titleOf = (session: string) => {
     if (!session) return "新的终端";

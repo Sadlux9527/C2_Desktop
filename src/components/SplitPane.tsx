@@ -18,6 +18,7 @@ import { useLocalLinks } from "./LocalLinks";
 import { splitMessage } from "../attach/format";
 import { SentAttachments } from "./Attach";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
+import { displayTitle } from "../title";
 
 export function SplitPane() {
   const s = useC2(useShallow((st) => ({
@@ -107,7 +108,7 @@ export function SplitPane() {
           title="切换右侧分屏显示的对话"
           onClick={() => setPickOpen(!pickOpen)}
         >
-          <span className="split-title">{session?.title || "（无标题）"}</span>
+          <span className="split-title">{displayTitle(session?.title)}</span>
           {running && <span className="run" aria-label="运行中" />}
           <ChevronDownIcon size={12} className="caret-svg" />
         </button>
@@ -121,7 +122,7 @@ export function SplitPane() {
                 desc={c.folder ? baseName(c.folder) : undefined}
                 onClick={() => { setPickOpen(false); openSplit(c.id); }}
               >
-                {c.title || "（无标题）"}
+                {displayTitle(c.title)}
               </PopItem>
             ))}
           </div>
@@ -193,7 +194,7 @@ export function SplitPane() {
               ref={ta}
               rows={1}
               value={text}
-              placeholder={s.conn === "ready" ? `发消息给「${session?.title || "右侧对话"}」…` : "等待连接…"}
+              placeholder={s.conn === "ready" ? `发消息给「${displayTitle(session?.title, "右侧对话")}」…` : "等待连接…"}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;

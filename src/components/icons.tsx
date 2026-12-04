@@ -2,7 +2,7 @@
 // 图标只是装饰，名字写在按钮的 aria-label 或文字上。缺哪个就在这里加一行，别处不直接画 <svg>。
 // 例外：Brand.tsx 的标识、天鹅、上下文圆环，和顶栏两个收起按钮（里面那条线自己会动）。
 import {
-  AppWindow, Archive, ArchiveRestore, ArrowUp, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle,
+  AppWindow, Archive, ArchiveRestore, ArrowUp, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, Clock,
   Cloud, Copy, CornerDownLeft, Ellipsis, ExternalLink, Eye, EyeOff, FilePen, FileText, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History,
   Keyboard, Laptop, List, Loader, MessageCircle, MessageCirclePlus, MessageSquare, Monitor, NotebookText, Palette, PencilLine, Plug, Plus, RefreshCw, RotateCcw,
   Search, Settings, Shield, SlidersHorizontal, Sparkles, Star, Target, Terminal, Trash2, ArrowLeftRight, X, Zap, type LucideIcon,
@@ -25,6 +25,7 @@ export const ChevronDownIcon = icon(ChevronDown);
 export const ChevronLeftIcon = icon(ChevronLeft);
 export const ChevronRightIcon = icon(ChevronRight);
 export const ChevronUpIcon = icon(ChevronUp);
+export const ClockIcon = icon(Clock);
 export const CloseIcon = icon(X);
 export const CloudIcon = icon(Cloud);
 export const CopyIcon = icon(Copy);

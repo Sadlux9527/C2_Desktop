@@ -859,7 +859,6 @@ select.dlg-input.att-input { padding-right: 6px; }
 .bar.inline-bar .chip { opacity: 0.78; }
 .bar.inline-bar .chip:hover, .bar.inline-bar .chip.open, .bar.inline-bar .chip.guarded, .bar.inline-bar .chip.on { opacity: 1; }
 .chip:hover, .chip.open { background: var(--hover); color: var(--ink); }
-.chip .caret-svg { opacity: 0.65; flex: none; }
 .chip .chip-trunc { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .chip select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .chip.folder span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
