@@ -39,9 +39,12 @@ jobs:
 
       - name: Rust 单元测试
         working-directory: src-tauri
-        run: cargo test --lib
+        run: |
+          cargo tree -d --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --lib
 
-      - run: pnpm tauri build --debug --no-bundle
+      - run: pnpm tauri build --debug --no-bundle -- --locked
         env:
           C2DESK_SMOKE: "1"
 
@@ -61,7 +64,7 @@ jobs:
           $tmp = "$env:USERPROFILE\AppData\Local\Temp\c2doc"
           New-Item -ItemType Directory -Force $tmp | Out-Null
           Copy-Item tests\smoke\samples\* $tmp
-          $p = Start-Process -FilePath src-tauri\target\debug\c2-desktop.exe -PassThru
+          $p = Start-Process -FilePath src-tauri\target\debug\urd-desktop.exe -PassThru
           $json = $null; $done = $false
           for ($i = 0; $i -lt 240 -and -not $done; $i++) {
             Start-Sleep 2
@@ -81,7 +84,7 @@ jobs:
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           # 再开一次正常界面，留一张图
           Remove-Item Env:C2DESK_START
-          $p = Start-Process -FilePath src-tauri\target\debug\c2-desktop.exe -PassThru
+          $p = Start-Process -FilePath src-tauri\target\debug\urd-desktop.exe -PassThru
           Start-Sleep 12
           Shot main.png
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
@@ -100,7 +103,7 @@ jobs:
           Start-Process -Wait -FilePath .\c2setup.exe -ArgumentList "/S"
           reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall" /s /f "C2 Cloud" 2>$null | Select-String "DisplayIcon|DisplayVersion|InstallLocation"
           Get-Process | Where-Object { $_.ProcessName -match "c2" } | Format-Table Id, ProcessName, Path -AutoSize
-          $p = Start-Process -FilePath src-tauri\target\debug\c2-desktop.exe -PassThru
+          $p = Start-Process -FilePath src-tauri\target\debug\urd-desktop.exe -PassThru
           Start-Sleep 70
           $f = "$env:APPDATA\C2Refresh\test\link.json"
           if (Test-Path $f) { Get-Content $f -Raw -Encoding utf8 | Tee-Object link.json }
@@ -126,3 +129,26 @@ jobs:
             link.json
             link.png
           if-no-files-found: ignore
+
+  core-embed:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm tauri build --config src-tauri/tauri.core-test.conf.json --debug --no-bundle -- --locked
+        env:
+          C2DESK_SMOKE: '1'
+      - run: node tests/smoke/run-core.mjs src-tauri/target/debug/urd-desktop.exe

@@ -15,6 +15,7 @@ import { revealScan } from "../reveal";
 import { hydrateLocalImages } from "../localpath";
 import { useLocalLinks } from "./LocalLinks";
 import { motionMs, motionReduced } from "../motion";
+import { easeValueAt } from "../easing";
 import { fly } from "../send-flight";
 import { glideScroll } from "../scroll-glide";
 import { splitMessage } from "../attach/format";
@@ -374,7 +375,8 @@ function flushRowMeasures() {
   for (const el of rowMeasureQueue) {
     if (!el.isConnected) continue;
     const h = el.getBoundingClientRect().height;
-    if (h > 0) batch.push([el, Math.round(h)]);
+    // 不取整：一页加进来一两百行，每行差零点几像素，加起来画面会跳几十像素
+    if (h > 0) batch.push([el, h]);
   }
   rowMeasureQueue.clear();
   for (const [el, h] of batch) {
@@ -449,18 +451,9 @@ function useArrivals(items: Item[], session: string | null) {
 // 时长取「滑动 token」和最近两次长高间隔里的较小者，免得一段没滑完下一段又来、越欠越多。
 // 列在滑时外层 .col-clip 加 sliding 裁掉下方溢出，否则位移会撑大 scrollHeight；等待行反向滑，看上去不动。
 function useStreamSlide(col: React.RefObject<HTMLDivElement | null>) {
-  const st = useRef({ anims: [] as Animation[], grewAt: 0, grewEvery: 0, longest: 240, easing: "ease-out", styleAt: 0 });
+  const st = useRef({ active: null as { stop: () => number } | null, grewAt: 0, grewEvery: 0, longest: 240, easing: "ease-out", styleAt: 0 });
   return useMemo(() => {
-    const stop = () => {
-      const s = st.current, c = col.current;
-      if (!s.anims.length || !c) return 0;
-      const t = getComputedStyle(c).transform;
-      const carried = t && t !== "none" ? new DOMMatrixReadOnly(t).m42 : 0;
-      for (const a of s.anims) a.cancel();
-      s.anims = [];
-      c.parentElement?.classList.remove("sliding");
-      return Math.max(0, carried);
-    };
+    const stop = () => st.current.active?.stop() ?? 0;
     const start = (dist: number) => {
       const c = col.current; if (!c) return;
       if (motionReduced()) return;
@@ -475,15 +468,33 @@ function useStreamSlide(col: React.RefObject<HTMLDivElement | null>) {
       }
       const duration = s.grewEvery === 0 ? s.longest : Math.min(s.longest, Math.max(s.grewEvery, 1));
       const from = Math.min(1200, dist);
-      const timing = { duration, easing: s.easing };
       const clip = c.parentElement!;
-      clip.classList.add("sliding");
-      const main = c.animate([{ transform: `translateY(${from}px)` }, { transform: "translateY(0px)" }], timing);
-      const anims = [main];
       const wait = c.querySelector<HTMLElement>(":scope > .working");
-      if (wait) anims.push(wait.animate([{ transform: `translateY(${-from}px)` }, { transform: "translateY(0px)" }], timing));
-      s.anims = anims;
-      main.onfinish = () => { if (s.anims[0] === main) { s.anims = []; clip.classList.remove("sliding"); } };
+      let raf = 0, offset = from;
+      const place = (y: number) => {
+        offset = y;
+        c.style.top = `${y}px`;
+        if (wait) wait.style.top = `${-y}px`;
+      };
+      // 只移动排版位置。给整列反复创建合成动画时，WebKit 会为长对话积攒绘制缓冲。
+      const finish = () => {
+        cancelAnimationFrame(raf);
+        c.style.removeProperty("top");
+        wait?.style.removeProperty("top");
+        clip.classList.remove("sliding");
+        s.active = null;
+        return offset;
+      };
+      const frame = (t: number) => {
+        const elapsed = t - now;
+        if (elapsed >= duration || !c.isConnected) { finish(); return; }
+        place(from * (1 - easeValueAt(s.easing, elapsed / duration)));
+        raf = requestAnimationFrame(frame);
+      };
+      s.active = { stop: finish };
+      clip.classList.add("sliding");
+      place(from);
+      raf = requestAnimationFrame(frame);
     };
     const reset = () => { stop(); st.current.grewAt = 0; st.current.grewEvery = 0; st.current.styleAt = 0; };
     return { stop, start, reset };
@@ -653,7 +664,7 @@ export function Chat() {
     ro.observe(c); ro.observe(el);
     return () => ro.disconnect();
   }, [settle, toBottom]);
-  useEffect(() => slide.reset(), [current]);
+  useLayoutEffect(() => () => slide.reset(), [slide, current]);
   useEffect(() => {
     if (!chatAnchor) { anchorTurnId.current = null; setPad(0); }
   }, [chatAnchor, setPad]);
@@ -838,7 +849,7 @@ const Working = memo(function Working() {
 
   const margin = overtimeMargin(current);
   const badge: WaitBadge = (() => {
-    if (lastKind === "queued") return { text: "服务器繁忙", tone: "slow" };
+    if (lastKind === "queued") return { text: "正在排队", tone: "slow" };
     // 工具在跑 / 在写长参数：只告诉这一步多久了（子任务一直有输出，安静时长不代表这一步的时长，不标）
     if (liveKind === "tool" && quietMs >= 15_000) {
       if (/^(ask_user|askuserquestion|present_plan|exitplanmode)$/i.test(liveName.split("__").pop()!)) return null;

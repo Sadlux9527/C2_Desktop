@@ -1,8 +1,8 @@
 // 侧栏底栏：额度条、切换账号菜单、设置入口与快速外观（从 Sidebar.tsx 拆出；使用统一 useTheme，不再持有过期主题副本覆盖设置页）。
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isEmbedded } from "../bridge";
-import type { KernelKey } from "../kernels";
+import { isCoreMode, isEmbedded } from "../bridge";
+import { askKey, disconnect, pairPhone, useConn } from "../core/conn";
 import { liveQuota, useC2 } from "../store";
 import { PALETTES, updateTheme, useTheme, type Appearance, type Motion } from "../theme";
 import { Popover, PopItem, Segments, menuKeys } from "./ui";
@@ -21,46 +21,37 @@ function CloudMark() {
 }
 
 function AccountMenu({ label, row }: { label: string; row: React.RefObject<HTMLDivElement | null> }) {
-  const { accounts, active, running, conn, switchJob, c2, kernel, others } = useC2(useShallow((s) => ({
+  const { accounts, active, running, conn, switchJob, c2 } = useC2(useShallow((s) => ({
     accounts: s.prefs.accounts,
     active: s.prefs.active,
     running: s.sessions.reduce((n, c) => n + (c.running ? 1 : 0), 0),
     conn: s.conn,
     switchJob: s.switchJob,
     c2: s.c2,
-    kernel: s.kernel,
-    others: s.otherAccounts,
   })));
-  const { switchAccount, switchKernel } = useC2.getState();
-  const rows: { id: string; name: string; kernel: KernelKey | null; other: boolean }[] = [
-    ...accounts.map((a) => ({ ...a, kernel, other: false })),
-    ...others.map((a) => ({ id: a.id, name: a.name, kernel: a.kernel, other: true })),
-  ];
-  const keyOf = (r: { id: string; other: boolean }) => (r.other ? "k:" : "") + r.id;
+  const { switchAccount } = useC2.getState();
   const untested = !!c2 && !c2.tested;
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState<{ id: string; name: string; other: boolean } | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; name: string } | null>(null);
   const go = useRef<HTMLButtonElement>(null);
-  const busy = conn === "switching" || (!!switchJob && switchJob.ok === undefined);
+  const link = useConn(useShallow((s) => ({ busy: !!s.busy, running: s.running })));
+  const busy = link.busy || conn === "switching" || (!!switchJob && switchJob.ok === undefined);
   const close = () => { setOpen(false); setConfirm(null); };
   useEffect(() => { if (confirm) go.current?.focus(); }, [confirm]);
-  const doSwitch = (r: { id: string; other: boolean }) => {
+  const doSwitch = (r: { id: string }) => {
     close();
-    const o = r.other ? others.find((a) => a.id === r.id) : null;
-    (o ? switchKernel(o) : switchAccount(r.id)).catch(() => {});
+    void switchAccount(r.id).catch(() => {});
   };
-  const otherName = kernel === "cloud" ? "C2" : "C2 Cloud";
   return (
     <>
-      <button ref={btn} type="button" className="name acct" aria-haspopup="menu" aria-expanded={open} disabled={busy || rows.length === 0}
+      <button ref={btn} type="button" className="name acct" aria-haspopup="menu" aria-expanded={open} disabled={busy || (accounts.length === 0 && !isCoreMode)}
         onClick={(e) => {
           const next = !open; setOpen(next); setConfirm(null);
-          if (next && kernel) void import("../kernels").then(async (k) => useC2.setState({ otherAccounts: await k.otherAccounts() }));
           if (next && e.detail === 0) requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus());
         }}
-        title={rows.length > 1 ? "切换账号" : "账号"}>
+        title={accounts.length > 1 ? "切换账号" : "账号"}>
         <span>{label}</span>
         <svg className="acct-chev" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M3.5 4.75 6 7.25l2.5-2.5" />
@@ -71,35 +62,33 @@ function AccountMenu({ label, row }: { label: string; row: React.RefObject<HTMLD
           {confirm && <>
             <div className="acct-confirm" role="status">
               <p className="acct-confirm-title">切换到“{confirm.name}”？</p>
-              <p className="acct-confirm-body">{confirm.other
-                ? `这个账号在 ${otherName} 里。会把 ${otherName} 叫到前面（没开就打开），当前窗口藏起来，两边的对话都照常跑。`
-                : isEmbedded ? "会断开当前账号，马上切过去，不重启 C2。" : "C2 会退出再重新打开，几秒钟。"}</p>
-              {running > 0 && !confirm.other && <p className="acct-confirm-body warn">有 {running} 个对话在运行，切换后它们连不上这台电脑（跑命令、读写文件会失败）。</p>}
+              <p className="acct-confirm-body">{isEmbedded ? "会断开当前账号，马上切过去，不重启 C2。" : "C2 会退出再重新打开，几秒钟。"}</p>
+              {running > 0 && <p className="acct-confirm-body warn">有 {running} 个对话在运行，切换后它们连不上这台电脑（跑命令、读写文件会失败）。</p>}
             </div>
             <div className="pop-sep" role="separator" />
           </>}
-          {rows.map((a, i) => {
-            const cur = !a.other && a.id === active;
-            const text = <>{a.name}{a.kernel === "cloud" && <CloudMark />}</>;
-            const sep = a.other && i > 0 && !rows[i - 1].other ? <div className="pop-sep" role="separator" /> : null;
-            if (confirm && keyOf(confirm) === keyOf(a)) return (
-              <Fragment key={keyOf(a)}>{sep}
-                <div className="pop-item acct-pending">
-                  <span className="pop-text">{text}</span>
-                  <button type="button" className="acct-btn ghost" onClick={() => setConfirm(null)}>取消</button>
-                  <button ref={go} type="button" className="acct-btn primary" onClick={() => doSwitch(a)}>切换</button>
-                </div>
-              </Fragment>
+          {accounts.map((a) => {
+            const cur = a.id === active;
+            const text = <>{a.name}<CloudMark /></>;
+            if (confirm?.id === a.id) return (
+              <div key={a.id} className="pop-item acct-pending">
+                <span className="pop-text">{text}</span>
+                <button type="button" className="acct-btn ghost" onClick={() => setConfirm(null)}>取消</button>
+                <button ref={go} type="button" className="acct-btn primary" onClick={() => doSwitch(a)}>切换</button>
+              </div>
             );
             return (
-              <Fragment key={keyOf(a)}>{sep}
-                <PopItem tick={cur} disabled={!cur && !a.other && untested}
-                  onClick={() => { if (cur) close(); else setConfirm({ id: a.id, name: a.name, other: a.other }); }}>{text}</PopItem>
-              </Fragment>
+              <PopItem key={a.id} tick={cur} disabled={!cur && untested}
+                onClick={() => { if (cur) close(); else setConfirm(a); }}>{text}</PopItem>
             );
           })}
           <div className="pop-sep" role="separator" />
           <PopItem onClick={() => { close(); useC2.getState().openSettings("account"); }}>账号与用量…</PopItem>
+          {isCoreMode && <>
+            <PopItem onClick={() => { close(); askKey(accounts.length ? "add" : "first"); }}>{accounts.length ? "添加账号…" : "输入激活码…"}</PopItem>
+            {link.running && <PopItem onClick={() => { close(); void pairPhone().catch((e) => useC2.getState().localNote(`没拿到二维码：${e?.message || e}`, "err")); }}>在手机上使用…</PopItem>}
+            {link.running && <PopItem onClick={() => { close(); void disconnect(); }}>断开连接</PopItem>}
+          </>}
           <PopItem onClick={() => { close(); useC2.getState().openSettings("general"); }}>设置中心…</PopItem>
           {untested && <><div className="pop-sep" role="separator" /><p className="pop-note">C2 {c2!.version} 还没核对过，先按顶部提示核对再切换</p></>}
         </div>
@@ -127,6 +116,8 @@ const DOT_TITLE: Partial<Record<string, string>> = {
   restarting: "正在重启 C2",
   window_closed: "C2 窗口被关了，发不了消息",
   c2_not_running: "C2 没有在运行",
+  pairing: "等你在 C2 Cloud 窗口里允许连接",
+  denied: "C2 Cloud 没有允许连接",
   disconnected: "没连上 C2",
 };
 
@@ -182,7 +173,7 @@ export function SidebarFooter() {
       {quota.length > 0 && cachedAt && <div className="quota-empty" title="刷新后先显示上次记下的额度，发出消息后更新">截至 {new Date(cachedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}，发消息后更新</div>}
       <SwitchNote />
       <div className="who" ref={whoRow}>
-        <span className={"dot " + (online ? "ok" : conn === "ready" || conn === "switching" || conn === "restarting" || conn === "window_closed" ? "warn" : "bad")} title={DOT_TITLE[conn] ?? `C2：${status || "?"}`} />
+        <span className={"dot " + (online ? "ok" : conn === "ready" || conn === "switching" || conn === "restarting" || conn === "window_closed" || conn === "pairing" ? "warn" : "bad")} title={DOT_TITLE[conn] ?? `C2：${status || "?"}`} />
         <AccountMenu label={member || "…"} row={whoRow} />
         <button type="button" className="look" onClick={() => useC2.getState().openSettings("general")} aria-label="设置中心"
           title={keys(unread ? `设置中心（Cmd+,）：支持有 ${unread} 条新回复` : "设置中心（Cmd+,）")} aria-description={unread ? `支持有 ${unread} 条新回复` : undefined}>

@@ -1,4 +1,4 @@
-// C2 Cloud：保存在这台电脑上的对话（对应原版 local.js）。文件由原版的 Rust 侧读写（conv_* 命令），
+// C2 Cloud：保存在这台电脑上的对话（对应原版 local.js）。文件由核心那侧的 conv_* 命令读写，
 // 这里只管两件搬运：送回云端（conv_put）和移到这台电脑（conv_move / conv_get / conv_stored），每块都带 sha256。
 // 服务器的每一步都能重复做，丢了回答就再问一次。回包是 c2ly-chat 里的 conv_* 事件，store 收到后交给 onConvAnswer。
 import { transport } from "../bridge";
@@ -57,27 +57,32 @@ export async function searchLocal(account: string, q: string): Promise<Record<st
   return Object.fromEntries((Array.isArray(found) ? found : []).map((h) => [h.id, h.snippet]));
 }
 
+/** 搬了多少字节、一共多少 */
+type Progress = (done: number, size: number) => void;
+
 /** 送回云端，接着聊。服务器说收齐了才删本机这份。 */
-export async function sendBack(account: string, id: string) {
+export async function sendBack(account: string, id: string, progress: Progress) {
   const held = await invoke<{ digest: string; size: number }>("conv_digest", { account, id }, 60_000);
   for (let offset = 0, rounds = 0; ; rounds++) {
     if (rounds > 8192) throw new Error("服务器一直在要同一块");
+    progress(offset, held.size);
     const data = await invoke<string>("conv_read", { account, id, offset, len: CHUNK }, 30_000);
     const bytes = b64bytes(data), end = offset + bytes.length;
     const a = await convAsk({ t: "conv_put", session: id, offset, data, sum: await sha256hex(bytes), last: end >= held.size }, ["conv_part", "conv_back"]);
     if (a.kind === "conv_back") break;
     offset = Math.min(typeof a.next === "number" ? a.next : end, held.size); // 服务器从哪接着收
   }
-  await removeLocal(account, id).catch(() => {}); // 没删掉也不要紧：原版会和服务器核对后再删
+  await removeLocal(account, id).catch(() => {}); // 没删掉也不要紧：之后会和服务器核对再删（reconcile，用官方核心时由原版做）
 }
 
 /** 移到这台电脑。本机写完、和服务器核对过 sha256，服务器才删它那份。written：本机这份已经完整了。 */
-export async function moveHere(account: string, id: string, written: () => Promise<void>) {
+export async function moveHere(account: string, id: string, written: () => Promise<void>, progress: Progress) {
   let begun = false, whole = false;
   try {
     const made = await convAsk({ t: "conv_move", session: id }, ["conv_ready"]);
     await invoke("conv_begin", { account, id }); begun = true;
     for (let offset = 0; ;) {
+      progress(offset, made.size);
       const p = await convAsk({ t: "conv_get", session: id, offset }, ["conv_data"]);
       const bytes = b64bytes(p.data);
       if (await sha256hex(bytes) !== p.sum) throw new Error("有一块数据传坏了");
@@ -92,9 +97,17 @@ export async function moveHere(account: string, id: string, written: () => Promi
     await convAsk({ t: "conv_stored", session: id, digest: held.digest }, ["conv_cleared"]);
   } catch (e) {
     if (begun) invoke("conv_end", { account, id, ok: false }).catch(() => {});
-    // 被拒绝：服务器还留着这个对话，本机这份不要了。没等到回答：先留着，原版会再和服务器核对
+    // 被拒绝：服务器还留着这个对话，本机这份不要了。没等到回答：先留着，之后再和服务器核对（reconcile，用官方核心时由原版做）
     if (refused(e) && whole) await removeLocal(account, id).catch(() => {});
     if (!whole) invoke("control", { msg: { t: "conv_cancel", session: id } }).catch(() => {});
     throw e;
   }
+}
+
+/** 本机和服务器两边都有的对话（写完本机后没等到确认、送回后没删掉）：拿本机的指纹问一次。
+ *  服务器认可就删它那份；不认可说明服务器那份更新，删本机的。没等到回答就都留着，下次再问。 */
+export async function reconcile(account: string, id: string): Promise<void> {
+  const held = await invoke<{ digest: string; size: number }>("conv_digest", { account, id }, 60_000);
+  try { await convAsk({ t: "conv_stored", session: id, digest: held.digest }, ["conv_cleared"]); }
+  catch (e) { if (refused(e)) await removeLocal(account, id); else throw e; }
 }

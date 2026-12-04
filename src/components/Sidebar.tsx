@@ -1,5 +1,6 @@
 // 侧栏（照 DSH：顶部快捷入口、工作区视图下拉 + 日期切换铃铛 + 分组/排序/筛选菜单 + 添加工作区、按工作区/工作区树/单列表/按日期展示、跨平台指针拖拽排序、行尾相对时间与状态点）。
 // 树/排序纯逻辑在 src/sidebar/tree.ts，底栏在 SidebarFooter.tsx，窄轨在 SidebarRail.tsx，UI 偏好在 src/ui-prefs.ts。
+import { UrdLogo, UrdMark } from "./Brand";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { prefetchPage } from "../history-cache";
@@ -608,7 +609,8 @@ export function Sidebar({
         : sidebarGroup === "tree" ? (treeSpecialTop.length + treeNodes.length + treeSpecialBottom.length) > 0
           : wsGroups.length > 0);
 
-  const brandMode = brandTheme.brandMode || "claude";
+  const brandMode = brandTheme.brandMode || "default";
+  const brandName = (brandMode === "custom" && brandTheme.brandName) || "Urd";
 
   return (
     <aside
@@ -627,17 +629,14 @@ export function Sidebar({
         onContextMenu={(e) => { e.preventDefault(); setNavMenu({ x: e.clientX, y: e.clientY, open: true }); }}
       >
         {brandMode !== "hidden" && (
-          brandMode === "custom" ? (
-            <div className="brand is-custom" aria-label={brandTheme.brandName || "Claude"}>
-              {brandTheme.brandIcon ? <img className="brand-custom-img" src={brandTheme.brandIcon} alt="" /> : <span className="brand-mark" />}
-              <span className="brand-custom-name">{brandTheme.brandName || "Claude"}</span>
-            </div>
-          ) : (
-            <div className="brand" role="img" aria-label="Claude">
-              <span className="brand-mark" />
-              <span className="brand-word" />
-            </div>
-          )
+          <div className="brand" aria-label={brandName}>
+            {brandMode === "custom" ? (
+              <>
+                {brandTheme.brandIcon ? <img className="brand-custom-img" src={brandTheme.brandIcon} alt="" /> : <UrdMark />}
+                <span className="brand-custom-name">{brandName}</span>
+              </>
+            ) : <UrdLogo />}
+          </div>
         )}
         <button type="button" className="newchat" onClick={newChat} title={keys("新对话（Cmd+N）")}>
           <span className="nav-ic plus">

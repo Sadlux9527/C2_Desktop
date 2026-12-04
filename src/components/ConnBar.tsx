@@ -1,12 +1,16 @@
 // 顶部的 C2 状态横条：没连上、窗口被关、正在重启、版本没核对过，各给一句话和能点的按钮。
 import { useEffect, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isFrame, isShell } from "../bridge";
+import { isCoreMode, isFrame, isShell } from "../bridge";
 import { useC2 } from "../store";
+import { CoreBar } from "./CoreConn";
 import { ask } from "./ui";
 
 export function ConnBar() {
-  if (isFrame) return null;
+  return isFrame ? null : isCoreMode ? <CoreBar /> : <OfficialBar />;
+}
+
+function OfficialBar() {
   const s = useC2(useShallow((s) => ({ conn: s.conn, detail: s.connDetail, c2: s.c2, job: s.ctlJob, status: s.status,
     running: s.sessions.filter((c) => c.running).length })));
   const st = useC2.getState();
@@ -59,6 +63,14 @@ export function ConnBar() {
         {btn("重新打开 C2 窗口", () => st.c2Action("window"), "不重启，只让 C2 重新开窗口；按设置会再藏起来", true)}
         {btn("重启 C2", restart, "退出再打开 C2，会打断正在运行的对话")}
       </>;
+      break;
+    case "pairing":
+      text = "请在 C2 Cloud 的窗口里点「允许」，让 Urd 连接（2 分钟内）。它会提示「完全控制」：Urd 要运行命令、读写项目文件。";
+      actions = btn("重新请求", () => st.c2Action("pair"), "没看到弹窗时点这里，会叫出 C2 Cloud 窗口再问一次");
+      break;
+    case "denied":
+      text = s.detail || "C2 Cloud 没有允许 Urd 连接。";
+      actions = btn("重新请求", () => st.c2Action("pair"), "叫出 C2 Cloud 窗口，再问一次", true);
       break;
     case "switching":
       text = s.detail || "正在切换账号…"; break;

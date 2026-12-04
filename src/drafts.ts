@@ -10,6 +10,9 @@ export interface DraftImg {
   url: string;
 }
 
+/** 发出去的图变回输入框里的缩略图 */
+export const asDraftImg = (i: { media_type: string; data: string }): DraftImg => ({ ...i, url: `data:${i.media_type};base64,${i.data}` });
+
 export interface DraftBucket {
   text: string;
   imgs: DraftImg[];

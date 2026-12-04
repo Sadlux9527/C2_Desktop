@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "C2 Desktop",
-  "version": "0.1.4",
-  "identifier": "com.c2desktop.app",
+  "productName": "Urd Desktop",
+  "version": "0.2.0",
+  "identifier": "io.urd.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:5198",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Claude",
+        "title": "Urd Desktop",
         "width": 1280,
         "height": 820,
         "minWidth": 720,

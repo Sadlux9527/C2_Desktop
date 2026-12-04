@@ -1,13 +1,13 @@
 // 设置 › MCP 的整套流程，在真界面上点，连真内核：添加、状态、编辑改名、停用、删除，
-// 以及内核的列表被清空后自己补回来、界面重开后还在。
+// 以及确认外部清空运行列表后，重开界面和定时器都不会重发。
 // 开法：C2_KERNEL_ID=<测试副本> C2DESK_START=tests/smoke/mcp.html pnpm tauri dev。会换掉内核的 MCP 列表，别对着真 C2 跑。
-// 结果在数据目录的 test/mcp.json，截图是 test/mcp-*.png。原来的 mcp.json 先挪开，跑完放回去。
+// 结果在数据目录的 test/mcp.json，截图是 test/mcp-*.png。使用带 __setPrefs 的空白测试副本。
+import "./official-mode";
 import "../../src/main";
 import * as native from "../../src/native";
 import { transport } from "../../src/bridge";
 import { useC2 } from "../../src/store";
 import type { McpRuntimeState } from "../../src/mcp";
-import { IS_WIN } from "../../src/paths";
 import { invoke } from "@tauri-apps/api/core";
 
 const ECHO = `import readline from "node:readline";
@@ -57,19 +57,12 @@ const shot = async (n: string) => { await sleep(300); const s = await native.sna
 async function main() {
   const h = (await native.hello())!;
   if ((await invoke<{ id: string }>("kernel_info")).id === "com.c2ly.cloud") throw new Error("没设 C2_KERNEL_ID，不对着真 C2 跑");
-  const own = `${h.dataDir}/mcp.json`, bak = "test/mcp.bak.json";
-  if (!second) {
-    if ((await native.stat(own)).exists) await native.writeData(bak, await native.readText(own));
-    await native.call("fs.remove", { path: own }).catch(() => {});
-    sessionStorage.setItem(KEY, "{}");
-    location.reload(); // 换成没有 mcp.json 的样子重新开始
-    return;
-  }
   await until("连上内核", () => useC2.getState().conn === "ready" && useC2.getState().prefs.accounts, 60_000);
   await sleep(1500);
   useC2.getState().openSettings("mcp");
 
-  if (!R.added) {
+  if (!second) {
+    need(!useC2.getState().prefs.mcp.length, "需要空白官方测试副本");
     await step("validate", async () => {
       await click("添加"); await until("表单", () => $(".mcp-form"));
       await submit();
@@ -89,10 +82,6 @@ async function main() {
       const tools = (await inKernel("Echo"))!.tools;
       need(tools.some((t) => t.endsWith("env_6120620a63")), `环境变量没传对：${tools}`);
       return tools;
-    });
-    if (!IS_WIN) await step("mode", async () => {
-      const r = await native.runProc("/bin/ls", ["-l", own]);
-      need(r.stdout.startsWith("-rw-------"), r.stdout.slice(0, 11));
     });
     await step("failed", async () => {
       await click("添加"); await until("表单", () => $(".mcp-form"));
@@ -121,10 +110,6 @@ async function main() {
       await cardText("bad", "已停用");
       need(!(await inKernel("bad")), "停用后还在内核里");
     });
-    await step("wiped", async () => {
-      await transport.invoke("set_mcp", { servers: [{ name: "bad", command: "no-such-mcp-command" }] });
-      await until("自己补回来", async () => (await inKernel("echo2"))?.state === "ready" && !(await inKernel("bad")), 45_000);
-    });
     await transport.invoke("set_mcp", { servers: [] });
     sessionStorage.setItem(KEY, JSON.stringify(R));
     location.reload();
@@ -132,9 +117,10 @@ async function main() {
   }
 
   await step("reopened", async () => {
-    await cardText("echo2", "已连接 · 2 个工具", 15_000);
+    await until("官方存储中的 echo2", () => card("echo2"));
+    await sleep(31_000);
     await cardText("bad", "已停用");
-    need((await status()).length === 2, "内核里的数量不对");
+    need(!(await status()).length, "页面重开或定时器又下发了 MCP");
   });
   await step("removed", async () => {
     for (const n of ["echo2", "bad", "c2-preview"]) {
@@ -146,11 +132,6 @@ async function main() {
     await shot("empty");
   });
   await transport.invoke("set_mcp", { servers: [] }).catch(() => {});
-  await native.call("fs.remove", { path: own }).catch(() => {});
-  if ((await native.stat(`${h.dataDir}/${bak}`)).exists) {
-    await native.writeData("mcp.json", await native.readText(`${h.dataDir}/${bak}`));
-    await native.call("fs.remove", { path: bak });
-  }
   sessionStorage.removeItem(KEY);
   R.done = true;
   await save();

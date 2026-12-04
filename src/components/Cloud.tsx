@@ -2,7 +2,7 @@
 // 主窗格和分屏共用。下载的进度放在 store 里（同一个文件在步骤行、文件卡、面板里是同一份状态）。
 import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { transport } from "../bridge";
+import { isCoreMode, readParentPrefs, transport, writeParentPrefs } from "../bridge";
 import { cloudOn, useC2, type Session } from "../store";
 import { PopItem, ask, choose, tell } from "./ui";
 import type { Item } from "../timeline";
@@ -103,13 +103,27 @@ export const LocalIcon = ({ size = 13 }: { size?: number }) => (
   </svg>
 );
 
+/** 「12 / 68 MB」。不到 1 MB 的一两块就搬完，不显示；已搬的往下取，没搬完不会显示成满的 */
+function moved(done = 0, size = 0) {
+  const mb = 1024 * 1024, all = size / mb;
+  if (all < 1) return "";
+  return all < 10 ? `${(Math.floor(done / mb * 10) / 10).toFixed(1)} / ${all.toFixed(1)} MB` : `${Math.floor(done / mb)} / ${Math.round(all)} MB`;
+}
+
 /** 时间线末尾：对话在本机，或者正在搬。 */
 export function LocalNote({ id }: { id: string | null }) {
   const local = useC2((s) => !!s.sessions.find((c) => c.id === id)?.local);
   const to = useC2((s) => (s.convMove?.id === id ? s.convMove?.to : undefined));
+  const progress = useC2((s) => (s.convMove?.id === id ? moved(s.convMove?.done, s.convMove?.size) : ""));
   const { sendConvBack } = useC2.getState();
   if (!id || (!local && !to)) return null;
-  if (to) return <div className="note" role="status">{to === "back" ? "正在把对话送回云端…" : "正在把对话移到这台电脑…"}</div>;
+  // 数字不放进 role="status"：不然每走一步读屏都要念一遍
+  if (to) return (
+    <div className="note">
+      <span role="status">{to === "back" ? "正在把对话送回云端…" : "正在把对话移到这台电脑…"}</span>
+      {progress && <span style={{ fontVariantNumeric: "tabular-nums" }}> {progress}</span>}
+    </div>
+  );
   return (
     <div className="note">
       这个对话保存在这台电脑上。发消息时会自动送回云端继续。
@@ -124,7 +138,11 @@ export function MoveItem({ c, onDone }: { c: Session; onDone: () => void }) {
   const { sendConvBack, moveConvHere } = useC2.getState();
   if (c.local) return <PopItem disabled={busy} onClick={() => { onDone(); void sendConvBack(c.id); }}>送回云端</PopItem>;
   if (!on || c.project_id || c.running) return null;
-  return <PopItem disabled={busy} onClick={() => { onDone(); void moveConvHere(c.id); }}>移到这台电脑</PopItem>;
+  const pinned: string[] = (isCoreMode && readParentPrefs()?.pinned) || [], kept = pinned.includes(c.id);
+  return <>
+    <PopItem disabled={busy} onClick={() => { onDone(); void moveConvHere(c.id); }}>移到这台电脑</PopItem>
+    {isCoreMode && <PopItem onClick={() => { onDone(); void writeParentPrefs({ pinned: kept ? pinned.filter((x) => x !== c.id) : [...pinned, c.id] }); }}>{kept ? "允许自动移到这台电脑" : "不自动移到这台电脑"}</PopItem>}
+  </>;
 }
 
 // ---- 只读分享链接 ----
@@ -256,7 +274,7 @@ export function VscodeExtRow() {
               setBusyKey(e.key);
               transport.invoke("vscode_install", { editor: e.key })
                 .then(() => { void tell({ title: `已装进 ${e.name}`, body: `在 ${e.name} 左边的活动栏点 C2 Cloud 图标就能打开；如果没看到，重启一下 ${e.name}。` }); load(); })
-                .catch((err) => { const msg = String(err) === "not found" ? "这台电脑上没找到对应编辑器。" : String(err); void tell({ title: `没装进 ${e.name}`, body: msg }); load(); })
+                .catch((err) => { const why = err instanceof Error ? err.message : String(err), msg = why === "not found" ? "这台电脑上没找到对应编辑器。" : why; void tell({ title: `没装进 ${e.name}`, body: msg }); load(); })
                 .finally(() => setBusyKey(""));
             }}
           >

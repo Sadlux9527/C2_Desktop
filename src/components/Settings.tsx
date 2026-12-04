@@ -2,7 +2,7 @@
 import { WaitDots } from "./WaitDots";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isEmbedded, isShell } from "../bridge";
+import { isCoreMode, isEmbedded, isShell } from "../bridge";
 import { mcpIsOn, mcpKey, sameMcp, type McpRuntimeState, type McpServerCfg } from "../mcp";
 import { AppVersionCtl } from "./AppUpdate";
 import { McpForm } from "./McpForm";
@@ -27,6 +27,9 @@ import {
 } from "../attention";
 import { PopItem, Popover, Segments, Switch, ask, menuKeys } from "./ui";
 import { previewMcpCommand } from "../preview-bus";
+import { SchedulesTab } from "./CoreAuto";
+import { CoreConnSec } from "./CoreConn";
+import { CoreMode } from "./CoreMode";
 import { CloudTab, PluginsTab } from "./CloudSettings";
 import { SubscriptionTab, SupportTab } from "./CloudBilling";
 import { LimitResets, VscodeExtRow } from "./Cloud";
@@ -54,6 +57,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "instructions", label: "长期指令" },
   { id: "mcp", label: "MCP 扩展" },
   { id: "snippets", label: "提示片段" },
+  ...(isCoreMode ? [{ id: "schedules" as const, label: "定时任务" }] : []),
   { id: "cloud", label: "云端与登录" },
   { id: "plugins", label: "插件" },
   { id: "subscription", label: "订阅" },
@@ -129,12 +133,14 @@ function GeneralTab() {
         <Switch on={prefs.keepRunning} onChange={(v) => setLocalPref("keepRunning", v)} label="关闭窗口后保持运行" />
       </SettingRow>
       {isShell && (
-        <SettingRow title="C2 Desktop 版本" desc="有新版时会在对话上方提示，点了才安装。C2 Cloud 由它自己更新">
+        <SettingRow title="Urd 版本" desc={`有新版时会在对话上方提示，点了才安装。${isCoreMode ? "内置核心跟着一起更新" : "C2 Cloud 由它自己更新"}`}>
           <AppVersionCtl />
         </SettingRow>
       )}
 
-      <h3>通知、提示音与小螃蟹</h3>
+      {isShell && <CoreMode />}
+
+      <h3>通知、提示音与天鹅</h3>
       <SettingRow title="后台系统通知" desc="窗口在后台时，遇到审批、提问、计划或任务结束自动合并推送（自动关闭原窗口重复提醒）">
         <div className="set-actions">
           <button type="button" className="p-btn" onClick={() => sendTestNotification()}>发一条测试</button>
@@ -171,10 +177,10 @@ function GeneralTab() {
           )}
         </div>
       </SettingRow>
-      <SettingRow title="小螃蟹位置" desc="选择像素吉祥物站在输入框左侧、右侧，或隐藏以留出更多阅读空间">
+      <SettingRow title="天鹅位置" desc="选择像素天鹅浮在输入框左侧、右侧，或隐藏以留出更多阅读空间">
         <Segments<MascotPos>
           small
-          label="小螃蟹位置"
+          label="天鹅位置"
           value={attn.mascotPos}
           onChange={(mascotPos) => saveAttentionPrefs({ mascotPos })}
           options={[
@@ -185,7 +191,7 @@ function GeneralTab() {
         />
       </SettingRow>
       {attn.mascotPos !== "hidden" && (
-        <SettingRow title="小螃蟹头顶像素气泡" desc="悬停或任务完成 / 等你操作时在头顶弹出像素气泡显示额度与本会话统计">
+        <SettingRow title="天鹅头顶像素气泡" desc="悬停或任务完成 / 等你操作时在头顶弹出像素气泡显示额度与本会话统计">
           <Switch on={attn.mascotBubble} onChange={(v) => saveAttentionPrefs({ mascotBubble: v })} label="头顶像素气泡" />
         </SettingRow>
       )}
@@ -427,7 +433,7 @@ function AppearanceTab() {
       </SettingRow>
       <div className="set-block">
         <div className="set-t">配色方案</div>
-        <div className="set-d">内置 6 套 DSH 调色盘，点卡片即刻生效</div>
+        <div className="set-d">共 7 套，点卡片即刻生效</div>
         <div className="pal-grid" role="radiogroup" aria-label="配色方案">
           {PALETTES.map((p) => {
             const active = theme.palette === p.id;
@@ -588,18 +594,18 @@ function readImageDataUrl(file: File, maxEdge: number, mime: "image/png" | "imag
 // ---- 品牌（DSH brand） ----
 function BrandSection({ theme, update }: { theme: Theme; update: (patch: Partial<Theme>, withFlip?: boolean) => void }) {
   const brandFile = useRef<HTMLInputElement>(null);
-  const brandMode: BrandMode = theme.brandMode || "claude";
+  const brandMode: BrandMode = theme.brandMode || "default";
   return (
     <>
       <h3>品牌</h3>
-      <SettingRow title="侧栏品牌栏" desc="切换默认 Claude 字标、隐藏品牌栏，或自定义品牌名与图标">
+      <SettingRow title="侧栏品牌栏" desc="切换默认 Urd 标识、隐藏品牌栏，或自定义品牌名与图标">
         <Segments<BrandMode>
           small
           label="侧栏品牌栏"
           value={brandMode}
           onChange={(m) => update({ brandMode: m })}
           options={[
-            { value: "claude", label: "Claude" },
+            { value: "default", label: "Urd" },
             { value: "custom", label: "自定义" },
             { value: "hidden", label: "隐藏" },
           ]}
@@ -915,7 +921,7 @@ const CC_GROUPS: { name: string; fields: CCField[] }[] = [
     fields: [
       { key: "autoCompactEnabled", kind: "toggle", title: "自动压缩上下文", detail: "快满时自动把较早的对话浓缩成摘要" },
       {
-        key: "autoCompactWindow", kind: "choice", title: "自动压缩阈值", detail: "上下文达到多少 token 时触发压缩", unset: "默认（服务器）", toNum: true,
+        key: "autoCompactWindow", kind: "choice", title: "自动压缩阈值", detail: "会预留约 33k 提前压缩，例如选 300k 约在 267k 触发；每个账号单独设置", unset: "默认（约 150k）", toNum: true,
         options: [100000, 200000, 300000, 400000, 500000, 750000, 1000000].map((v) => [String(v), `${v / 1000}k`]),
       },
       { key: "precomputeCompactionEnabled", kind: "toggle", title: "提前准备压缩摘要", detail: "后台提前算好摘要，真正压缩时少等" },
@@ -964,7 +970,8 @@ function ClaudeTab() {
   const { fetchCCSettings, saveCCSettings } = useC2.getState();
   const [typed, setTyped] = useState<Record<string, string>>({});
 
-  useEffect(() => { if (!ccValues) fetchCCSettings(); }, [ccValues, fetchCCSettings]);
+  // 每次打开、每次重新连上都重读：值在服务器上，官方客户端或另一台电脑也会改；切账号后要等连上才读得到
+  useEffect(() => { if (!status || status === "online") fetchCCSettings(); }, [status, fetchCCSettings]);
 
   if (status && status !== "online") return <div className="set-pane"><p className="p-empty">当前未在线，连上服务器后才能读写 Claude Code 设置。</p></div>;
   if (!ccValues) return <div className="set-pane"><p className="p-empty">正在读取服务器上的 Claude Code 设置…</p></div>;
@@ -1028,13 +1035,13 @@ function ClaudeTab() {
 
 // ---- 4. 长期指令（/memory） ----
 function InstructionsTab() {
-  const { instructions, instSaving, instNotice } = useC2(useShallow((s) => ({
-    instructions: s.instructions, instSaving: s.instSaving, instNotice: s.instNotice,
+  const { instructions, instSaving, instNotice, status } = useC2(useShallow((s) => ({
+    instructions: s.instructions, instSaving: s.instSaving, instNotice: s.instNotice, status: s.status,
   })));
   const { fetchInstructions, saveInstructions } = useC2.getState();
   const [draft, setDraft] = useState(instructions ?? "");
 
-  useEffect(() => { if (instructions === null) fetchInstructions(); }, [instructions, fetchInstructions]);
+  useEffect(() => { if (instructions === null && (!status || status === "online")) fetchInstructions(); }, [instructions, status, fetchInstructions]);
   useEffect(() => { if (instructions !== null) setDraft(instructions); }, [instructions]);
 
   if (instructions === null) return <div className="set-pane"><p className="p-empty">正在读取长期指令…</p></div>;
@@ -1569,10 +1576,12 @@ function AccountTab() {
         </div>
       )}
 
+      {isCoreMode ? <CoreConnSec /> : <>
       <h3>账号管理</h3>
       <div className="sp-sec">
         <div className="sp-row"><span className="sp-k">添加或删除账号</span><span className="sp-v">{isEmbedded ? "放 use-orig-ui 开关后按 Cmd+Shift+R，切回原版界面操作" : "菜单栏「Claude → 显示 C2 原窗口」"}</span></div>
       </div>
+      </>}
 
       <h3>续期与兑换</h3>
       <div className="set-actions">
@@ -1658,6 +1667,7 @@ export function SettingsModal() {
             {tab === "instructions" && <InstructionsTab />}
             {tab === "mcp" && <McpTab />}
             {tab === "snippets" && <SnippetsTab />}
+            {isCoreMode && tab === "schedules" && <SchedulesTab />}
             {cloud && tab === "cloud" && <CloudTab />}
             {cloud && tab === "plugins" && <PluginsTab />}
             {cloud && tab === "subscription" && <SubscriptionTab />}

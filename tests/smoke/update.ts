@@ -1,6 +1,7 @@
 // 更新测试的页面部分，由 update.mjs 打包并启动。
 // 旧版里：自己查到新版 → 点更新，第一次给的是坏包，要被签名核对拦下 → 再点，装好重启。新版里：确认版本、没有再提示。
 // 结果在数据目录的 test/update.json，截图是 test/update-*.png。
+import "./official-mode";
 import "../../src/main";
 import { getVersion } from "@tauri-apps/api/app";
 import * as native from "../../src/native";
@@ -15,7 +16,7 @@ async function until(what: string, f: () => unknown, ms = 60_000) {
 }
 const out = (r: unknown) => native.writeData(FILE, JSON.stringify(r, null, 2));
 const shot = async (n: string) => { await sleep(400); const s = await native.snapshot({}); await native.call("fs.write", { path: `test/update-${n}.png`, b64: s.png }); };
-const bar = () => document.querySelector<HTMLElement>('[aria-label="C2 Desktop 更新"]');
+const bar = () => document.querySelector<HTMLElement>('[aria-label="Urd 更新"]');
 const click = (root: ParentNode, text: string) => {
   const b = [...root.querySelectorAll("button")].find((x) => x.textContent === text);
   if (!b) throw new Error(`没有按钮：${text}`);

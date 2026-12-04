@@ -59,6 +59,31 @@ export function fixedTokens(context: number): number {
   return Math.min(context, ...bases.values(), ...(bases.size < 3 ? [BASE_DEFAULT] : []));
 }
 
+// ---- 上下文满不满：按自动压缩的触发点算 ----
+/** 模型窗口。现在能选的模型都是 1M。 */
+const MODEL_WINDOW = 1_000_000;
+/** Claude Code 在窗口前约 33k 就压缩（官方文档：400k → 367k，1M → 967k）。 */
+const COMPACT_RESERVE = 33_000;
+/** 没设阈值时服务器提前压缩的位置。 */
+const SERVER_DEFAULT = 150_000;
+
+/** 圆环、详情面板、/context 共用：100% 在哪，以及到了那里会不会自动压缩。cc 是服务器上的 Claude Code 设置，没读到是 null。 */
+export function contextScale(context: number, cc: Record<string, any> | null) {
+  const auto = !!cc && cc.autoCompactEnabled !== false;
+  const picked = Number(cc?.autoCompactWindow) || 0;
+  const limit = !auto ? MODEL_WINDOW : picked ? Math.min(picked, MODEL_WINDOW) - COMPACT_RESERVE : SERVER_DEFAULT;
+  const pct = Math.min(100, Math.round((context / limit) * 100));
+  const note = !cc ? "还没读到自动压缩的设置，先按模型窗口 1M 算。"
+    : !auto ? "自动压缩已关闭，按模型窗口 1M 算。"
+      : context >= limit ? "已到自动压缩的位置，接下来随时会压缩。"
+        : `到 ${tok(limit)} 左右自动压缩（${picked ? `阈值选的是 ${tok(picked)}` : "服务器默认"}）。`;
+  const color = pct >= 85 ? "var(--dsh-claude-tone-red)"
+    : pct >= 65 ? "var(--dsh-claude-tone-orange)"
+      : pct >= 45 ? "var(--dsh-claude-tone-yellow)"
+        : "var(--dsh-claude-tone-green)";
+  return { limit, auto, pct, note, color, left: Math.max(0, limit - context), leftLabel: auto ? "离自动压缩还有" : "剩余" };
+}
+
 // ---- 卡片和「详情」面板共用的几行；没有数据的不给 ----
 export const tok = (n: number) =>
   n >= 1_000_000 ? (n / 1_000_000).toFixed(1) + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(Math.round(n));

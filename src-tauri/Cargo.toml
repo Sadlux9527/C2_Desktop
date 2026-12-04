@@ -1,18 +1,26 @@
 [package]
-name = "c2-desktop"
-version = "0.1.4"
-description = "C2 Cloud 的第三方桌面客户端（自用）"
+name = "urd-desktop"
+version = "0.2.0"
+description = "兼容 C2 Cloud 的第三方桌面客户端"
+license = "Apache-2.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.92"
 
 [lib]
-name = "c2_desktop_lib"
+name = "urd_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+c2ly-core = { git = "https://github.com/c2lycloud/c2-cloud-client.git", rev = "c4f1b6e0d219080ede4a62798bcf25d9312eeddd" }
+c2ly-protocol = { git = "https://github.com/c2lycloud/c2-cloud-client.git", rev = "c4f1b6e0d219080ede4a62798bcf25d9312eeddd" }
+keyring = "3"
+tokio = { version = "1", features = ["sync", "time"] }
+zeroize = "1"
+sha2 = "0.10"
+ring = "0.17"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
@@ -31,6 +39,7 @@ tauri-plugin-updater = "2"
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSValue", "NSError", "NSGeometry", "NSString"] }
 objc2-app-kit = { version = "0.3", features = ["NSImage", "NSImageRep", "NSBitmapImageRep", "NSView", "NSResponder", "NSRunningApplication", "libc"] }
@@ -45,6 +54,10 @@ webview2-com = "0.39"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
+rcgen = "0.13"
+tokio-rustls = "0.25"
+tokio-tungstenite = "0.21"
+tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.release]

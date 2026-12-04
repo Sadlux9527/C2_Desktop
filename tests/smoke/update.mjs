@@ -1,5 +1,5 @@
 // 自动更新的整条路（macOS）：打一个旧版 0.0.1 和一个新版 0.0.2，本机服务器当 Release，让旧版自己更新成新版。
-// 跑法：node tests/smoke/update.mjs。要 ~/.tauri/c2-desktop.key（更新签名的私钥）。用单独的 identifier，不碰装好的 C2 Desktop。
+// 跑法：node tests/smoke/update.mjs。要 ~/.tauri/c2-desktop.key（更新签名的私钥）。用单独的 identifier，不碰装好的 Urd Desktop。
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const PORT = 5199;
-const NAME = "C2 Desktop UpdTest";
+const NAME = "Urd Desktop UpdTest";
 const DIR = join(homedir(), "Library/Caches/c2upd");
 const OUT = "src-tauri/target/debug/bundle/macos";
 const RESULT = join(homedir(), "Library/Application Support/C2Refresh/test/update.json");
@@ -15,7 +15,7 @@ const START = "tests/smoke/update.html";
 
 function build(version, updater) {
   const conf = {
-    productName: NAME, version, identifier: "com.c2desktop.app.updtest",
+    productName: NAME, version, identifier: "io.urd.desktop.updtest",
     bundle: { createUpdaterArtifacts: updater },
     plugins: { updater: { endpoints: [`http://127.0.0.1:${PORT}/latest.json`], dangerousInsecureTransportProtocol: true } },
   };
@@ -51,7 +51,7 @@ const server = createServer((q, r) => {
   step();
 }).listen(PORT, "127.0.0.1");
 
-const exe = join(DIR, `${NAME}.app/Contents/MacOS/c2-desktop`);
+const exe = join(DIR, `${NAME}.app/Contents/MacOS/urd-desktop`);
 const child = spawn(exe, { env: { ...process.env, C2DESK_START: START, C2_KERNEL_ID: "com.c2ly.cloud.bgtest" }, stdio: "inherit" });
 const read = () => { try { return JSON.parse(readFileSync(RESULT, "utf8")); } catch { return {}; } };
 for (const t0 = Date.now(); Date.now() - t0 < 150_000 && !read().done && !read().crash;) await new Promise((r) => setTimeout(r, 500));

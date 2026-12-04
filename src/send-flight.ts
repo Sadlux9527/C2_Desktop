@@ -28,7 +28,7 @@ let armed: { look: Look; text: string; at: number } | null = null;
 /** 输入框那边：发送前记下外框和文字的样子（外框 = 有底色和圆角的那一层）。 */
 export function armFlight(box: HTMLElement | null, text: string) {
   armed = null;
-  if (!box || motionReduced() || !text.trim()) return;
+  if (!box || document.hidden || motionReduced() || !text.trim()) return;
   const ta = box.querySelector("textarea");
   const r = box.getBoundingClientRect();
   const cs = getComputedStyle(box);
@@ -86,12 +86,24 @@ export function fly(bubble: HTMLElement, text: string) {
   const duration = motionMs("--dsh-claude-duration-flight", 400);
   const landing = motionMs("--dsh-claude-duration-surface", 150);
   let start = 0;
-  const land = () => {
+  let raf = 0;
+  const finish = () => {
+    cancelAnimationFrame(raf);
+    document.removeEventListener("visibilitychange", onVisibility);
     bubble.classList.remove("flying");
-    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: landing, easing: "linear", fill: "forwards" }).onfinish = () => ghost.remove();
+    ghost.remove();
+  };
+  const onVisibility = () => { if (document.hidden) finish(); };
+  document.addEventListener("visibilitychange", onVisibility);
+  // 沿用飞行时的帧循环淡出。填充结束帧的动画会在 WebKit 里留住已移除的替身和气泡。
+  const fade = (now: number) => {
+    const opacity = 1 - (now - start) / landing;
+    if (!(opacity > 0) || !bubble.isConnected) { finish(); return; }
+    ghost.style.opacity = String(opacity);
+    raf = requestAnimationFrame(fade);
   };
   const frame = (now: number) => {
-    if (!bubble.isConnected) { ghost.remove(); return; }
+    if (!bubble.isConnected) { finish(); return; }
     if (!start) start = now;
     const u = Math.min(1, (now - start) / duration);
     const m = morph(u), y = rise(u);
@@ -109,10 +121,14 @@ export function fly(bubble: HTMLElement, text: string) {
     g.lineHeight = lerp(from.line, to.line, m) + "px";
     g.backgroundColor = `color-mix(in srgb, ${to.bg} ${(m * 100).toFixed(1)}%, ${from.bg})`;
     g.boxShadow = `inset 0 0 0 1px color-mix(in srgb, ${from.border} ${((1 - m) * 100).toFixed(1)}%, transparent)`;
-    if (u < 1) requestAnimationFrame(frame);
-    else land();
+    if (u < 1) raf = requestAnimationFrame(frame);
+    else {
+      bubble.classList.remove("flying");
+      start = now;
+      raf = requestAnimationFrame(fade);
+    }
   };
   // 等这一轮提交里 Chat 跟到底部以后再量第一帧（rAF 在这次绘制之前跑，气泡不会先露一帧）
-  requestAnimationFrame(frame);
+  raf = requestAnimationFrame(frame);
   return true;
 }

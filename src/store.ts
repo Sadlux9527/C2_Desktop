@@ -1,7 +1,7 @@
 // 全局状态：连接、会话列表、当前对话的时间线、权限确认、吉祥物状态。
 // 只有这里和 bridge.ts 碰协议；组件只读状态、调这里的动作。
 import { create } from "zustand";
-import { control, isEmbedded, isShell, kernelCtl, readParentLastUpdate, readParentPrefs, readParentUsage, transport, writeParentPrefs, type C2Info, type ConnState } from "./bridge";
+import { control, isCoreMode, isEmbedded, isShell, kernelCtl, officialEdit, readParentLastUpdate, readParentPrefs, readParentUsage, transport, writeParentPrefs, type C2Info, type ConnState } from "./bridge";
 import { Timeline, emptyStats, type Item, type SessionStats } from "./timeline";
 import { avgTtft, noteTtft } from "./ctx-stats";
 import {
@@ -15,14 +15,13 @@ import * as native from "./native";
 import { FILE_MANAGER, IS_WIN, joinPath } from "./paths";
 import { bootMark, peekPage, readPage, readSessionsCache, samePage, savePage, saveSessionsCache } from "./history-cache";
 import type { ChatEvent } from "./timeline";
-import type { KernelAccount, KernelKey } from "./kernels";
 import { isConvEvent, listLocal, localEvents, moveHere, onConvAnswer, removeLocal, searchLocal, sendBack, type LocalConv } from "./cloud/convs";
 import { downloadCloud, isFileEvent, isOnline, onFileAnswer, setOnline } from "./cloud/files";
 import { cloudUndo, isUndoEvent, onUndoAnswer, type CloudRecord } from "./cloud/panel";
 import { setUploadNote, useUploads } from "./cloud/upload";
 import { cloudShell, isShellEvent, onShellDone } from "./cloud/shell";
 import { isTermEvent, onTermEvent } from "./cloud/term";
-import { onSettingsError, onSettingsMsg, resetCloudSet, watchClipboardCode } from "./cloud/settings";
+import { onSettingsError, onSettingsMsg, resetCloudSet, serverText, watchClipboardCode } from "./cloud/settings";
 import { billingOnline, isBilling, onBilling, resetBilling } from "./cloud/billing";
 import {
   CTX_ADVICE_AT, HANDOFF_PROMPT, HANDOFF_READY, checkIdleAdvice, ctxAdvice, dropHandoff, keepSummary, noteIdleSession,
@@ -31,19 +30,23 @@ import {
 import { isShare, onShare, resetShare } from "./cloud/share";
 import { isBackup, onBackup, resetBackup } from "./cloud/backup";
 import {
-  hasOwnMcp, loadOwnMcp, mcpDrifted, mcpForKernel, mcpKey, mergeMcp, normalizeMcp, prepareMcp, sameMcp, saveOwnMcp,
+  loadOwnMcp, mcpForKernel, mcpKey, coreMcp, normalizeMcp, prepareMcp, sameMcp, saveOwnMcp,
   type McpRuntimeState, type McpServerCfg,
 } from "./mcp";
-import { KERNEL_CMD, remember, settle, type OwnKey, type OwnPrefs } from "./own-prefs";
+import { KERNEL_CMD, officialPrefs, type PrefKey } from "./kernel-prefs";
+import { isLocalBackup, onLocalBackup, resetLocalBackup } from "./core/local-backup";
+import { PREFS_EVENT, ownsCore, switchTo } from "./core/conn";
+import { parseInvite } from "./core/invite";
 import { PROXY_BAD, onProxyStatus, resetNet, watchNetworkBack } from "./cloud/net";
 import { fetchResets, isResetEvent, onResetEvent, resetResets } from "./cloud/resets";
-import { onAccepted, resendUnacked, sendAcked, watchUnacked, type SentFrom } from "./cloud/send";
+import { asDraftImg, useDrafts } from "./drafts";
+import { lostRewinds, onAccepted, onCreated, onHistoryUsers, onIdle, onLanded, onRefused, restoreUnacked, resendUnacked, sendAcked, sendRewind, takeBack, watchUnacked, whereOf, type SentFrom, type Waiting } from "./cloud/send";
 
 let rewindModP: Promise<typeof import("./rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("./rewind"));
 
 export type PanelTab = "changes" | "files" | "output" | "terminal" | "preview" | "artifacts" | "tasks" | "details";
-export type SettingsTab = "general" | "appearance" | "claude" | "instructions" | "mcp" | "snippets" | "cloud" | "plugins" | "subscription" | "support" | "account";
+export type SettingsTab = "general" | "appearance" | "claude" | "instructions" | "mcp" | "snippets" | "schedules" | "cloud" | "plugins" | "subscription" | "support" | "account";
 export type ExportFormat = "md" | "html" | "full" | "raw" | "copy";
 export type SearchTab = "all" | "sessions" | "folders" | "skills" | "actions";
 
@@ -102,7 +105,7 @@ export interface UpdateSummary {
 export interface UpdateJob { version: string; phase: string; detail: string; got?: number; total?: number; ok?: boolean; error?: string; summary?: UpdateSummary }
 export interface UpdateView { notice: UpdateNotice | null; current: string; dismissed: boolean; job: UpdateJob | null }
 /** 打开 / 重开窗口 / 重启 C2 的进度，来自本地服务 GET /api/c2（server/c2ctl.mjs）。 */
-export interface CtlJob { kind: "open" | "window" | "restart"; phase: string; detail: string; ok?: boolean; error?: string }
+export interface CtlJob { kind: "open" | "window" | "restart" | "pair"; phase: string; detail: string; ok?: boolean; error?: string }
 
 const { invoke, on, onConn, onInfo, start } = transport;
 
@@ -117,7 +120,7 @@ interface S {
   error: string;
   switchJob: SwitchJob | null;
   /** 当前界面跑在哪个内核里（kernels.ts）；另一个内核的账号，合并进账号菜单 */
-  kernel: KernelKey | null; otherAccounts: KernelAccount[];
+
   update: UpdateView | null; applying: "" | "working" | string; // applying：空 / 正在装 / 失败原因
   c2: C2Info | null; ctlJob: CtlJob | null;
   rewind: Rewind | null; shell: ShellRun[];
@@ -125,15 +128,16 @@ interface S {
   activities: ActivityRecord[];
   panelOpen: boolean; panelTab: PanelTab; panelWidth: number; panelFile: string | null; panelFileLine: number | null;
   unseen: { changes: number; output: number };
-  draftInsert: { text: string; seq: number; /** 没送到的消息还回来：输入框空着才放，否则写成提示 */ lost?: string; /** 在输入框上方说一句，改完或发出就没了 */ note?: string; /** 替换整框草稿（空白页模板） */ replace?: boolean; /** 替换后选中的字符范围（如【…】） */ select?: [number, number] } | null;
+  draftInsert: { text: string; seq: number; /** 没送到的消息还回来，这里写原因（已经说过就空着）：输入框空着才放，否则写成提示 */ lost?: string; images?: { media_type: string; data: string }[]; /** 在输入框上方说一句，改完或发出就没了 */ note?: string; /** 替换整框草稿（空白页模板） */ replace?: boolean; /** 替换后选中的字符范围（如【…】） */ select?: [number, number] } | null;
   /** C2 Cloud 接力：正在哪个对话里写交接摘要（一次一个） */
   handoff: string | null;
   /** 让 Claude 写交接摘要，再带着它开新对话；不给就是当前对话。摘要已经写好的直接带走。 */
   startHandoff(session?: string): Promise<void>;
   // 能力 D：旁路提问 /btw、跨会话引用与发消息
-  /** 正在搬的对话：back 送回云端，here 移到这台电脑（一次一个） */
-  convMove: { id: string; to: "back" | "here" } | null;
-  moveConvHere(id: string): Promise<void>; sendConvBack(id: string): Promise<boolean>;
+  /** 正在搬的对话：back 送回云端，here 移到这台电脑（一次一个）。done / size 是搬了多少字节，刚开始还不知道 */
+  convMove: { id: string; to: "back" | "here"; done?: number; size?: number } | null;
+  /** auto：到时间自己移的，没移成也不在对话里说 */
+  moveConvHere(id: string, auto?: boolean): Promise<boolean>; reloadLocal(): Promise<void>; sendConvBack(id: string): Promise<boolean>;
   btwOpen: boolean;
   btwReturnSession: string | null;
   crossOpen: "ref" | "send" | null;
@@ -192,9 +196,9 @@ interface S {
   refreshMcp(): Promise<void>; toggleMcp(name: string, on: boolean): Promise<void>; reconnectMcp(name: string): Promise<void>; importMcp(): Promise<string>; addMcpServer(cfg: McpServerCfg, replace?: string): Promise<{ ok: boolean; message: string }>; removeMcpServer(name: string): Promise<{ ok: boolean; message: string }>;
   setPick(p: Partial<Pick<S, "model" | "effort" | "folder">>): void; togglePlan(): void;
   rename(id: string, title: string): void; archive(id: string, archived: boolean): void; remove(id: string): void; search(q: string): void;
-  switchAccount(id: string): Promise<void>; switchKernel(a: KernelAccount): Promise<void>; dismissSwitch(): void;
+  switchAccount(id: string): Promise<void>; dismissSwitch(): void;
   refreshUpdate(): Promise<void>; inspectUpdate(): Promise<void>; applyUpdate(): Promise<void>; dismissUpdate(): void; revealUpdate(): void;
-  c2Action(act: "open" | "window" | "restart"): Promise<void>; trustVersion(): Promise<void>;
+  c2Action(act: "open" | "window" | "restart" | "pair"): Promise<void>; trustVersion(): Promise<void>;
   startRewind(session: string, at: string | null, text: string, atMs?: number): void; cancelRewind(): void;
   runShell(command: string): Promise<void>; dropShell(id: number): void;
   setPanel(open: boolean): void; togglePanel(): void; setPanelTab(tab: PanelTab): void; setPanelWidth(w: number): void;
@@ -205,6 +209,8 @@ interface S {
   setCrossOpen(mode: "ref" | "send" | null): void;
   fetchSessionDigest(sessionId: string): Promise<string>;
   sendToSession(sessionId: string, text: string): Promise<void>;
+  /** 还没发出去的消息不等了，放回输入框 */
+  takeBackSend(id: string): void;
   openSplit(sessionId?: string): void;
   closeSplit(): void;
   swapSplit(): void;
@@ -247,6 +253,9 @@ let splitEchoText: string | null = null;
 let wantNew = false;
 let echoText: string | null = null;
 let pendingSendSnap: { folder: string; snapId: string } | null = null;
+// null 表示本轮未保存快照，结束时不把这一轮的改动记到上一轮。
+const turnSnapshots = new Map<string, string | null>();
+const SEND_SNAPSHOT_WAIT_MS = 5000;
 let oldestId: number | undefined;
 /** 先用本机缓存画出来的那一页（服务器回包到了就清掉）；以及这次打开是什么时候点的，记耗时用 */
 let cacheShown: { session: string; events: ChatEvent[] } | null = null;
@@ -310,8 +319,6 @@ const save = (o: Record<string, unknown>) => {
   try { localStorage.setItem(LS, JSON.stringify({ ...readSaved(), ...o })); } catch { /* */ }
 };
 
-/** 在这边加过的工作区。官方只认自己窗口里存的那份，每次启动、切账号都会拿它盖掉内核的列表，所以这里另记一份，连上后补推。 */
-const addedFolders = (): string[] => (Array.isArray(saved.added) ? saved.added : []);
 let pickingFolder = false;
 
 export const useC2 = create<S>((set, get) => {
@@ -414,31 +421,23 @@ export const useC2 = create<S>((set, get) => {
   };
 
   // 设置写回原版 C2：只在内嵌模式下有意义（浏览器开发模式没有原版窗口可写）。
-  // 老 iframe 模式写不进去时只提示，不退回直接写 localStorage，那样会被原版 savePrefs() 覆盖；壳里另外自己记着，不用提示。
   const persistToC2 = async (patch: Record<string, unknown>) => {
-    if (!isEmbedded || await writeParentPrefs(patch) || isShell) return;
-    get().localNote("这次改动已经生效，但没能写回 C2 原窗口的设置，C2 重启后会恢复成原来的值。按 Cmd+Shift+R 刷新整个窗口后再改一次。", "warn");
+    if (isEmbedded && !(await writeParentPrefs(patch))) {
+      get().localNote("改动仅对本次使用生效。要保留这个设置，请在 C2 Cloud App 中修改。", "warn");
+    }
   };
-
-  // 壳里改过的设置自己记着，连上后重新生效（own-prefs.ts）
-  const ownPrefs = (): OwnPrefs => (isShell && isEmbedded && saved.own) || {};
-  const pushOwn = () => Promise.all(Object.entries(ownPrefs()).map(([key, e]) => {
-    const cmd = KERNEL_CMD[key as OwnKey]?.(e.now as never);
-    return cmd && invoke(...cmd);
-  }));
-  const changePref = async <K extends OwnKey>(key: K, value: Prefs[K]) => {
+  const changePref = async <K extends PrefKey>(key: K, value: Prefs[K]) => {
     const cmd = KERNEL_CMD[key]?.(value);
     if (cmd) await invoke(...cmd);
-    if (isShell && isEmbedded) save({ own: remember(ownPrefs(), key, get().prefs[key], value) });
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
-    void persistToC2({ [key]: value });
+    await persistToC2({ [key]: value });
   };
 
   /** 把文件夹加到工作区列表最前面，告诉内核，并记下来 */
   const allowFolder = async (path: string) => {
     const folders = [...new Set([path, ...get().prefs.folders])];
     await invoke("set_folders", { folders });
-    save({ added: [...new Set([path, ...addedFolders()])] });
+    await persistToC2({ folders });
     set((st) => ({ prefs: { ...st.prefs, folders } }));
   };
 
@@ -448,67 +447,24 @@ export const useC2 = create<S>((set, get) => {
   };
   /** 改 MCP 列表都走这里：内核收下了才存 */
   const changeMcp = async (next: McpServerCfg[]) => {
-    const prev = get().prefs.mcp;
     await pushMcp(next);
     set((s) => ({ prefs: { ...s.prefs, mcp: next } }));
-    if (!isShell) void persistToC2({ mcp: next });
-    await saveOwnMcp(next, prev);
+    if (isCoreMode) await saveOwnMcp(next);
+    else await persistToC2({ mcp: next });
     await get().refreshMcp();
   };
-  // 官方窗口自己刷新时也会盖掉内核的列表和设置，而连接不断、这边收不到消息：隔一会儿核对一次
-  if (isShell && isEmbedded) setInterval(() => {
-    if (get().conn !== "ready") return;
-    if (hasOwnMcp()) invoke<McpRuntimeState[]>("mcp_status", {}, 8000).then((have) => {
-      if (mcpDrifted(get().prefs.mcp, have)) return pushMcp(get().prefs.mcp);
-    }).catch(() => { /* 下次再看 */ });
-    if (Object.keys(ownPrefs()).length) invoke<Record<string, string>>("__prefs", {}, 8000).then((v) => {
-      const before = ownPrefs();
-      const { own, prefs } = settle(before, officialPrefs(JSON.parse(v["c2ly-prefs"])));
-      // 没变的不动：新对话在哪里运行可能临时换过
-      const moved = (Object.keys(before) as OwnKey[]).filter((k) => own[k] !== before[k]);
-      if (moved.length) {
-        save({ own });
-        set((s) => ({ prefs: { ...s.prefs, ...Object.fromEntries(moved.map((k) => [k, prefs[k]])) } }));
-      }
-      return pushOwn();
-    }).catch(() => { /* 下次再看 */ });
-  }, 30_000);
-
-  /** 官方存的设置里这边也能改的几项，补上默认值 */
-  const officialPrefs = (p: any): Pick<Prefs, OwnKey> => ({
-    snippets: (Array.isArray(p.snippets) ? p.snippets : []).filter((x: any) => x && typeof x.n === "string" && typeof x.v === "string" && x.n && x.v),
-    editor: String(p.editor || "vscode"),
-    consent: p.consent === "exec" || p.consent === "all" ? p.consent : "skip",
-    denyAsk: !!p.denyAsk,
-    writesInFolder: !!p.writesInFolder,
-    net: p.net !== false,
-    hooks: !!p.hooks,
-    keepRunning: !!p.keepRunning,
-    askFirst: !!p.askFirst,
-    place: p.place === "cloud" ? "cloud" : "computer",
-    filesPlace: p.filesPlace === "cloud" ? "cloud" : p.filesPlace === "pc" ? "pc" : "",
-    exportWork: !!p.exportWork,
-  });
-
-  const loadPrefsFromC2 = () => Promise.all([invoke<Record<string, string>>("__prefs"), loadOwnMcp()]).then(([v]) => {
+  const officialBridge = isShell && isEmbedded && !isCoreMode;
+  const loadPrefsFromC2 = () => Promise.all([invoke<Record<string, string>>("__prefs"), isCoreMode ? loadOwnMcp().catch(() => {}) : undefined]).then(([v]) => {
     let p: any = {}; try { p = JSON.parse(v["c2ly-prefs"] || "{}"); } catch { /* */ }
     const accounts: Account[] = (p.connections || []).map((c: any) => ({ id: String(c.id), name: String(c.name || "C2") }));
     const name = accounts.find((c) => c.id === p.active)?.name || "";
     const official = officialPrefs(p);
-    const mine = settle(ownPrefs(), official);
-    if (Object.keys(ownPrefs()).length) {
-      save({ own: mine.own });
-      pushOwn().catch((e) => console.warn("[store] 重新下发设置", e));
-    }
-    const theirs: string[] = p.folders || [];
-    const folders = [...new Set([...addedFolders(), ...theirs])];
-    if (folders.length > theirs.length) invoke("set_folders", { folders }).catch((e) => console.warn("[store] set_folders", e));
-    const mcp = mergeMcp((Array.isArray(p.mcp) ? p.mcp : []).filter((m: any) => m && typeof m.name === "string").map(normalizeMcp));
-    if (isEmbedded && hasOwnMcp()) pushMcp(mcp).catch((e) => console.warn("[store] set_mcp", e));
+    const folders = Array.isArray(p.folders) ? p.folders : [];
+    const mcp = isCoreMode ? coreMcp() : (Array.isArray(p.mcp) ? p.mcp : []).filter((m: any) => m && typeof m.name === "string").map(normalizeMcp);
     const prefs: Prefs = {
       folders, lastFolder: p.lastFolder || "", model: p.model || "", effort: p.effort || "",
       name, accounts, active: String(p.active || ""), mcp,
-      ...official, ...mine.prefs,
+      ...official,
       me: String(p.me?.[p.active] || ""),
     };
     set((s) => ({
@@ -516,9 +472,9 @@ export const useC2 = create<S>((set, get) => {
       sessions: s.sessions.length ? s.sessions : (readSessionsCache<Session>(prefs.active) || []),
       usage: s.usage || loadUsageCache(prefs.active),
       member: s.member || (isEmbedded ? name : ""),
-      model: saved.model ?? prefs.model,
-      effort: saved.effort ?? prefs.effort,
-      folder: s.folder || saved.folder || prefs.lastFolder || prefs.folders[0] || "",
+      model: officialBridge ? prefs.model : saved.model ?? prefs.model,
+      effort: officialBridge ? prefs.effort : saved.effort ?? prefs.effort,
+      folder: (!officialBridge && (s.folder || saved.folder)) || prefs.lastFolder || prefs.folders[0] || "",
     }));
     // 若刚才已有服务器会话列表到了但 prefs.active 还没回来，这里顺手落一份缓存
     const curSessions = get().sessions;
@@ -526,23 +482,56 @@ export const useC2 = create<S>((set, get) => {
     void loadLocal();
   }).catch(() => {});
 
+  if (officialBridge) window.addEventListener("focus", () => {
+    if (get().conn !== "ready" || !(get().settingsTab || officialEdit.pending)) return;
+    officialEdit.pending = false;
+    void loadPrefsFromC2();
+  });
+
+  // 内置核心：core/conn.ts 改了连接或切了账号。换了账号就先把上一个账号的东西清掉
+  if (ownsCore) window.addEventListener(PREFS_EVENT, () => {
+    const was = get().prefs.active, now = String(readParentPrefs()?.active || "");
+    if (was !== now) {
+      if (was) forgetAccount({ status: "" });
+      set((s) => ({ prefs: { ...s.prefs, active: now, me: String(readParentPrefs()?.me?.[now] || "") } }));
+    }
+    void loadPrefsFromC2();
+  });
+
+  /** 没连上，但正在重连：消息先留着，连上自动发 */
+  const reconnecting = () => ["offline", "connecting", "error"].includes(get().status);
   /** 发消息都走这里。Cloud 的服务器会回确认，没确认的重连后重发；desk 照旧。 */
   const chatSend = (msg: any, typed: string, from: SentFrom) => {
     const s = get();
     if (!cloudOn(s)) return control({ t: "chat_send", ...msg });
-    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.prefs.place, ask: s.prefs.askFirst }, typed, s.prefs.active, from);
+    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.prefs.place, ask: s.prefs.askFirst }, typed, s.prefs.active, from, reconnecting());
   };
-  watchUnacked((u) => {
-    const s = get(), session: string | null = u.msg.session;
-    if (!session && echoText === u.msg.text) { wantNew = false; echoText = null; pendingSendSnap = null; }
+  if (isCoreMode) on("core-outbox", (entries: any) => restoreUnacked(entries));
+  /** 没办成的消息把字和图还给人：还停在原处就放回输入框，不然写成提示。why 空着表示原因已经显示过了。 */
+  const giveBack = (u: Waiting, why: string) => {
+    const s = get(), session = whereOf(u);
+    if ((!session || u.rewind) && echoText === u.msg.text) { wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null; }
     if (u.account !== s.prefs.active) return; // 另一个账号写的，不放到这边
     if (u.msg.text === HANDOFF_PROMPT && session === s.handoff) { dropHandoff(); set({ handoff: null }); }
-    const why = "有一条消息几分钟都没送达服务器" + (u.msg.images?.length ? "（图片要重新添加）" : "");
-    if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); splitTl.note(`${why}，请再发一次：\n${u.typed}`, "err"); syncSplit(); return; }
-    if (u.from === "main" && session === s.current && u.typed) { set({ draftInsert: { text: u.typed, seq: ++draftSeq, lost: why } }); return; }
-    if (!session && s.current) { s.localNote(`${why}（新对话），请再发一次：\n${u.typed}`, "err"); return; }
-    s.localNoteFor(session, `${why}，请再发一次：\n${u.typed}`, "err");
-  });
+    const images: { media_type: string; data: string }[] = u.msg.images || [];
+    const line = `${why || "有一条消息没有发出"}${images.length ? "（图片要重新添加）" : ""}，请再发一次：\n${u.typed}`;
+    if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); splitTl.note(line, "err"); syncSplit(); return; }
+    if (u.from === "main" && session === s.current && (u.typed || images.length)) {
+      // 重来的字由 rewind 那一路放进输入框
+      if (u.rewind && !s.rewind) {
+        set({ rewind: { ...u.rewind, text: u.typed, seq: ++rewindSeq } });
+        useDrafts.getState().setImgs(`${u.account}::${session}`, images.map(asDraftImg));
+        if (why) s.localNote(`${why}，文字已放回输入框。`, "err");
+        return;
+      }
+      set({ draftInsert: { text: u.typed, images, seq: ++draftSeq, lost: why } });
+      return;
+    }
+    if (!session && s.current) { s.localNote(`新对话：${line}`, "err"); return; }
+    s.localNoteFor(session, line, "err");
+  };
+  const REWIND_LOST = "「从这里重来」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）";
+  watchUnacked((u) => giveBack(u, u.rewind ? REWIND_LOST : "有一条消息几分钟都没送达服务器"));
 
   // ---- C2 Cloud：保存在这台电脑上的对话 ----
   // 列表合在 sessions 里（local: true）；历史、导出、摘要都读本机文件，再照服务器的格式交给 onChat，后面的路一样。
@@ -603,6 +592,11 @@ export const useC2 = create<S>((set, get) => {
     set({ conn, connDetail });
     mark(`conn ${conn}`);
     if (conn === "ready") {
+      if (isCoreMode) {
+        void loadPrefsFromC2();
+        if (!get().status) set({ status: "stopped" });
+        return; // the snapshot/live online event triggers chat/history requests once
+      }
       syncParentNotifyDedup();
       // 内嵌模式没有握手快照，iframe 刷新后不知道当前连接状态：先问原版设备循环在不在跑。
       // 没在跑就记成 stopped（和原版 c2ly-status 同名），不再等会话列表回来后猜成 online。
@@ -612,6 +606,7 @@ export const useC2 = create<S>((set, get) => {
         }).catch(() => {});
       }
       control({ t: "chat_list" }).catch(() => {});
+      get().fetchCCSettings(); // 上下文圆环要按自动压缩阈值算
       loadPrefsFromC2();
       const cur = get().current;
       setOnline(true);
@@ -636,6 +631,7 @@ export const useC2 = create<S>((set, get) => {
     set({ update: { notice, current: notice.current, dismissed: dismissedVer === notice.version, job: null } });
   };
   on("c2ly-update", (payload: any) => {
+    if (isCoreMode) { if (payload?.version) get().localNote(`官方核心有新版 ${payload.version}，等 Urd 更新后就会用上。`); return; }
     if (!isEmbedded) { setTimeout(() => get().refreshUpdate(), 400); return; }
     takeUpdate(payload);
   });
@@ -645,6 +641,19 @@ export const useC2 = create<S>((set, get) => {
   // 刷新后补读原版记着的最近一次额度，不然左下角额度要等 C2 下一次推送才出来
   if (isEmbedded) setTimeout(() => { const u = readParentUsage(); if (u && typeof u === "object" && !get().usage) set({ usage: u }); }, 0);
   let resetsAsked = false;
+  /** 换账号：上一个账号的对话、额度、弹窗都清掉 */
+  const forgetAccount = (more: Partial<S>) => {
+    get().newChat();
+    turnSnapshots.clear();
+    localList = []; sessionsFromServer = false; resetsAsked = false;
+    resetCloudSet(); resetBilling(); resetHandoff(); resetShare(); resetBackup(); resetLocalBackup(); resetNet(); resetResets();
+    set({
+      sessions: [], consents: [], usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
+      // 这两份按账号存在服务器上：不清的话，设置页显示的是上一个账号的值，长期指令还会存到新账号里
+      ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
+      ...more,
+    });
+  };
   watchNetworkBack(() => cloudOn(get()));
   setInterval(() => { if (get().status === "online" && cloudOn(get())) fetchResets(); }, 15 * 60_000);
   on("c2ly-status", (p) => {
@@ -653,12 +662,14 @@ export const useC2 = create<S>((set, get) => {
     const prev = get().status;
     set({ status: next });
     setOnline(next === "online");
-    onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg }));
+    if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
-    if (next === "online" && prev !== "online") resendUnacked(get().prefs.active);
+    if (prev === "online" && next !== "online") for (const u of lostRewinds()) giveBack(u, REWIND_LOST);
+    if (next === "online" && prev !== "online") resendUnacked(isCoreMode ? readParentPrefs()?.active : get().prefs.active);
     // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
       control({ t: "chat_list" }).catch(() => {});
+      get().fetchCCSettings();
       if (cloudOn(get())) { resetsAsked = true; fetchResets(); }
       loadPrefsFromC2();
       const cur = get().current;
@@ -686,7 +697,7 @@ export const useC2 = create<S>((set, get) => {
   on("c2ly-policy", (p: any) => { if (p && typeof p === "object" && "network" in p) set({ adminNet: p.network !== false }); });
   on("c2ly-consent", (q: any) => {
     if (!q || !q.id) return;
-    set((s) => ({ consents: [...s.consents.filter((c) => c.id !== q.id), { id: String(q.id), tool: q.tool, summary: q.summary, at: Date.now() }] }));
+    set((s) => ({ consents: [...s.consents.filter((c) => c.id !== String(q.id)), { id: String(q.id), tool: q.tool, summary: q.summary, at: Date.now() }] }));
     reportAttention("permission", `${q.tool || "工具"}：${String(q.summary || "等待确认").slice(0, 90)}`, "需要你批准");
   });
   on("c2ly-activity", (a: any) => {
@@ -704,6 +715,8 @@ export const useC2 = create<S>((set, get) => {
     if (v.t === "event" && !v.session && isBilling(v.kind)) { onBilling(v.kind, String(v.text ?? "")); return; }
     // 分享链接：拿到的人就能看，同样不进记录
     if (v.t === "event" && isShare(v.kind)) { onShare(String(v.session || ""), String(v.text ?? "")); return; }
+    if (v.t === "event" && v.kind === "mobile_pair") return; // 带登录链接，只给 core/conn.ts 画二维码
+    if (v.t === "event" && isLocalBackup(v.kind)) { onLocalBackup(v.kind, String(v.text ?? "")); return; }
     if (v.t === "event" && isBackup(v.kind)) { onBackup(v.kind, String(v.text ?? "")); return; }
     if (v.t === "event" && isResetEvent(v.kind)) { onResetEvent(v.kind, String(v.text ?? ""), (msg, tone) => get().localNote(msg, tone)); return; }
     const s = get();
@@ -732,7 +745,7 @@ export const useC2 = create<S>((set, get) => {
     if (v.t === "event" && v.kind === "error" && !v.session && s.acctAsk === "busy") set({ acctAsk: "" });
     if (v.t === "card") {
       const when = v.expires_at ? new Date(v.expires_at * 1000).toLocaleString() : "";
-      set({ cardNotice: { ok: !!v.ok, text: v.ok ? (when ? `续期成功，有效期至 ${when}` : String(v.message || "兑换成功")) : String(v.message || "兑换失败") } });
+      set({ cardNotice: { ok: !!v.ok, text: v.ok ? (when ? `续期成功，有效期至 ${when}` : serverText(String(v.message || "兑换成功"))) : serverText(String(v.message || "兑换失败")) } });
       return;
     }
     if (v.t === "chat_search_hits") {
@@ -758,7 +771,7 @@ export const useC2 = create<S>((set, get) => {
       return;
     }
     if (v.t === "history") {
-      if (!v.before) onHandoffHistory(v.session, v.events || []);
+      if (!v.before) { onHandoffHistory(v.session, v.events || []); onHistoryUsers(v.session, v.events || []); }
       if (peekJob && v.session === peekJob.session) {
         peekJob.events = (v.events || []).concat(peekJob.events);
         if (v.more && v.events?.length && peekJob.events.length < 160) return;
@@ -831,6 +844,8 @@ export const useC2 = create<S>((set, get) => {
     }
     if (v.t !== "event") return;
     const kind: string = v.kind;
+    // 官方窗口里答过了、那一步也做完了：这边只看不答的授权卡片收起来（官方不另外通知）
+    if ((kind === "tool_result" || kind === "tool_error") && s.c2?.windowOnly && s.consents.length) set({ consents: [] });
     if (kind === "accepted") { onAccepted(String(v.text || "")); return; }
     if (isConvEvent(kind)) { onConvAnswer(kind, String(v.text || "")); return; }
     if (isFileEvent(kind)) { onFileAnswer(kind, String(v.text || "")); return; }
@@ -839,6 +854,8 @@ export const useC2 = create<S>((set, get) => {
     if (isTermEvent(kind)) { onTermEvent(kind, String(v.text || "")); return; }
     if (isShellEvent(kind)) { onShellDone(String(v.text || "")); return; }
     if (v.session) onHandoffEvent(v.session, kind, String(v.text ?? ""));
+    if (kind === "user") onLanded(v.session, String(v.text ?? ""));
+    if (kind === "status" && v.text === "idle") onIdle(v.session);
     if (kind === "error" && exportJob && v.session === exportJob.session) {
       exportJob = null; set({ exporting: false }); get().localNote(`导出失败：${v.text}`, "err"); return;
     }
@@ -846,7 +863,10 @@ export const useC2 = create<S>((set, get) => {
       fullExportJob = null; set({ exporting: false }); get().localNote(`导出失败：${v.text}`, "err"); return;
     }
     if (kind === "created") {
+      const opened = onCreated();
+      if (wantNew && opened) echoText = opened.msg.text; // 断线时连着写了几条新对话：对上是哪一条
       if (wantNew || !s.current) {
+        const sentHere = wantNew;
         wantNew = false;
         resetStream();
         tl = new Timeline(v.session, rewinding ? undefined : null);
@@ -857,10 +877,11 @@ export const useC2 = create<S>((set, get) => {
           planBy: { ...st.planBy, [v.session]: st.planBy[""] || false, "": false },
           items: tl!.items, todos: tl!.todos, context: tl!.context, compactedFrom: tl!.compactedFrom, stats: tl!.stats,
         }));
-        const bound = pendingSendSnap;
+        const bound = sentHere ? pendingSendSnap : null;
         pendingSendSnap = null;
+        if (sentHere) turnSnapshots.set(v.session, bound?.snapId ?? null);
         if (bound) void loadRewind().then((rw) => rw.bindSnapshotById(bound.folder, bound.snapId, v.session)).catch(() => {});
-        else {
+        else if (!sentHere) {
           const dir = folderOf(get());
           if (dir) void loadRewind().then((rw) => rw.bindPendingSnapshot(dir, v.session)).catch(() => {});
         }
@@ -889,7 +910,11 @@ export const useC2 = create<S>((set, get) => {
         if (v.session === s.current) { flushStream(); tl?.expireCards(); sync(); }
         if (v.session === s.splitSession) { flushSplitStream(); splitTl?.expireCards(); syncSplit(); }
         const dir = target?.folder || (v.session === s.current ? folderOf(get()) : "");
-        if (dir) void loadRewind().then((rw) => rw.markTurnEnd(dir, v.session)).catch(() => {});
+        const snapId = turnSnapshots.get(v.session);
+        if (snapId !== null) {
+          turnSnapshots.delete(v.session);
+          if (dir) void loadRewind().then((rw) => rw.markTurnEnd(dir, v.session, snapId)).catch(() => {});
+        }
       }
       return;
     }
@@ -913,13 +938,21 @@ export const useC2 = create<S>((set, get) => {
         return { awaitingSessions: rest };
       });
     }
-    if (kind === "queued") { if (!v.session || v.session === s.current) { flushStream(); tl?.note("服务器繁忙，你的消息正在排队，请稍等…"); sync({ lastActivity: Date.now(), lastKind: "queued" }); } return; }
+    if (kind === "queued") { if (!v.session || v.session === s.current) { flushStream(); tl?.note(/restarting for an update/.test(String(v.text)) ? "服务器正在更新，你的消息已经存下，更新完会自动开始。" : "服务器繁忙，你的消息正在排队，请稍等…"); sync({ lastActivity: Date.now(), lastKind: "queued" }); } return; }
     if (kind === "error" && !v.session) {
       // C2 Cloud 设置页的出错（登录、记忆、插件、容器）：开着「云端与登录」或「插件」页就显示在页里
       const r = onSettingsError(String(v.text ?? ""), s.accountInfo, s.settingsTab === "cloud" || s.settingsTab === "plugins");
       if (r.clearLink && s.accountInfo) set({ accountInfo: { ...s.accountInfo, login_url: null } });
-      if (!r.handled) set({ error: v.text });
+      if (!r.handled) set({ error: serverText(String(v.text ?? "")) });
+      const back = !r.handled && onRefused("", String(v.text ?? ""));
+      if (back) giveBack(back, "");
+      // 服务器拒绝了保存：不会再有 settings / instructions 回包，把控件放开（原版 app.js:3134）
+      if (s.ccSaving || s.instSaving) set({ ccSaving: false, instSaving: false });
       return;
+    }
+    if (kind === "error") {
+      const back = onRefused(v.session, String(v.text ?? ""));
+      if (back) queueMicrotask(() => giveBack(back, "")); // 先让下面把原因写进对话
     }
     if (v.session === s.splitSession && splitTl) {
       if (kind === "delta" || kind === "thinking_delta") {
@@ -950,7 +983,7 @@ export const useC2 = create<S>((set, get) => {
     if (v.session !== s.current || !tl) {
       if (kind === "error" && v.text !== "stopped by the user") {
         flash("error");
-        reportAttention("error", String(v.text || "执行出错").slice(0, 90), "任务出错");
+        reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), "任务出错");
       }
       return;
     }
@@ -981,7 +1014,7 @@ export const useC2 = create<S>((set, get) => {
     if (kind === "user") echoText = null;
     if (kind === "error" && v.text !== "stopped by the user") {
       flash("error");
-      reportAttention("error", String(v.text || "执行出错").slice(0, 90), "任务出错");
+      reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), "任务出错");
     }
     if (kind === "compaction") flash("compacting", 3000);
     const was = tl.context;
@@ -1049,7 +1082,6 @@ export const useC2 = create<S>((set, get) => {
     flash: null, lastActivity: Date.now(), lastKind: "",
     error: "",
     switchJob: null,
-    kernel: null, otherAccounts: [],
     update: null, applying: "",
     c2: null, ctlJob: null,
     rewind: null, shell: [],
@@ -1290,7 +1322,7 @@ export const useC2 = create<S>((set, get) => {
       const createsNewSession = !cur || !!rw;
       const snapDir = folderOf(s);
       let takenSnap: { folder: string; snapId: string } | null = null;
-      if (snapDir && await native.available()) {
+      if (snapDir) {
         try {
           const rwMod = await loadRewind();
           // 新会话和 chat_rewind 都会创建新分支会话：先暂不绑定到旧会话 cur，等 created 拿到新 sessionId 后精确绑定
@@ -1299,19 +1331,21 @@ export const useC2 = create<S>((set, get) => {
             label: typed.slice(0, 60),
             kind: "turn",
             backgroundPrune: true,
+            maxWaitMs: SEND_SNAPSHOT_WAIT_MS,
           });
-          if (createsNewSession) takenSnap = { folder: snapDir, snapId: snap.id };
+          takenSnap = { folder: snapDir, snapId: snap.id };
           // 跳过了哪些文件不在这里提示，回退确认框里会列出来
         } catch (e: any) {
           const msg = e?.message || String(e);
-          if (!/不适合作为快照工作区/.test(msg)) {
+          if (msg !== "原生通道不可用" && !/不适合作为快照工作区/.test(msg)) {
             get().localNoteFor(cur, `本轮未拍下文件快照（${msg}），消息将继续发送`, "warn");
           }
         }
-        // 等待拍快照期间若切换了会话，立刻中止以免发错会话
-        if (get().current !== cur) {
-          get().localNoteFor(cur, "拍快照期间切换了会话，已取消本次发送以免发错会话", "warn");
-          throw new Error("session changed");
+        // 等待快照期间可能切换会话、账号或工作区。
+        const current = get();
+        if (current.current !== cur || current.prefs.active !== s.prefs.active || folderOf(current) !== snapDir) {
+          get().localNoteFor(cur, "发送准备期间会话、账号或工作区发生变化，已取消发送", "warn");
+          throw new Error("send target changed");
         }
       }
       // ! 跑过的命令和输出放在前面（格式同 Claude Code 和原版 cli.js）
@@ -1320,21 +1354,28 @@ export const useC2 = create<S>((set, get) => {
       const notes = done.filter((r) => !r.never).map((r) => `<bash-input>${r.command}</bash-input>\n<bash-stdout>${r.out}</bash-stdout>` + (r.code ? `\n<bash-exit-code>${r.code}</bash-exit-code>` : "")).join("\n\n");
       const text = notes ? notes + "\n\n" + typed : typed;
       if (createsNewSession) { wantNew = true; echoText = text; pendingSendSnap = takenSnap; }
+      const snapshotSession = createsNewSession ? null : cur;
+      const previousSnap = snapshotSession ? turnSnapshots.get(snapshotSession) : undefined;
+      if (snapshotSession) turnSnapshots.set(snapshotSession, takenSnap?.snapId ?? null);
       try {
         touch("send"); // 等待行从这一刻算「轮到模型」
         if (rw) {
           rewinding = true;
           set((st) => ({ planBy: { ...st.planBy, "": !!st.planBy[cur || ""] } })); // 新对话沿用计划模式
-          await control({ t: "chat_rewind", session: rw.session, at: rw.at || undefined, text, model: s.model || null, effort: s.effort || null, images, plan: !!s.planBy[cur || ""] });
+          await sendRewind({ t: "chat_rewind", session: rw.session, at: rw.at || undefined, text, model: s.model || null, effort: s.effort || null, images, plan: !!s.planBy[cur || ""] }, typed, s.prefs.active, rw);
           set({ rewind: null });
         } else {
           await chatSend({ session: cur, text, model: s.model || null, effort: s.effort || null, images,
             folder: !cur ? s.folder || null : null, plan: !!s.planBy[cur || ""] }, typed, "main");
         }
         if (done.length) set((st) => ({ shell: st.shell.filter((r) => !done.includes(r)) }));
-      } catch (e: any) {
+      } catch (e) {
         wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null;
-        if (tl) { tl.note(`没有发出：${e.message}`, "err"); sync(); } else set({ error: `没有发出：${e.message}` });
+        if (snapshotSession) {
+          if (previousSnap === undefined) turnSnapshots.delete(snapshotSession);
+          else turnSnapshots.set(snapshotSession, previousSnap);
+        }
+        get().localNoteFor(cur, `没有发出：${e instanceof Error ? e.message : String(e)}`, "err");
         throw e;
       }
     },
@@ -1352,9 +1393,14 @@ export const useC2 = create<S>((set, get) => {
         return { awaitingSessions: rest };
       });
     },
-    consentReply(id, allow) {
-      set((s) => ({ consents: s.consents.filter((c) => c.id !== id) }));
-      invoke("consent_reply", { id, allow }).catch(() => {});
+    async consentReply(id, allow) {
+      try {
+        const delivered = await invoke("consent_reply", { id, allow });
+        set((s) => ({ consents: s.consents.filter((c) => c.id !== id) }));
+        if (delivered === false) get().localNote("这条权限请求已结束。", "warn");
+      } catch {
+        get().localNote("权限选择发送失败，请重试。", "err");
+      }
     },
     async setConsentMode(mode) {
       try {
@@ -1374,9 +1420,8 @@ export const useC2 = create<S>((set, get) => {
       void changePref("snippets", snippets);
     },
     openSettings(tab = "general") {
+      if (officialBridge && get().conn === "ready") void loadPrefsFromC2();
       set({ settingsTab: tab, cardNotice: null, instNotice: "" });
-      if (tab === "claude" && !get().ccValues) get().fetchCCSettings();
-      if (tab === "instructions" && get().instructions === null) get().fetchInstructions();
       if (tab === "mcp") get().refreshMcp();
       if (tab === "account" || tab === "cloud") get().fetchAccountInfo();
     },
@@ -1404,6 +1449,7 @@ export const useC2 = create<S>((set, get) => {
     },
     async redeemCard(code) {
       set({ cardNotice: null });
+      if (parseInvite(code)) { set({ cardNotice: { ok: false, text: "这是加入码，用来添加账号，不能续期。" } }); return; }
       try { await control({ t: "redeem_card", code: code.trim() }); }
       catch (e: any) { set({ cardNotice: { ok: false, text: e?.message || String(e) } }); }
     },
@@ -1465,7 +1511,13 @@ export const useC2 = create<S>((set, get) => {
         return { ok: false, message: `删除 ${name} 失败：${e?.message || String(e)}` };
       }
     },
-    setPick(p) { set(p); save(p); },
+    setPick(p) {
+      set(p);
+      if (officialBridge) {
+        const { folder, ...patch } = p;
+        void persistToC2(folder === undefined ? patch : { ...patch, lastFolder: folder });
+      } else save(p);
+    },
     togglePlan() { const k = get().current || ""; set((s) => ({ planBy: { ...s.planBy, [k]: !s.planBy[k] } })); },
     rename(id, title) { control({ t: "chat_rename", session: id, title }).catch(() => {}); },
     archive(id, archived) { control({ t: "chat_archive", session: id, archived }).catch(() => {}); if (archived && id === get().current) get().newChat(); },
@@ -1477,21 +1529,24 @@ export const useC2 = create<S>((set, get) => {
       }
       control({ t: "chat_delete", session: id }).catch(() => {}); if (id === get().current) get().newChat();
     },
-    async moveConvHere(id) {
+    reloadLocal: loadLocal,
+    async moveConvHere(id, auto = false) {
       const me = account();
       const busy = get().convMove;
-      if (busy) { get().localNote("正在搬另一个对话，等它搬完再移。", "warn"); return; }
-      if (!me || !isOnline()) { get().localNote("没有连上服务器，先等连接恢复。", "warn"); return; }
+      if (busy) { if (!auto) get().localNote("正在搬另一个对话，等它搬完再移。", "warn"); return false; }
+      if (!me || !isOnline()) { if (!auto) get().localNote("没有连上服务器，先等连接恢复。", "warn"); return false; }
       set({ convMove: { id, to: "here" } });
       try {
-        await moveHere(me, id, loadLocal);
+        await moveHere(me, id, loadLocal, (done, size) => set({ convMove: { id, to: "here", done, size } }));
         // 开着的话会从本机重新加载一遍，提示排在加载完之后
         const q = pendingSessionNotes.get(id) || [];
         q.push({ text: "这个对话已移到这台电脑，服务器上已清除。", tone: undefined });
         pendingSessionNotes.set(id, q);
         setLists(onServer(get().sessions).filter((c) => c.id !== id));
+        return true;
       } catch (e: any) {
-        get().localNoteFor(id, `没有移走，对话仍在服务器上：${e?.message || e}`, "err");
+        if (!auto) get().localNoteFor(id, `没有移走，对话仍在服务器上：${e?.message || e}`, "err");
+        return false;
       } finally {
         set({ convMove: null });
         void loadLocal();
@@ -1504,10 +1559,11 @@ export const useC2 = create<S>((set, get) => {
       if (going) return going;
       const job = (async () => {
         const fail = (why: string) => { get().localNoteFor(id, `没能送回云端，对话仍在这台电脑上：${why}`, "err"); return false; };
+        // 后台在搬别的对话：排在它后面，不叫人再发一次
+        while (get().convMove) await new Promise<void>((ok) => { const off = useC2.subscribe((st) => { if (!st.convMove) { off(); ok(); } }); });
         if (!isOnline()) return fail("没有连上服务器");
-        if (get().convMove) return fail("正在搬另一个对话，等它搬完再试");
         set({ convMove: { id, to: "back" } });
-        try { await sendBack(account(), id); } catch (e: any) { return fail(e?.message || String(e)); } finally { set({ convMove: null }); }
+        try { await sendBack(account(), id, (done, size) => set({ convMove: { id, to: "back", done, size } })); } catch (e: any) { return fail(e?.message || String(e)); } finally { set({ convMove: null }); }
         localList = localList.filter((c) => c.id !== id);
         const st = get();
         set({ sessions: st.sessions.map((c) => { if (c.id !== id || !c.local) return c; const { local: _l, size: _s, ...rest } = c; return rest; }) });
@@ -1529,10 +1585,11 @@ export const useC2 = create<S>((set, get) => {
       }, 250);
     },
     async switchAccount(id) {
+      if (ownsCore) { await switchTo(id); return; }
       if (isShell) {
         // 壳里以单账号为主：账号在官方 C2 Cloud 窗口里切，这里只把它叫出来
         const name = get().prefs.accounts.find((a) => a.id === id)?.name || id;
-        set({ switchJob: { id, name, phase: "failed", detail: "C2 Desktop 里请在 C2 Cloud 窗口切换账号，已把它叫出来", ok: false } });
+        set({ switchJob: { id, name, phase: "failed", detail: "Urd 里请在 C2 Cloud 窗口切换账号，已把它叫出来", ok: false } });
         void kernelCtl("window").catch(() => undefined);
         return;
       }
@@ -1545,12 +1602,7 @@ export const useC2 = create<S>((set, get) => {
         }
         const acct = get().prefs.accounts.find((a) => a.id === id);
         switchingNative = true;
-        get().newChat();
-        localList = []; sessionsFromServer = false; resetsAsked = false; resetCloudSet(); resetBilling(); resetHandoff(); resetShare(); resetBackup(); resetNet(); resetResets();
-        set({
-          switchJob: { id, name: acct?.name || id, phase: "switching", detail: "正在切换账号" },
-          sessions: [], consents: [], usage: null, member: "", status: "", accountInfo: null, cloudState: null, handoff: null,
-        });
+        forgetAccount({ status: "", switchJob: { id, name: acct?.name || id, phase: "switching", detail: "正在切换账号" } });
         try {
           await fn(id);
           await loadPrefsFromC2();
@@ -1567,9 +1619,7 @@ export const useC2 = create<S>((set, get) => {
       const job: SwitchJob = await r.json();
       if (r.status !== 202) { set({ switchJob: { ...job, ok: false, detail: job.detail || job.error || `切换没有开始（${r.status}）` } }); return; }
       // 新账号有自己的对话：先清空，等重连后 chat_list 重新拉。终端是本机的，跟账号无关，留着
-      get().newChat();
-      localList = []; sessionsFromServer = false; resetsAsked = false; resetCloudSet(); resetBilling(); resetHandoff(); resetShare(); resetBackup(); resetNet(); resetResets();
-      set({ switchJob: job, sessions: [], consents: [], usage: null, member: "", accountInfo: null, cloudState: null, handoff: null });
+      forgetAccount({ switchJob: job });
       for (;;) {
         await new Promise((ok) => setTimeout(ok, 800));
         let j: SwitchJob;
@@ -1578,22 +1628,6 @@ export const useC2 = create<S>((set, get) => {
         if (j.ok !== undefined) break;
       }
       if (get().switchJob?.ok) setTimeout(() => { if (get().switchJob?.ok) set({ switchJob: null }); }, 4000);
-    },
-    async switchKernel(a) {
-      if (switchingNative) return;
-      switchingNative = true;
-      const job = (phase: string, detail: string, ok?: boolean) => set({ switchJob: { id: a.id, name: a.name, phase, detail, ok } });
-      job("switching", "正在切到另一个程序");
-      try {
-        const k = await import("./kernels");
-        await k.switchToOtherKernel(a, (d) => job("switching", d));
-        // 自己已经藏起来了，下次被叫回前台时不要再挂着进度条
-        set({ switchJob: null });
-      } catch (e: any) {
-        job("failed", e?.message || String(e), false);
-      } finally {
-        switchingNative = false;
-      }
     },
     dismissSwitch() { set({ switchJob: null }); },
 
@@ -1637,11 +1671,11 @@ export const useC2 = create<S>((set, get) => {
 
     async c2Action(act) {
       if (isShell) {
-        const label = { open: "正在打开 C2 Cloud…", window: "正在叫出 C2 Cloud 窗口…", restart: "正在重启 C2 Cloud…" }[act];
+        const label = { open: "正在打开 C2 Cloud…", window: "正在叫出 C2 Cloud 窗口…", restart: "正在重启 C2 Cloud…", pair: "正在重新请求…" }[act];
         set({ ctlJob: { kind: act, phase: "run", detail: label } });
         try {
           await kernelCtl(act);
-          set({ ctlJob: { kind: act, phase: "done", detail: act === "window" ? "已叫出 C2 Cloud 窗口" : "已打开，马上连上", ok: true } });
+          set({ ctlJob: { kind: act, phase: "done", detail: act === "window" ? "已叫出 C2 Cloud 窗口" : act === "pair" ? "已重新请求" : "已打开，马上连上", ok: true } });
           setTimeout(() => { if (get().ctlJob?.ok) set({ ctlJob: null }); }, 5000);
         } catch (e) {
           set({ ctlJob: { kind: act, phase: "failed", detail: String((e as Error)?.message ?? e), ok: false } });
@@ -1796,6 +1830,12 @@ export const useC2 = create<S>((set, get) => {
       await chatSend({ session: sessionId, text: t, model: s.model || null, effort: s.effort || null, images: [], plan: false }, t, "other");
       const target = s.sessions.find((c) => c.id === sessionId)?.title || sessionId;
       get().localNote(`已向对话「${target}」发送消息`);
+    },
+    takeBackSend(id) {
+      const u = takeBack(id);
+      if (!u) return;
+      if (!u.msg.session && echoText === u.msg.text) { wantNew = false; echoText = null; pendingSendSnap = null; }
+      set({ draftInsert: { text: u.typed, images: u.msg.images, seq: ++draftSeq } });
     },
     openSplit(sessionId) {
       const st = get();
@@ -2002,10 +2042,10 @@ export const useC2 = create<S>((set, get) => {
   };
 });
 
-/** 当前账号是不是 C2 Cloud。只有 Cloud 才有的功能都看这个，desk 账号界面不变。 */
-export const cloudOn = (s: Pick<S, "usage" | "accountInfo" | "kernel">) => !!(s.usage?.cloud || s.accountInfo?.cloud || s.kernel === "cloud");
+/** 当前账号是不是 C2 Cloud（桌面客户端固定使用 Cloud）。 */
+export const cloudOn = (s: Pick<S, "usage" | "accountInfo">) => !!(s.usage?.cloud || s.accountInfo?.cloud || isShell || isEmbedded);
 
-type PlaceS = Pick<S, "usage" | "accountInfo" | "kernel" | "current" | "sessions" | "prefs">;
+type PlaceS = Pick<S, "usage" | "accountInfo" | "current" | "sessions" | "prefs">;
 /** C2 Cloud：当前对话（新对话看底栏选的）在这台电脑上跑。新对话默认本机，选了云端才去云端（照原版）。 */
 export function onComputer(s: PlaceS): boolean {
   if (!cloudOn(s)) return false;
@@ -2015,7 +2055,7 @@ export function onComputer(s: PlaceS): boolean {
 /** 当前对话在云端容器里跑：文件要上传，改动和输出从步骤里来。 */
 export const convCloud = (s: PlaceS) => cloudOn(s) && !onComputer(s);
 /** 侧栏分组：云端对话（不是搬到本机的、也不是在本机跑的）。 */
-export const sessionInCloud = (s: Pick<S, "usage" | "accountInfo" | "kernel">, c: Session) => cloudOn(s) && !c.local && !c.on_computer;
+export const sessionInCloud = (s: Pick<S, "usage" | "accountInfo">, c: Session) => cloudOn(s) && !c.local && !c.on_computer;
 
 // 订阅和工单：连上服务器、也认出是 Cloud 账号了才问（两件事谁先到都行）；换账号、断线重连后再问一次
 let billed = false;

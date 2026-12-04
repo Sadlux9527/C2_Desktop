@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useC2 } from "../store";
-import { hostNative, isShell, kernelCtl, transport } from "../bridge";
+import { hostNative, isCoreMode, isShell, kernelCtl, transport } from "../bridge";
 import { sz } from "../cloud/steps";
 import { autoMoveOn, setAutoMove } from "../cloud/local";
 import {
@@ -11,6 +11,7 @@ import {
   startLogin, submitCode, submitToken, useCloudSet, type MemFile, type Plugin,
 } from "../cloud/settings";
 import { pickImport, showExport, startExport, startImport, useBackup } from "../cloud/backup";
+import { BackupSec } from "./CoreAuto";
 import { Switch, ask } from "./ui";
 import { WaitDots } from "./WaitDots";
 
@@ -276,6 +277,7 @@ export function CloudTab() {
       </Row>
       <MemorySec />
       <LocalSec />
+      {isCoreMode && <BackupSec />}
       <DataSec />
     </div>
   );

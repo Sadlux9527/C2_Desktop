@@ -3,10 +3,8 @@
 .side { position: relative; flex: none; display: flex; flex-direction: column; background: var(--sidebar); border-right: 0.5px solid var(--border-2); min-width: 200px; }
 .side-top { padding: 12px 8px 4px; display: flex; flex-direction: column; gap: 2px; }
 .brand { display: flex; align-items: center; gap: 5px; padding: 2px 8px 8px; }
-.brand > span { flex: none; height: 18px; background-color: var(--dsw-alias-label-primary); mask: center / contain no-repeat; }
-.brand > .brand-mark { width: 18px; mask-image: url("../assets/claude-mark.svg"); }
-.brand > .brand-word { width: calc(18px * 512.22 / 121.54); mask-image: url("../assets/claude-word.svg"); }
-.brand.is-custom { gap: 7px; }
+.brand-mark { flex: none; display: block; width: 18px; height: 18px; color: var(--ink); }
+.brand-logo { flex: none; display: block; height: 20px; width: auto; color: var(--ink); }
 .brand-custom-img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; flex: none; }
 .brand-custom-name { font-family: var(--font-brand); font-size: 16px; font-weight: 600; line-height: 18px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -213,7 +211,6 @@ body.c2-reordering * { cursor: grabbing !important; }
 .side-rail-foot { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .rail-btn { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--ink-2); transition: background var(--dur-feedback), color var(--dur-feedback); }
 .rail-btn:hover { background: var(--hover); color: var(--ink); }
-.rail-btn .brand-mark { width: 18px; height: 18px; background-color: var(--dsw-alias-label-primary); mask: url("../assets/claude-mark.svg") center / contain no-repeat; display: block; }
 
 /* 悬停左缘预览侧栏（从顶栏下方 46px 开始浮出，永不遮挡顶栏展开按钮） */
 .side-peek-zone { position: fixed; left: 0; top: 46px; bottom: 0; width: 10px; z-index: var(--dsh-claude-layer-peek); }

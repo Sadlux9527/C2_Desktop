@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { motionMs } from "./motion";
 
 // 外观偏好：配色、浅深（切换时一帧换完，照 DSH theme-flip）、自定义颜色覆写与 WCAG 对比度检查、三种字体角色、动效档位、页面缩放、界面字号。
-// 色值全在 tokens.css（tools/gen-tokens.mjs 从 DSH 生成），这里只往 <html> 上写属性和覆写变量。
+// 色值在 tokens.css（tools/gen-tokens.mjs 从 DSH 生成）和 styles/palette-urd.css（Urd 配色），这里只往 <html> 上写属性和覆写变量。
 
 export interface Palette {
   id: string;
@@ -13,7 +13,8 @@ export interface Palette {
 }
 
 export const PALETTES: Palette[] = [
-  { id: "claude", name: "Claude", accent: "#d97757", swatches: ["#d97757", "#ffffff", "#191919", "#161616"] },
+  { id: "claude", name: "默认", accent: "#d97757", swatches: ["#d97757", "#ffffff", "#191919", "#161616"] },
+  { id: "urd", name: "Urd", accent: "#4f45b0", swatches: ["#4f45b0", "#e0b04f", "#ffffff", "#17171d"] },
   { id: "deepseek", name: "DeepSeek", accent: "#4d6bfe", swatches: ["#4d6bfe", "#fbfcff", "#13161d", "#0f1115"] },
   { id: "parchment", name: "羊皮纸", accent: "#b5673a", swatches: ["#b5673a", "#f7f1e3", "#1d1a16", "#2a241c"] },
   { id: "forest", name: "森林", accent: "#3f8f6f", swatches: ["#3f8f6f", "#f7fbf7", "#151a17", "#14201a"] },
@@ -26,7 +27,7 @@ export type Motion = "system" | "reduced" | "always";
 export type UiFont = "default" | "system" | "inter";
 export type ProseFont = "serif" | "serif-song" | "sans" | "system";
 export type CodeFont = "anthropic" | "jetbrains" | "system";
-export type BrandMode = "claude" | "hidden" | "custom";
+export type BrandMode = "default" | "hidden" | "custom";
 
 export interface CustomColors {
   accent?: string;
@@ -46,7 +47,7 @@ export interface Theme {
   proseFont: ProseFont;
   codeFont: CodeFont;
   custom: CustomColors;
-  /** 品牌栏：默认 Claude、隐藏、或自定义名称与图标（DSH brand） */
+  /** 品牌栏：默认 Urd、隐藏、或自定义名称与图标（DSH brand） */
   brandMode?: BrandMode;
   brandName?: string;
   brandIcon?: string;
@@ -95,6 +96,7 @@ export function loadTheme(): Theme {
     const raw = JSON.parse(localStorage.getItem(KEY) || "{}");
     // 剔除已下架的壁纸大字段，避免旧配置中的 base64 data URL 反复序列化占用配额
     const { wallpaper: _w, wallpaperOpacity: _wo, wallpaperBlur: _wb, ...rest } = raw || {};
+    if (rest.brandMode === "claude") rest.brandMode = "default";
     return { ...DEFAULT, ...rest, custom: { ...(rest.custom || {}) } };
   } catch {
     return { ...DEFAULT, custom: {} };
@@ -146,7 +148,7 @@ export function applyTheme(t: Theme, withFlip = false, persist = true) {
     try { localStorage.setItem(KEY, JSON.stringify(t)); } catch { /* 存不下就保留在内存 */ }
   }
   const root = document.documentElement;
-  const palette = PALETTES.some((p) => p.id === t.palette) ? t.palette : "claude";
+  const palette = PALETTES.some((p) => p.id === t.palette) ? t.palette : DEFAULT.palette;
   const dark = t.appearance === "dark" || (t.appearance === "system" && darkMedia.matches);
   const reduced = t.motion === "reduced" || (t.motion === "system" && reduceMedia.matches);
 
@@ -179,7 +181,7 @@ export function applyTheme(t: Theme, withFlip = false, persist = true) {
   setOrDel("--link", c.link);
 
   // 品牌（DSH brand）
-  root.dataset.brand = t.brandMode || "claude";
+  root.dataset.brand = t.brandMode || "default";
   delete root.dataset.wallpaper;
   root.style.removeProperty("--c2-wallpaper");
   root.style.removeProperty("--c2-wallpaper-opacity");
@@ -276,6 +278,11 @@ export function resolveCssHex(varName: string, fallback = "#d97757"): string {
   const hex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
   return `#${hex(p[0])}${hex(p[1])}${hex(p[2])}`;
 }
+
+// 被遮挡的 WKWebView 暂停绘制，但仍会收到回答并装卸对话行。
+const syncVisibility = () => document.documentElement.toggleAttribute("data-page-hidden", document.hidden);
+syncVisibility();
+document.addEventListener("visibilitychange", syncVisibility);
 
 // 系统外观或减弱动效变化时只按最新落盘主题重绘样式，不写回 localStorage（避免多窗口旧副本覆盖主窗口新配色）
 const follow = () => applyTheme(loadTheme(), true, false);

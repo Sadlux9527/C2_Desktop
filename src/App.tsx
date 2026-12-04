@@ -14,6 +14,8 @@ import { Consents } from "./components/Consent";
 import { UpdateBar } from "./components/Update";
 import { AppUpdateBar } from "./components/AppUpdate";
 import { ConnBar } from "./components/ConnBar";
+import { CoreDialogs } from "./components/CoreDialogs";
+import { ownsCore } from "./core/conn";
 import { DialogHost, hasOpenPopovers, subscribePopovers } from "./components/ui";
 
 // 重型面板、设置页、分屏、搜索与弹窗按需拆包：首屏不解析未打开的功能代码
@@ -273,6 +275,7 @@ export default function App() {
       {projPageOpen && <Suspense fallback={null}><ProjectPage /></Suspense>}
       {projDraftOpen && <Suspense fallback={null}><DecisionDialog /></Suspense>}
       <DialogHost />
+      {ownsCore && <CoreDialogs />}
     </div>
   );
 }
