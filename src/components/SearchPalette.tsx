@@ -1,20 +1,26 @@
-// Cmd+K 全局搜索面板（照 DSH search.css：760px 顶部浮卡、17px 无边框输入、分类滑块、键盘导航、全文检索）。
-import { useEffect, useMemo, useRef, useState } from "react";
+// Cmd+K 全局搜索面板（照 DSH search.css：顶部浮卡、无边框输入、分类滑块、键盘导航、全文检索）。
+// 一条结果一行：图标、标题、灰色的项目名，右边是时间；只有全文命中才在下面多一行摘录。
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { customCommands, type Custom } from "../cli";
 import { baseName, keys } from "../paths";
 import { folderOf, useC2, type SearchTab } from "../store";
 import { useUiPrefs } from "../ui-prefs";
-import { CloseIcon, SearchIcon } from "./icons";
+import { CloseIcon, FolderIcon, FolderPlusIcon, MessageIcon, NoteIcon, PackageIcon, SearchIcon, TerminalIcon, ZapIcon } from "./icons";
 import { Segments } from "./ui";
 import { displayTitle } from "../title";
 
 interface PaletteItem {
   id: string;
   group: string;
+  icon: ReactNode;
   title: string;
-  sub?: string;
-  badge?: string;
+  /** 跟在标题后面的灰字：项目名、路径、说明 */
+  meta?: string;
+  /** 右边的时间或状态，不带底色 */
+  hint?: string;
+  /** 全文命中的摘录，单独一行 */
+  excerpt?: string;
   kbd?: string;
   run: () => void;
 }
@@ -26,6 +32,14 @@ const relTime = (sec: number) => {
   if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
   return `${Math.floor(diff / 86400)} 天前`;
 };
+
+const TABS: { value: SearchTab; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "sessions", label: "对话" },
+  { value: "folders", label: "文件夹" },
+  { value: "skills", label: "技能" },
+  { value: "actions", label: "快捷操作" },
+];
 
 export function SearchPalette() {
   const s = useC2(useShallow((st) => ({
@@ -84,9 +98,11 @@ export function SearchPalette() {
           out.push({
             id: `sess:${c.id}`,
             group: "对话",
+            icon: <MessageIcon />,
             title,
-            sub: hit || (c.folder ? baseName(c.folder) : undefined),
-            badge: c.running ? "运行中" : c.archived ? "已归档" : relTime(c.updated_at),
+            meta: c.folder ? baseName(c.folder) : undefined,
+            hint: c.running ? "运行中" : c.archived ? "已归档" : relTime(c.updated_at),
+            excerpt: hit || undefined,
             run: () => { closeSearch(); open(c.id); },
           });
         }
@@ -99,9 +115,10 @@ export function SearchPalette() {
           out.push({
             id: `dir:${f}`,
             group: "项目文件夹",
+            icon: <FolderIcon />,
             title: baseName(f),
-            sub: f,
-            badge: f === s.where ? "当前" : "新对话",
+            meta: f,
+            hint: f === s.where ? "当前" : undefined,
             run: () => { closeSearch(); setPick({ folder: f }); newChat(); },
           });
         }
@@ -110,8 +127,9 @@ export function SearchPalette() {
         out.push({
           id: "act:wt",
           group: "项目文件夹",
+          icon: <FolderPlusIcon />,
           title: `为 ${baseName(s.where)} 新建 Git Worktree`,
-          sub: "在独立分支工作树里开启新对话",
+          meta: "在独立分支工作树里开启新对话",
           run: () => { closeSearch(); createWorktree(s.where); },
         });
       }
@@ -123,9 +141,10 @@ export function SearchPalette() {
           out.push({
             id: `cmd:${c.kind}:${c.name}`,
             group: "技能与项目命令",
+            icon: c.kind === "skill" ? <PackageIcon /> : <TerminalIcon />,
             title: "/" + c.name,
-            sub: c.desc || (c.kind === "skill" ? "项目技能" : "项目命令"),
-            badge: c.kind === "skill" ? "技能" : "命令",
+            meta: c.desc || undefined,
+            hint: c.kind === "skill" ? "技能" : "命令",
             run: () => { closeSearch(); insertDraft(`/${c.name} `); },
           });
         }
@@ -135,9 +154,10 @@ export function SearchPalette() {
           out.push({
             id: `snip:${sn.n}`,
             group: "技能与项目命令",
+            icon: <NoteIcon />,
             title: `;${sn.n}`,
-            sub: sn.v.replace(/\s+/g, " ").slice(0, 80),
-            badge: "片段",
+            meta: sn.v.replace(/\s+/g, " ").slice(0, 80),
+            hint: "片段",
             run: () => { closeSearch(); insertDraft(sn.v); },
           });
         }
@@ -146,21 +166,21 @@ export function SearchPalette() {
 
     if (s.tab === "all" || s.tab === "actions") {
       const actions: PaletteItem[] = [
-        { id: "a:new", group: "快捷操作", title: "开始新对话", kbd: "⌘N", run: () => { closeSearch(); newChat(); } },
-        { id: "a:view", group: "快捷操作", title: viewMode === "chat" ? "切换到「轨迹」详细视图" : "切换到「对话」精简视图", kbd: "⌃O", run: () => { closeSearch(); toggleViewMode(); } },
-        { id: "a:panel", group: "快捷操作", title: "打开 / 收起右侧工作区面板", kbd: "⌘J", run: () => { closeSearch(); togglePanel(); } },
-        { id: "a:settings", group: "快捷操作", title: "打开设置中心", kbd: "⌘,", run: () => { closeSearch(); openSettings("general"); } },
-        { id: "a:appear", group: "快捷操作", title: "外观、配色与字体设置", run: () => { closeSearch(); openSettings("appearance"); } },
-        { id: "a:mcp", group: "快捷操作", title: "管理 MCP 扩展 (/mcp)", run: () => { closeSearch(); openSettings("mcp"); } },
-        { id: "a:memory", group: "快捷操作", title: "编辑长期指令 CLAUDE.md (/memory)", run: () => { closeSearch(); openSettings("instructions"); } },
-        { id: "a:cost", group: "快捷操作", title: "查看账号与用量 (/cost)", run: () => { closeSearch(); openSettings("account"); } },
-        { id: "a:keys", group: "快捷操作", title: "查看全部键盘快捷键", kbd: "⌘/", run: () => { closeSearch(); setShortcutsOpen(true); } },
+        { id: "a:new", group: "快捷操作", icon: <ZapIcon />, title: "开始新对话", kbd: "⌘N", run: () => { closeSearch(); newChat(); } },
+        { id: "a:view", group: "快捷操作", icon: <ZapIcon />, title: viewMode === "chat" ? "切换到「轨迹」详细视图" : "切换到「对话」精简视图", kbd: "⌃O", run: () => { closeSearch(); toggleViewMode(); } },
+        { id: "a:panel", group: "快捷操作", icon: <ZapIcon />, title: "打开 / 收起右侧工作区面板", kbd: "⌘J", run: () => { closeSearch(); togglePanel(); } },
+        { id: "a:settings", group: "快捷操作", icon: <ZapIcon />, title: "打开设置中心", kbd: "⌘,", run: () => { closeSearch(); openSettings("general"); } },
+        { id: "a:appear", group: "快捷操作", icon: <ZapIcon />, title: "外观、配色与字体设置", run: () => { closeSearch(); openSettings("appearance"); } },
+        { id: "a:mcp", group: "快捷操作", icon: <ZapIcon />, title: "管理 MCP 扩展 (/mcp)", run: () => { closeSearch(); openSettings("mcp"); } },
+        { id: "a:memory", group: "快捷操作", icon: <ZapIcon />, title: "编辑长期指令 CLAUDE.md (/memory)", run: () => { closeSearch(); openSettings("instructions"); } },
+        { id: "a:cost", group: "快捷操作", icon: <ZapIcon />, title: "查看账号与用量 (/cost)", run: () => { closeSearch(); openSettings("account"); } },
+        { id: "a:keys", group: "快捷操作", icon: <ZapIcon />, title: "查看全部键盘快捷键", kbd: "⌘/", run: () => { closeSearch(); setShortcutsOpen(true); } },
       ];
       if (s.current) {
-        actions.push({ id: "a:exp", group: "快捷操作", title: "导出当前对话为 Markdown", run: () => { closeSearch(); exportChat("md"); } });
+        actions.push({ id: "a:exp", group: "快捷操作", icon: <ZapIcon />, title: "导出当前对话为 Markdown", run: () => { closeSearch(); exportChat("md"); } });
       }
       for (const a of actions) {
-        if (match(a.title, a.sub || a.kbd || "")) out.push(a);
+        if (match(a.title, a.kbd || "")) out.push(a);
       }
     }
 
@@ -185,11 +205,17 @@ export function SearchPalette() {
             ref={inputRef}
             className="spal-input"
             value={q}
-            placeholder="搜索对话、项目文件夹、技能或快捷操作…"
+            placeholder="搜索"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Escape") { e.preventDefault(); closeSearch(); }
+              else if (e.key === "Tab") {
+                e.preventDefault();
+                const i = TABS.findIndex((t) => t.value === s.tab);
+                openSearch(TABS[(i + (e.shiftKey ? -1 : 1) + TABS.length) % TABS.length].value);
+                setIdx(0);
+              }
               else if (e.key === "ArrowDown" && items.length) { e.preventDefault(); setIdx((safeIdx + 1) % items.length); }
               else if (e.key === "ArrowUp" && items.length) { e.preventDefault(); setIdx((safeIdx - 1 + items.length) % items.length); }
               else if (e.key === "Enter" && items[safeIdx]) { e.preventDefault(); items[safeIdx].run(); }
@@ -204,13 +230,7 @@ export function SearchPalette() {
             label="搜索分类"
             value={s.tab}
             onChange={(t) => { openSearch(t); setIdx(0); }}
-            options={[
-              { value: "all", label: "全部" },
-              { value: "sessions", label: "对话" },
-              { value: "folders", label: "文件夹" },
-              { value: "skills", label: "技能" },
-              { value: "actions", label: "快捷操作" },
-            ]}
+            options={TABS}
           />
         </div>
 
@@ -232,11 +252,15 @@ export function SearchPalette() {
                     onMouseEnter={() => setIdx(i)}
                     onClick={it.run}
                   >
-                    <div className="spal-row-copy">
-                      <span className="spal-row-title">{it.title}</span>
-                      {it.sub && <span className="spal-row-sub">{it.sub}</span>}
-                    </div>
-                    {it.badge && <span className="spal-badge">{it.badge}</span>}
+                    <span className="spal-row-icon" aria-hidden>{it.icon}</span>
+                    <span className="spal-row-copy">
+                      <span className="spal-row-line">
+                        <span className="spal-row-title">{it.title}</span>
+                        {it.meta && <span className="spal-row-meta">{it.meta}</span>}
+                      </span>
+                      {it.excerpt && <span className="spal-row-sub">{it.excerpt}</span>}
+                    </span>
+                    {it.hint && <span className="spal-hint">{it.hint}</span>}
                     {it.kbd && <kbd className="spal-kbd">{keys(it.kbd)}</kbd>}
                   </button>
                 </div>
@@ -247,6 +271,7 @@ export function SearchPalette() {
 
         <div className="spal-foot">
           <span>↑↓ 选择</span>
+          <span>Tab 换分类</span>
           <span>↵ 打开</span>
           <span>Esc 关闭</span>
         </div>

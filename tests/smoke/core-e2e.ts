@@ -55,7 +55,7 @@ const chat = {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   },
   submit(pane = ".primary-pane") {
-    const b = document.querySelector<HTMLButtonElement>(`${pane} .composer :is(.sendbtn, .inline-send):not(:disabled)`);
+    const b = document.querySelector<HTMLButtonElement>(`${pane} .composer .inline-send:not(:disabled)`);
     if (!b) throw new Error("发送按钮点不了");
     b.click();
   },

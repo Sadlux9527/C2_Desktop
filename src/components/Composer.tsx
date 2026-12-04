@@ -12,7 +12,7 @@ import { asDraftImg, draftBucketOf, useDrafts, type DraftImg } from "../drafts";
 import { addUpload, dropUpload, retryUpload, scopeUploads, uploadsState, useUploads, type Upload } from "../cloud/upload";
 import { FILES_MARK, sz } from "../cloud/steps";
 import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
-import { ArrowUpIcon, CheckIcon, CloseIcon, EnterIcon, FileIcon, TargetIcon } from "./icons";
+import { CheckIcon, CloseIcon, EnterIcon, FileIcon, TargetIcon } from "./icons";
 import { Mascot, useAttentionPrefs } from "./Mascot";
 import { Outbox } from "./Outbox";
 import { ask } from "./ui";
@@ -529,7 +529,7 @@ export function Composer({ home }: { home?: boolean }) {
         curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
         return;
       }
-      if (!sentImgs.length && useUiPrefs.getState().messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".composer.hero-card") ?? ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); setTimeout(() => setLaunching(false), 600); }
+      if (!sentImgs.length && useUiPrefs.getState().messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); setTimeout(() => setLaunching(false), 600); }
       if (projBlocks.length) {
         const full = joinMessage(out, projBlocks);
         if (full.length > SEND_LIMIT) { localNote(`加上项目卡片一共 ${fmtChars(full.length)}，超过一次 10 万字的上限。去掉几张卡片再发。`); disarmFlight(); return; }
@@ -770,7 +770,22 @@ export function Composer({ home }: { home?: boolean }) {
         </div>
       )}
       <Outbox session={s.current} />
-      <div className={"composer" + (home ? " hero-card" : " inline") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasAtt ? " has-imgs" : "") + (!text.trim() && !imgs.length && !hasAtt ? " draft-empty" : "") + (launching ? " launching" : "")}
+      {home && (
+        // 首页：工作区和运行位置放在输入框上面（照 DSH）
+        <div className="home-place">
+          {!(cloudAcct && cloudConv) && (
+            <FolderPicker
+              folder={s.folder}
+              folders={s.prefs.folders}
+              onSelect={(f) => setPick({ folder: f })}
+              onWorktree={() => createWorktree(s.folder)}
+              onAddFolder={pickWorkspace}
+            />
+          )}
+          {cloudAcct && <PlaceChip />}
+        </div>
+      )}
+      <div className={"composer inline" + (home ? " is-home" : "") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasAtt ? " has-imgs" : "") + (!text.trim() && !imgs.length && !hasAtt ? " draft-empty" : "") + (launching ? " launching" : "")}
         onDragOver={(e) => { e.preventDefault(); setDrop(true); }} onDragLeave={() => setDrop(false)}
         onDrop={(e) => { e.preventDefault(); setDrop(false); [...e.dataTransfer.files].forEach(addFile); }}>
         <Mascot />
@@ -914,35 +929,33 @@ export function Composer({ home }: { home?: boolean }) {
               onKeyDown={onKey}
               onBlur={() => setTimeout(() => setPop(null), 150)}
               onPaste={(e) => { const fs = [...e.clipboardData.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean) as File[]; if (fs.length) { e.preventDefault(); fs.forEach(addFile); } }} />
-            {!home && (
-              <div className="inline-actions">
-                {s.running && !bang && (
-                  <button type="button" className="inline-stop" onClick={stop} title="停止（Esc）" aria-label="停止" />
-                )}
-                {(!s.running || bang || !!text.trim() || imgs.length > 0 || hasAtt || ups.length > 0) && (
-                  <button
-                    type="button"
-                    className={"inline-send" + (bang ? " run" : "")}
-                    disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"}
-                    onClick={go}
-                    title={bang ? "运行（Enter）" : s.running ? "排队插话（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
-                    aria-label="发送"
-                  >
-                    {bang ? (
-                      <span className="bang-glyph">!</span>
-                    ) : (
-                      <EnterIcon />
-                    )}
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="inline-actions">
+              {s.running && !bang && (
+                <button type="button" className="inline-stop" onClick={stop} title="停止（Esc）" aria-label="停止" />
+              )}
+              {(!s.running || bang || !!text.trim() || imgs.length > 0 || hasAtt || ups.length > 0) && (
+                <button
+                  type="button"
+                  className={"inline-send" + (bang ? " run" : "")}
+                  disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"}
+                  onClick={go}
+                  title={bang ? "运行（Enter）" : s.running ? "排队插话（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
+                  aria-label="发送"
+                >
+                  {bang ? (
+                    <span className="bang-glyph">!</span>
+                  ) : (
+                    <EnterIcon />
+                  )}
+                </button>
+              )}
+            </div>
           </div>
           <input ref={fileInput} type="file" accept={cloudConv ? undefined : ["image/png", "image/jpeg", "image/gif", "image/webp", ...ACCEPT_EXTS.map((e) => "." + e)].join(",")} multiple hidden
             onChange={(e) => { [...(e.target.files || [])].forEach(addFile); e.target.value = ""; }} />
         </div>
         <div className="composer-send-status" role="status">{!sending ? "" : queuedMove ? "正在搬另一个对话，搬完就发这条…" : "正在准备发送…"}</div>
-        <div className={"bar" + (home ? "" : " inline-bar")}>
+        <div className="bar inline-bar">
           <div className="bar-left">
             {/* DSH 的顺序：权限在前，+ 在后 */}
             <PermPicker />
@@ -962,8 +975,8 @@ export function Composer({ home }: { home?: boolean }) {
                 refresh(next, next.length);
               }}
             />
-            {cloudAcct && <PlaceChip />}
-            {!s.current && !(cloudAcct && cloudConv) && (
+            {!home && cloudAcct && <PlaceChip />}
+            {!home && !s.current && !(cloudAcct && cloudConv) && (
               <FolderPicker
                 folder={s.folder}
                 folders={s.prefs.folders}
@@ -986,11 +999,6 @@ export function Composer({ home }: { home?: boolean }) {
               onCompact={() => { send("/compact", []).catch(() => {}); }}
               onHandoff={cloudAcct && s.current && !s.running && s.conn === "ready" ? () => void useC2.getState().startHandoff() : undefined}
             />
-            {home && (
-              s.running && !bang
-                ? <button type="button" className="sendbtn stop" onClick={stop} title="停止（Esc）"><i /></button>
-                : <button type="button" className={"sendbtn" + (bang ? " run" : "")} disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"} onClick={go} title={bang ? "运行（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}>{bang ? "!" : <ArrowUpIcon size={17} />}</button>
-            )}
           </div>
         </div>
       </div>

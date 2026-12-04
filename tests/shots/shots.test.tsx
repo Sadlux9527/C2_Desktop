@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import App from "../../src/App";
+import { saveHomePrefs } from "../../src/components/Home";
 import { closeAllPopovers } from "../../src/components/ui";
 import { useConn } from "../../src/core/conn";
 import { useC2 } from "../../src/store";
@@ -66,6 +67,18 @@ const shots: Record<string, () => unknown> = {
 for (const [k, label] of [["type", "文字"], ["home", "首页与动效"], ["side", "侧栏与品牌"], ["chat", "对话与输入"]])
   shots[`set-look-${k}`] = async () => { settings("appearance")(); await page.getByRole("radio", { name: label, exact: true }).click(); };
 
+shots["home-classic"] = () => { saveHomePrefs({ layout: "classic" }); };
+shots["search-hit"] = async () => {
+  st().openSearch("all");
+  await page.getByPlaceholder("搜索", { exact: true }).fill("首页");
+  await vi.waitFor(() => expect(st().filter).toBe("首页"));
+  await chat({ t: "chat_search_hits", q: "首页", hits: [{ session: sessions[0].id, snippet: "…把首页的输入框换成和对话页一样的细条…" }] });
+};
+for (const id of ["claude", "urd", "deepseek", "parchment", "forest", "dusk", "rose"]) {
+  shots[`pal-${id}-home`] = () => { updateTheme({ palette: id }); };
+  shots[`pal-${id}-chat`] = async () => { updateTheme({ palette: id }); await talking(); };
+}
+
 const only = new RegExp(import.meta.env.SHOTS_ONLY || ".");
 
 test("拍图", { timeout: 300_000 }, async () => {
@@ -88,6 +101,7 @@ test("拍图", { timeout: 300_000 }, async () => {
       await page.viewport(1280, 820);
       closeAllPopovers();
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
+      updateTheme({ palette: "claude" }); saveHomePrefs({ layout: "studio" });
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
       useC2.setState({ panelTabs: ["changes", "files"] });
       await usage(11, 7);

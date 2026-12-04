@@ -207,7 +207,7 @@ export function Header({
   };
 
   return (
-    <header className="top">
+    <header className="top" data-chat={s.current ? "" : undefined}>
       <button
         type="button"
         className="ghost icon top-side-toggle"
@@ -298,9 +298,7 @@ export function Header({
             </button>
           )}
         </div>
-      ) : (
-        <div className="title">新对话</div>
-      )}
+      ) : null}
 
       <span className="grow" />
 

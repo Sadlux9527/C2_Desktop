@@ -271,7 +271,7 @@ function HomeUsagePanel() {
             <Stat k="7 天请求" wait={loading} v={week?.requests != null ? `${week.requests} 次` : "—"} />
             <Stat k="缓存命中" wait={loading} v={hitRate} />
             <Stat k="活跃对话" v={`${activeSessions} 个`} />
-            <Stat k="5 小时额度" wait={loading} v={q5 ? `${Math.round(q5.utilization)}%` : "—"} />
+            <Stat k="30 天费用" wait={loading} v={month ? fmtUsd(month.cost_usd) : "—"} />
             <Stat k="30 天输出" wait={loading} v={month ? fmtTok(month.output || 0) : "—"} />
           </div>
 

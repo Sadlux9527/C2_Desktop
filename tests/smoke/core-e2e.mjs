@@ -62,7 +62,7 @@ test('慢快照：发送立即有提示，超时仍能发送且不会补记快�
     await js(`const input = document.querySelector('.composer textarea');
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '快照慢时也发出');
       input.dispatchEvent(new Event('input', { bubbles: true }));`);
-    await until('点发送', () => js(`const btn = document.querySelector('.composer .sendbtn:not(:disabled)');
+    await until('点发送', () => js(`const btn = document.querySelector('.composer .inline-send:not(:disabled)');
       if (!btn) return false;
       btn.click(); return true;`));
     await sees(/正在准备发送/, 2500);
