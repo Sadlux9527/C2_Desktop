@@ -103,13 +103,27 @@ export const LocalIcon = ({ size = 13 }: { size?: number }) => (
   </svg>
 );
 
+/** 「12 / 68 MB」。不到 1 MB 的一两块就搬完，不显示；已搬的往下取，没搬完不会显示成满的 */
+function moved(done = 0, size = 0) {
+  const mb = 1024 * 1024, all = size / mb;
+  if (all < 1) return "";
+  return all < 10 ? `${(Math.floor(done / mb * 10) / 10).toFixed(1)} / ${all.toFixed(1)} MB` : `${Math.floor(done / mb)} / ${Math.round(all)} MB`;
+}
+
 /** 时间线末尾：对话在本机，或者正在搬。 */
 export function LocalNote({ id }: { id: string | null }) {
   const local = useC2((s) => !!s.sessions.find((c) => c.id === id)?.local);
   const to = useC2((s) => (s.convMove?.id === id ? s.convMove?.to : undefined));
+  const progress = useC2((s) => (s.convMove?.id === id ? moved(s.convMove?.done, s.convMove?.size) : ""));
   const { sendConvBack } = useC2.getState();
   if (!id || (!local && !to)) return null;
-  if (to) return <div className="note" role="status">{to === "back" ? "正在把对话送回云端…" : "正在把对话移到这台电脑…"}</div>;
+  // 数字不放进 role="status"：不然每走一步读屏都要念一遍
+  if (to) return (
+    <div className="note">
+      <span role="status">{to === "back" ? "正在把对话送回云端…" : "正在把对话移到这台电脑…"}</span>
+      {progress && <span style={{ fontVariantNumeric: "tabular-nums" }}> {progress}</span>}
+    </div>
+  );
   return (
     <div className="note">
       这个对话保存在这台电脑上。发消息时会自动送回云端继续。

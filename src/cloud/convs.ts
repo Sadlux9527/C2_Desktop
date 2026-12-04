@@ -57,11 +57,15 @@ export async function searchLocal(account: string, q: string): Promise<Record<st
   return Object.fromEntries((Array.isArray(found) ? found : []).map((h) => [h.id, h.snippet]));
 }
 
+/** 搬了多少字节、一共多少 */
+type Progress = (done: number, size: number) => void;
+
 /** 送回云端，接着聊。服务器说收齐了才删本机这份。 */
-export async function sendBack(account: string, id: string) {
+export async function sendBack(account: string, id: string, progress: Progress) {
   const held = await invoke<{ digest: string; size: number }>("conv_digest", { account, id }, 60_000);
   for (let offset = 0, rounds = 0; ; rounds++) {
     if (rounds > 8192) throw new Error("服务器一直在要同一块");
+    progress(offset, held.size);
     const data = await invoke<string>("conv_read", { account, id, offset, len: CHUNK }, 30_000);
     const bytes = b64bytes(data), end = offset + bytes.length;
     const a = await convAsk({ t: "conv_put", session: id, offset, data, sum: await sha256hex(bytes), last: end >= held.size }, ["conv_part", "conv_back"]);
@@ -72,12 +76,13 @@ export async function sendBack(account: string, id: string) {
 }
 
 /** 移到这台电脑。本机写完、和服务器核对过 sha256，服务器才删它那份。written：本机这份已经完整了。 */
-export async function moveHere(account: string, id: string, written: () => Promise<void>) {
+export async function moveHere(account: string, id: string, written: () => Promise<void>, progress: Progress) {
   let begun = false, whole = false;
   try {
     const made = await convAsk({ t: "conv_move", session: id }, ["conv_ready"]);
     await invoke("conv_begin", { account, id }); begun = true;
     for (let offset = 0; ;) {
+      progress(offset, made.size);
       const p = await convAsk({ t: "conv_get", session: id, offset }, ["conv_data"]);
       const bytes = b64bytes(p.data);
       if (await sha256hex(bytes) !== p.sum) throw new Error("有一块数据传坏了");

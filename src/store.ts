@@ -133,8 +133,8 @@ interface S {
   /** 让 Claude 写交接摘要，再带着它开新对话；不给就是当前对话。摘要已经写好的直接带走。 */
   startHandoff(session?: string): Promise<void>;
   // 能力 D：旁路提问 /btw、跨会话引用与发消息
-  /** 正在搬的对话：back 送回云端，here 移到这台电脑（一次一个） */
-  convMove: { id: string; to: "back" | "here" } | null;
+  /** 正在搬的对话：back 送回云端，here 移到这台电脑（一次一个）。done / size 是搬了多少字节，刚开始还不知道 */
+  convMove: { id: string; to: "back" | "here"; done?: number; size?: number } | null;
   /** auto：到时间自己移的，没移成也不在对话里说 */
   moveConvHere(id: string, auto?: boolean): Promise<boolean>; reloadLocal(): Promise<void>; sendConvBack(id: string): Promise<boolean>;
   btwOpen: boolean;
@@ -1510,7 +1510,7 @@ export const useC2 = create<S>((set, get) => {
       if (!me || !isOnline()) { if (!auto) get().localNote("没有连上服务器，先等连接恢复。", "warn"); return false; }
       set({ convMove: { id, to: "here" } });
       try {
-        await moveHere(me, id, loadLocal);
+        await moveHere(me, id, loadLocal, (done, size) => set({ convMove: { id, to: "here", done, size } }));
         // 开着的话会从本机重新加载一遍，提示排在加载完之后
         const q = pendingSessionNotes.get(id) || [];
         q.push({ text: "这个对话已移到这台电脑，服务器上已清除。", tone: undefined });
@@ -1535,7 +1535,7 @@ export const useC2 = create<S>((set, get) => {
         if (!isOnline()) return fail("没有连上服务器");
         if (get().convMove) return fail("正在搬另一个对话，等它搬完再试");
         set({ convMove: { id, to: "back" } });
-        try { await sendBack(account(), id); } catch (e: any) { return fail(e?.message || String(e)); } finally { set({ convMove: null }); }
+        try { await sendBack(account(), id, (done, size) => set({ convMove: { id, to: "back", done, size } })); } catch (e: any) { return fail(e?.message || String(e)); } finally { set({ convMove: null }); }
         localList = localList.filter((c) => c.id !== id);
         const st = get();
         set({ sessions: st.sessions.map((c) => { if (c.id !== id || !c.local) return c; const { local: _l, size: _s, ...rest } = c; return rest; }) });
