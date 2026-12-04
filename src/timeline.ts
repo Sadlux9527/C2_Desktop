@@ -2,6 +2,7 @@
 // 两段回复之间的思考、工具调用归进同一个「步骤」折叠组；stats 事件表示一轮结束，折叠组收起并记下用时。
 // 每次改动都换掉被改的那个条目对象，React 只重画变了的条目。
 
+import { translateServerText } from "./cloud/server-text";
 import { noteFirstTurn, roughTokens } from "./ctx-stats";
 import { finishStep, json, notesSync, parseStep, resumeText, stepDoneId, type CloudStep } from "./cloud/steps";
 
@@ -447,7 +448,7 @@ export class Timeline {
       case "turn_warn": return;
       case "turn_cap": this.push({ k: "note", id: nid(), text: "这个任务步骤比较多，先暂停一下。", tone: "warn", more: !replaying }); return;
       case "error": case "budget": case "locked":
-        this.note(text, "err");
+        this.note(translateServerText(text), "err");
         return;
       default: return;
     }

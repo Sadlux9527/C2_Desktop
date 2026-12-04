@@ -116,6 +116,8 @@ const DOT_TITLE: Partial<Record<string, string>> = {
   restarting: "正在重启 C2",
   window_closed: "C2 窗口被关了，发不了消息",
   c2_not_running: "C2 没有在运行",
+  pairing: "等你在 C2 Cloud 窗口里允许连接",
+  denied: "C2 Cloud 没有允许连接",
   disconnected: "没连上 C2",
 };
 
@@ -171,7 +173,7 @@ export function SidebarFooter() {
       {quota.length > 0 && cachedAt && <div className="quota-empty" title="刷新后先显示上次记下的额度，发出消息后更新">截至 {new Date(cachedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}，发消息后更新</div>}
       <SwitchNote />
       <div className="who" ref={whoRow}>
-        <span className={"dot " + (online ? "ok" : conn === "ready" || conn === "switching" || conn === "restarting" || conn === "window_closed" ? "warn" : "bad")} title={DOT_TITLE[conn] ?? `C2：${status || "?"}`} />
+        <span className={"dot " + (online ? "ok" : conn === "ready" || conn === "switching" || conn === "restarting" || conn === "window_closed" || conn === "pairing" ? "warn" : "bad")} title={DOT_TITLE[conn] ?? `C2：${status || "?"}`} />
         <AccountMenu label={member || "…"} row={whoRow} />
         <button type="button" className="look" onClick={() => useC2.getState().openSettings("general")} aria-label="设置中心"
           title={keys(unread ? `设置中心（Cmd+,）：支持有 ${unread} 条新回复` : "设置中心（Cmd+,）")} aria-description={unread ? `支持有 ${unread} 条新回复` : undefined}>

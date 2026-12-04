@@ -64,6 +64,14 @@ function OfficialBar() {
         {btn("重启 C2", restart, "退出再打开 C2，会打断正在运行的对话")}
       </>;
       break;
+    case "pairing":
+      text = "请在 C2 Cloud 的窗口里点「允许」，让 Urd 连接（2 分钟内）。它会提示「完全控制」：Urd 要运行命令、读写项目文件。";
+      actions = btn("重新请求", () => st.c2Action("pair"), "没看到弹窗时点这里，会叫出 C2 Cloud 窗口再问一次");
+      break;
+    case "denied":
+      text = s.detail || "C2 Cloud 没有允许 Urd 连接。";
+      actions = btn("重新请求", () => st.c2Action("pair"), "叫出 C2 Cloud 窗口，再问一次", true);
+      break;
     case "switching":
       text = s.detail || "正在切换账号…"; break;
     case "restarting":

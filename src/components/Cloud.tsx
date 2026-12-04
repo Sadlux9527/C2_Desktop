@@ -260,7 +260,7 @@ export function VscodeExtRow() {
               setBusyKey(e.key);
               transport.invoke("vscode_install", { editor: e.key })
                 .then(() => { void tell({ title: `已装进 ${e.name}`, body: `在 ${e.name} 左边的活动栏点 C2 Cloud 图标就能打开；如果没看到，重启一下 ${e.name}。` }); load(); })
-                .catch((err) => { const msg = String(err) === "not found" ? "这台电脑上没找到对应编辑器。" : String(err); void tell({ title: `没装进 ${e.name}`, body: msg }); load(); })
+                .catch((err) => { const why = err instanceof Error ? err.message : String(err), msg = why === "not found" ? "这台电脑上没找到对应编辑器。" : why; void tell({ title: `没装进 ${e.name}`, body: msg }); load(); })
                 .finally(() => setBusyKey(""));
             }}
           >

@@ -106,6 +106,8 @@ async function launch() {
   if (!p.connected) await save({ connected: true });
 }
 
+const pairing = () => set({ busy: "请在 C2 Cloud 的窗口里点「允许」，让 Urd 读取设置（2 分钟内）…" });
+
 /** 官方开着就先问；同意后（first：先导入设置）等它真的退出。返回 false 表示不接管。 */
 async function takeOver(sure: boolean, first = !conns().length): Promise<boolean> {
   if (!(await officialInfo()).running) { set({ official: false }); return true; }
@@ -118,7 +120,7 @@ async function takeOver(sure: boolean, first = !conns().length): Promise<boolean
   }))) return false;
   if (first) {
     set({ busy: "正在导入官方的设置…" });
-    await importFromOfficial(5000);
+    await importFromOfficial(5000, pairing);
     await pushLocal();
   }
   set({ busy: "正在等官方 C2 Cloud 退出…" });
@@ -318,7 +320,7 @@ async function bringIn() {
     await openOfficial();
   }
   set({ busy: "正在导入官方的设置…" });
-  await importFromOfficial(60_000);
+  await importFromOfficial(60_000, pairing);
   await pushLocal();
   await takeOver(true, false);
   importedNote();

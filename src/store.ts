@@ -1,7 +1,7 @@
 // 全局状态：连接、会话列表、当前对话的时间线、权限确认、吉祥物状态。
 // 只有这里和 bridge.ts 碰协议；组件只读状态、调这里的动作。
 import { create } from "zustand";
-import { control, isCoreMode, isEmbedded, isShell, kernelCtl, readParentLastUpdate, readParentPrefs, readParentUsage, transport, writeParentPrefs, type C2Info, type ConnState } from "./bridge";
+import { control, isCoreMode, isEmbedded, isShell, kernelCtl, officialEdit, readParentLastUpdate, readParentPrefs, readParentUsage, transport, writeParentPrefs, type C2Info, type ConnState } from "./bridge";
 import { Timeline, emptyStats, type Item, type SessionStats } from "./timeline";
 import { avgTtft, noteTtft } from "./ctx-stats";
 import {
@@ -104,7 +104,7 @@ export interface UpdateSummary {
 export interface UpdateJob { version: string; phase: string; detail: string; got?: number; total?: number; ok?: boolean; error?: string; summary?: UpdateSummary }
 export interface UpdateView { notice: UpdateNotice | null; current: string; dismissed: boolean; job: UpdateJob | null }
 /** 打开 / 重开窗口 / 重启 C2 的进度，来自本地服务 GET /api/c2（server/c2ctl.mjs）。 */
-export interface CtlJob { kind: "open" | "window" | "restart"; phase: string; detail: string; ok?: boolean; error?: string }
+export interface CtlJob { kind: "open" | "window" | "restart" | "pair"; phase: string; detail: string; ok?: boolean; error?: string }
 
 const { invoke, on, onConn, onInfo, start } = transport;
 
@@ -197,7 +197,7 @@ interface S {
   rename(id: string, title: string): void; archive(id: string, archived: boolean): void; remove(id: string): void; search(q: string): void;
   switchAccount(id: string): Promise<void>; dismissSwitch(): void;
   refreshUpdate(): Promise<void>; inspectUpdate(): Promise<void>; applyUpdate(): Promise<void>; dismissUpdate(): void; revealUpdate(): void;
-  c2Action(act: "open" | "window" | "restart"): Promise<void>; trustVersion(): Promise<void>;
+  c2Action(act: "open" | "window" | "restart" | "pair"): Promise<void>; trustVersion(): Promise<void>;
   startRewind(session: string, at: string | null, text: string, atMs?: number): void; cancelRewind(): void;
   runShell(command: string): Promise<void>; dropShell(id: number): void;
   setPanel(open: boolean): void; togglePanel(): void; setPanelTab(tab: PanelTab): void; setPanelWidth(w: number): void;
@@ -480,7 +480,9 @@ export const useC2 = create<S>((set, get) => {
   }).catch(() => {});
 
   if (officialBridge) window.addEventListener("focus", () => {
-    if (get().settingsTab && get().conn === "ready") void loadPrefsFromC2();
+    if (get().conn !== "ready" || !(get().settingsTab || officialEdit.pending)) return;
+    officialEdit.pending = false;
+    void loadPrefsFromC2();
   });
 
   // 内置核心：core/conn.ts 改了连接或切了账号。换了账号就先把上一个账号的东西清掉
@@ -822,6 +824,8 @@ export const useC2 = create<S>((set, get) => {
     }
     if (v.t !== "event") return;
     const kind: string = v.kind;
+    // 官方窗口里答过了、那一步也做完了：这边只看不答的授权卡片收起来（官方不另外通知）
+    if ((kind === "tool_result" || kind === "tool_error") && s.c2?.windowOnly && s.consents.length) set({ consents: [] });
     if (kind === "accepted") { onAccepted(String(v.text || "")); return; }
     if (isConvEvent(kind)) { onConvAnswer(kind, String(v.text || "")); return; }
     if (isFileEvent(kind)) { onFileAnswer(kind, String(v.text || "")); return; }
@@ -910,12 +914,12 @@ export const useC2 = create<S>((set, get) => {
         return { awaitingSessions: rest };
       });
     }
-    if (kind === "queued") { if (!v.session || v.session === s.current) { flushStream(); tl?.note("服务器繁忙，你的消息正在排队，请稍等…"); sync({ lastActivity: Date.now(), lastKind: "queued" }); } return; }
+    if (kind === "queued") { if (!v.session || v.session === s.current) { flushStream(); tl?.note(/restarting for an update/.test(String(v.text)) ? "服务器正在更新，你的消息已经存下，更新完会自动开始。" : "服务器繁忙，你的消息正在排队，请稍等…"); sync({ lastActivity: Date.now(), lastKind: "queued" }); } return; }
     if (kind === "error" && !v.session) {
       // C2 Cloud 设置页的出错（登录、记忆、插件、容器）：开着「云端与登录」或「插件」页就显示在页里
       const r = onSettingsError(String(v.text ?? ""), s.accountInfo, s.settingsTab === "cloud" || s.settingsTab === "plugins");
       if (r.clearLink && s.accountInfo) set({ accountInfo: { ...s.accountInfo, login_url: null } });
-      if (!r.handled) set({ error: v.text });
+      if (!r.handled) set({ error: serverText(String(v.text ?? "")) });
       // 服务器拒绝了保存：不会再有 settings / instructions 回包，把控件放开（原版 app.js:3134）
       if (s.ccSaving || s.instSaving) set({ ccSaving: false, instSaving: false });
       return;
@@ -949,7 +953,7 @@ export const useC2 = create<S>((set, get) => {
     if (v.session !== s.current || !tl) {
       if (kind === "error" && v.text !== "stopped by the user") {
         flash("error");
-        reportAttention("error", String(v.text || "执行出错").slice(0, 90), "任务出错");
+        reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), "任务出错");
       }
       return;
     }
@@ -980,7 +984,7 @@ export const useC2 = create<S>((set, get) => {
     if (kind === "user") echoText = null;
     if (kind === "error" && v.text !== "stopped by the user") {
       flash("error");
-      reportAttention("error", String(v.text || "执行出错").slice(0, 90), "任务出错");
+      reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), "任务出错");
     }
     if (kind === "compaction") flash("compacting", 3000);
     const was = tl.context;
@@ -1639,11 +1643,11 @@ export const useC2 = create<S>((set, get) => {
 
     async c2Action(act) {
       if (isShell) {
-        const label = { open: "正在打开 C2 Cloud…", window: "正在叫出 C2 Cloud 窗口…", restart: "正在重启 C2 Cloud…" }[act];
+        const label = { open: "正在打开 C2 Cloud…", window: "正在叫出 C2 Cloud 窗口…", restart: "正在重启 C2 Cloud…", pair: "正在重新请求…" }[act];
         set({ ctlJob: { kind: act, phase: "run", detail: label } });
         try {
           await kernelCtl(act);
-          set({ ctlJob: { kind: act, phase: "done", detail: act === "window" ? "已叫出 C2 Cloud 窗口" : "已打开，马上连上", ok: true } });
+          set({ ctlJob: { kind: act, phase: "done", detail: act === "window" ? "已叫出 C2 Cloud 窗口" : act === "pair" ? "已重新请求" : "已打开，马上连上", ok: true } });
           setTimeout(() => { if (get().ctlJob?.ok) set({ ctlJob: null }); }, 5000);
         } catch (e) {
           set({ ctlJob: { kind: act, phase: "failed", detail: String((e as Error)?.message ?? e), ok: false } });

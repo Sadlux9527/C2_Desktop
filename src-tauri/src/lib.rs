@@ -104,6 +104,7 @@ pub fn run() {
             c2::core_prefs,
             c2::core_proxy,
             c2::mcp_prefs::mcp_prefs,
+            c2::bridge_key::bridge_key,
             c2::quit_app,
             c2::probe_link,
             c2::pause,

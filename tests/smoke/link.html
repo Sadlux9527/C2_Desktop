@@ -7,6 +7,8 @@
 </head>
 <body>
   <pre id="log"></pre>
+  <!-- 打包后 bridge 会先于 official-mode.ts 执行，模式要在这里就定下 -->
+  <script>sessionStorage.setItem("c2desk-core-mode-running", "official");</script>
   <script type="module" src="./link.ts"></script>
 </body>
 </html>

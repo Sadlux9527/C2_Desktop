@@ -872,7 +872,7 @@ export function Composer({ home }: { home?: boolean }) {
             <textarea ref={ta} rows={1} value={text}
               role="combobox" aria-autocomplete="list" aria-expanded={!!pop} aria-controls={pop ? listId : undefined}
               aria-activedescendant={pop && pop.items.length ? `${listId}-${pop.idx}` : undefined}
-              placeholder={s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "正在回答中，可继续输入排队插话…" : "输入 / 以使用命令") : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开" : s.conn === "restarting" ? "正在重启 C2…" : s.conn === "switching" ? "正在切换账号…" : "正在连接 C2…"}
+              placeholder={s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "正在回答中，可继续输入排队插话…" : "输入 / 以使用命令") : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开" : s.conn === "restarting" ? "正在重启 C2…" : s.conn === "switching" ? "正在切换账号…" : s.conn === "pairing" || s.conn === "denied" ? "还没连上，先按顶部提示在 C2 Cloud 里允许连接" : "正在连接 C2…"}
               onChange={(e) => {
                 const v = e.target.value;
                 setText(v);

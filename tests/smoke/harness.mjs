@@ -85,13 +85,15 @@ function fakeOfficial() {
   return join(dir, 'MacOS/fake');
 }
 let officialExe;
-/** 假官方存着的设置，和被读过几次 */
-export const official = { prefs: {}, reads: 0 };
+/** 假官方存着的设置，和被读过几次。照 0.1.48 的规矩：token 只能申请配对，allow() 是用户在它窗口里点允许 */
+export const official = { prefs: {}, reads: 0, key: 'PAIRED-BRIDGE-KEY', pairs: [], allow: null };
 const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
 bridge.on('connection', (ws) => ws.on('message', (d) => {
   const m = JSON.parse(d);
-  if (m.t === 'hello') ws.send(JSON.stringify(m.token === 'tok' ? { t: 'hello' } : { t: 'denied' }));
-  if (m.cmd === '__prefs') { official.reads++; ws.send(JSON.stringify({ t: 'reply', id: m.id, ok: true, value: { 'c2ly-prefs': JSON.stringify(official.prefs) } })); }
+  const put = (v) => ws.send(JSON.stringify(v)), hello = () => { ws.paired = true; put({ t: 'hello', version: '0.1.48', scope: 'full', state: [] }); };
+  if (m.t === 'hello') { if (m.key === official.key) hello(); else { put({ t: 'error', error: m.token ? 'pair first: this app needs a key of its own' : 'unknown key: pair again' }); ws.close(); } }
+  if (m.t === 'pair' && m.token === 'tok') { official.pairs.push(m); official.allow = () => { put({ t: 'paired', key: official.key, scope: m.scope }); hello(); }; }
+  if (ws.paired && m.cmd === '__prefs') { official.reads++; ws.send(JSON.stringify({ t: 'reply', id: m.id, ok: true, value: { 'c2ly-prefs': JSON.stringify(official.prefs) } })); }
 }));
 export async function openOfficial(home) {
   officialExe ??= fakeOfficial();
@@ -101,7 +103,7 @@ export async function openOfficial(home) {
   await delay(700);
   const d = join(home, 'Library/Application Support', KERNEL);
   mkdirSync(d, { recursive: true });
-  writeFileSync(join(d, 'bridge.json'), JSON.stringify({ port: bridge.address().port, token: 'tok', pid: p.pid, version: 'fake' }));
+  writeFileSync(join(d, 'bridge.json'), JSON.stringify({ port: bridge.address().port, token: 'tok', pid: p.pid, version: '0.1.48', bridge: 2 }));
   return p;
 }
 

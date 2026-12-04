@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import type { C2Transport, ConnState } from "../bridge";
+import type { C2Info, C2Transport, ConnState } from "../bridge";
 
 export const modeKey = "c2desk-core-mode";
 export const runningModeKey = `${modeKey}-running`;
@@ -24,6 +24,8 @@ export function createCoreTransport(): C2Transport {
   const handlers = new Map<string, Set<(v: unknown) => void>>();
   const listeners = new Set<(s: ConnState, detail?: string) => void>();
   let state: ConnState = "connecting", started = false, generation = 0, lastSeq = 0;
+  const infoListeners = new Set<(i: C2Info) => void>();
+  let info: C2Info | null = null;
   const emit = (name: string, value: unknown) => handlers.get(name)?.forEach(f => f(value));
   const change = (s: ConnState, detail?: string) => { state = s; listeners.forEach(f => f(s, detail)); };
   const dispatch = (e: CoreEvent) => {
@@ -40,8 +42,10 @@ export function createCoreTransport(): C2Transport {
     });
     try {
       prefs = await invoke<Prefs | null>("core_prefs");
-      const snap = await invoke<{ generation: number; seq: number; events: CoreEvent[]; outbox: unknown[] }>("core_snapshot");
+      const snap = await invoke<{ version?: string; generation: number; seq: number; events: CoreEvent[]; outbox: unknown[] }>("core_snapshot");
       generation = snap.generation;
+      info = { version: snap.version || "", tested: true };
+      infoListeners.forEach((f) => f(info!));
       // Snapshot is authoritative for state and unanswered questions. During the
       // handshake preserve transient messages the snapshot cannot contain.
       const buffered = early.filter(e => e.seq > snap.seq || ["c2ly-chat","c2ly-activity","c2ly-update","c2ly-log"].includes(e.name));
@@ -71,7 +75,7 @@ export function createCoreTransport(): C2Transport {
       return () => { handlers.get(name)?.delete(h); };
     },
     onConn(f) { listeners.add(f); f(state); return () => { listeners.delete(f); }; },
-    onInfo(f) { f({ version: "0.1.47", tested: true }); return () => {}; },
+    onInfo(f) { infoListeners.add(f); if (info) f(info); return () => { infoListeners.delete(f); }; },
     state: () => state,
   };
 }

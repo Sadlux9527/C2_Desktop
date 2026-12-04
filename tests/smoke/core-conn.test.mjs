@@ -1,6 +1,7 @@
 // 内置核心的判断逻辑：激活码、停连原因、换地址、从官方导入、定时任务。不联网、不碰核心。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { translateServerText } from '../../src/cloud/server-text.ts';
 import { HOME_SERVER, inviteWhy, isCardKey, movedInvite, parseInvite, parseKey, whyText } from '../../src/core/invite.ts';
 import { LOST_WHY, onEndpoint, onStatus, PROXY_WHY } from '../../src/core/conn-state.ts';
 import { importOfficial } from '../../src/core/official.ts';
@@ -53,6 +54,8 @@ test('再试也没用的几种停下并说清原因', () => {
     ['this account was signed in on another computer', /在另一台电脑上登录/],
     ['this employee moved to another computer', /已换到另一台电脑/],
     ['this device was signed out', /已被退出登录/],
+    ["this computer was blocked: the account's own computer connected; ask your administrator", /这台被拦下了/],
+    ['protocol mismatch: server 3, client 2', /版本对不上.*更新 Urd/],
   ]) {
     const step = onStatus(rejected(said), rec(), 0);
     if (/signed in on/.test(said)) { assert.equal(step.act, undefined); assert.match(step.why, zh); continue; } // 官方也只显示，不停
@@ -154,4 +157,26 @@ test('定时任务：到点两小时内跑一次，工作日、关掉的、今�
   assert.equal(scheduleDue({ ...s, last: '2026-12-03' }, at(3, 9)), false);
   assert.equal(scheduleDue({ ...s, last: '2026-12-02' }, at(3, 9)), true);
   for (const off of [{ on: false }, { v: ' ' }, { at: '' }]) assert.equal(scheduleDue({ ...s, ...off }, at(3, 9)), false);
+});
+
+// 原话抄自 c2-cloud-client c4f1b6e docs/limits-errors.md
+test('文档里列出的对话和并发错误都有中文', () => {
+  for (const said of [
+    'the message is too long (400 KB at most); send the text as a file',
+    'at most 6 images per message',
+    'images must be PNG, JPEG, GIF or WebP',
+    'an image is larger than 5 MB; send a smaller one',
+    'unknown model name',
+    '3 conversations are already working (your limit); wait for one or stop it first',
+    'the model or effort can change once Claude has finished this turn',
+    'this conversation is working on another of your computers; stop it there first',
+    'no such conversation',
+    'this device has used its 24 h budget ($5 of $5)',
+    'the server is busy (memory); try again in a moment',
+    'Claude is no longer waiting for this answer',
+    'too many messages are waiting for the update to finish; send this again in a moment',
+    'busy: the same request is still running; try again when it ends',
+    'device already has an active session',
+    'signature verification failed (this server needs C2 Cloud 0.1.47 or later)',
+  ]) assert.match(translateServerText(said), /[一-鿿]/, said);
 });

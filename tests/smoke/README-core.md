@@ -1,6 +1,6 @@
 # 内置核心开发验收
 
-本分支使用官方 `c2lycloud/c2-cloud-client` 0.1.47，提交 `162274b050c978beb9f3435da1f3a8cce15f124a`。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
+本分支使用官方 `c2lycloud/c2-cloud-client` 0.1.48，提交 `c4f1b6e0d219080ede4a62798bcf25d9312eeddd`。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
 
 ## 离线复测
 

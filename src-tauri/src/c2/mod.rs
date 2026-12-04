@@ -1,5 +1,6 @@
 //! Adapted from c2lycloud/c2-cloud-client 162274b apps/desktop/src-tauri/src/main.rs.
 //! Apache-2.0, Copyright 2026 The C2 Cloud authors. See third-party/c2-cloud-client.
+pub(crate) mod bridge_key;
 pub(crate) mod commands;
 mod identity;
 pub(crate) mod mcp_prefs;
@@ -100,6 +101,7 @@ impl Events {
         json!({
             "generation": self.generation,
             "seq": self.seq,
+            "version": c2ly_core::update::CURRENT_VERSION,
             "outbox": self.outbox.values().collect::<Vec<_>>(),
             "events": self.latest.values().chain(self.pending.values().map(|(e, _)| e)).collect::<Vec<_>>()
         })

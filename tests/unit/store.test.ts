@@ -112,3 +112,14 @@ test("切账号：上一个账号的东西都清掉，晚到的也不收", async
   expect(useC2.getState().sessions.map((s) => s.id)).toEqual(["z"]);
   await switchTo("c1");
 });
+
+test("服务器的英文：出错说中文，更新重启时不说成繁忙", async () => {
+  useC2.getState().open("a");
+  await history("a", turn("问甲", "答甲"));
+  await live("a", ev("queued", "the server is restarting for an update; your message goes as soon as it is back"));
+  expect(shown().at(-1)).toMatch(/服务器正在更新/);
+  await live("a", ev("queued", "the server is busy; your message waits for memory"));
+  expect(shown().at(-1)).toMatch(/服务器繁忙/);
+  await live("a", ev("error", "this conversation is working on another of your computers; stop it there first"));
+  expect(shown().at(-1)).toMatch(/另一台电脑/);
+});

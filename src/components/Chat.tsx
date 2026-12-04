@@ -849,7 +849,7 @@ const Working = memo(function Working() {
 
   const margin = overtimeMargin(current);
   const badge: WaitBadge = (() => {
-    if (lastKind === "queued") return { text: "服务器繁忙", tone: "slow" };
+    if (lastKind === "queued") return { text: "正在排队", tone: "slow" };
     // 工具在跑 / 在写长参数：只告诉这一步多久了（子任务一直有输出，安静时长不代表这一步的时长，不标）
     if (liveKind === "tool" && quietMs >= 15_000) {
       if (/^(ask_user|askuserquestion|present_plan|exitplanmode)$/i.test(liveName.split("__").pop()!)) return null;

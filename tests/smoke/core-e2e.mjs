@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer as tcp } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { box, click, corePrefs, dataFile, dialog, js, leaks, noDialog, official, online, open, openOfficial, page, pin, prefs, q, run, screenshot, sees, server, sha, shut, until } from './harness.mjs';
+import { KERNEL, box, click, corePrefs, dataFile, dialog, js, leaks, noDialog, official, online, open, openOfficial, page, pin, prefs, q, run, screenshot, sees, server, sha, shut, until } from './harness.mjs';
 
 const long = (v) => 'c2ly1.' + Buffer.from(JSON.stringify(v)).toString('base64url');
 
@@ -350,14 +350,19 @@ test('从官方导入：先导入再请它退出，设置逐项一致，MCP 以�
   await open(home2); await click('我已阅读并同意');
   await dialog(/会先把官方里的账号/); assert.equal(official.reads, 0); assert.equal(o.exitCode ?? o.signalCode, null);
   await click('导入并接管');
+  await sees(/请在 C2 Cloud 的窗口里点「允许」/); await until('申请配对', () => official.allow);
+  assert.equal(o.exitCode ?? o.signalCode, null, '还没允许就动了官方');
+  official.allow();
   await dialog(/千万别勾「删除应用数据」/); await click('知道了'); await online();
   await o.gone;
+  assert.deepEqual(official.pairs, [{ t: 'pair', token: 'tok', name: 'Urd Desktop', scope: 'full' }]);
+  assert.equal(readFileSync(join(home2, '../keys', `com.c2desktop.app.bridge.${KERNEL}`), 'utf8'), official.key);
   assert.equal(B.hellos.length, n + 1); assert.equal(B.hellos.at(-1).invite, undefined);
   const p = corePrefs(home2);
   for (const k of Object.keys(exact)) assert.deepEqual(p[k], exact[k], k);
   assert.deepEqual([p.active, p.connections[0].profile, p.folders, p.me], ['c2', 'old', ['/tmp'], { c2: 'me-B' }]);
   assert.deepEqual((await js('return app.useC2.getState().prefs.mcp.map((m) => m.name)')).sort(), ['dropped', 'keep']);
-  assert.deepEqual(leaks(home2, ['IMPORT-SECRET', 'IMPORTED-MCP-SECRET', 'LEGACY-MCP-SECRET']), []);
+  assert.deepEqual(leaks(home2, [official.key, 'IMPORT-SECRET', 'IMPORTED-MCP-SECRET', 'LEGACY-MCP-SECRET']), []);
   const mcpFile = JSON.parse(readFileSync(dataFile(home2, 'mcp.json'), 'utf8'));
   assert.equal(typeof mcpFile.sealedV1, 'string');
   // 之后以这边的为准：官方那份变了也不跟

@@ -44,7 +44,8 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
-/// { id, found, alive, running, port, token, pid, version }；没有 bridge.json 时 found=false。
+/// { id, found, alive, running, port, token, pid, version, bridge, age }；没有 bridge.json 时 found=false。
+/// bridge 是桥接版本（0.1.48 起是 2，以前没有）；age 是 bridge.json 写下多少毫秒了，官方每次启动都重写它。
 /// alive 只看 pid 在不在，running 还认过它就是官方程序。
 pub fn info(id: &str) -> Value {
     let Some(path) = config_dir(id).map(|d| d.join("bridge.json")) else { return json!({ "id": id, "found": false, "alive": false }) };
@@ -52,9 +53,12 @@ pub fn info(id: &str) -> Value {
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let pid = v["pid"].as_u64().unwrap_or(0) as u32;
     let alive = pid_alive(pid);
+    let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.elapsed().ok()).map(|d| d.as_millis() as u64);
     json!({
         "id": id, "found": true, "alive": alive, "running": alive && running(id),
         "port": v["port"], "token": v["token"], "pid": pid, "version": v["version"],
+        "bridge": v["bridge"], "age": age,
     })
 }
 

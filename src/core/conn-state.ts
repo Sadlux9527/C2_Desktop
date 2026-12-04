@@ -75,7 +75,7 @@ export function onStatus(raw: string, c: ConnRec, proxyFails: number): Step {
   }
   const why = whyText(detail);
   // 再试也没用的几种
-  if (/device is disabled|has been blocked|moved to another computer|signed out/.test(detail)) {
+  if (/device is disabled|has been blocked|computer was blocked|moved to another computer|signed out|protocol mismatch/.test(detail)) {
     return { act: "stop", why: why || translateServerText(detail), tell: why || translateServerText(detail), proxyFails };
   }
   if (/unknown device/.test(detail)) {
