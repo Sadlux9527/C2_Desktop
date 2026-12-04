@@ -30,6 +30,7 @@ execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramg
   '-keyout', join(box, 'k.pem'), '-out', join(box, 'c.pem')], { stdio: 'ignore' });
 const tls = { key: readFileSync(join(box, 'k.pem')), cert: readFileSync(join(box, 'c.pem')) };
 export const pin = sha(new X509Certificate(tls.cert).raw);
+const servers = [];
 export async function server(name) {
   let rpc = 0; const replies = new Map();
   const web = https(tls), wss = new WebSocketServer({ server: web });
@@ -49,6 +50,7 @@ export async function server(name) {
     },
     last: (t) => s.got.filter((m) => m.t === t).at(-1), count: (t) => s.got.filter((m) => m.t === t).length,
   };
+  servers.push(s);
   wss.on('connection', (ws) => {
     const put = (v) => ws.send(Buffer.concat([Buffer.from([0]), Buffer.from(JSON.stringify(v))]));
     let hello;
@@ -136,12 +138,18 @@ export async function screenshot(name, selector) {
   mkdirSync(shotDir, { recursive: true });
   writeFileSync(join(shotDir, `${name}.png`), Buffer.from(png, 'base64'));
 }
-/** 失败时留下程序输出和截图，CI 上传 */
+/** 失败时留下程序输出、现场和截图，CI 上传 */
 async function keepFailure(name) {
   const dir = process.env.C2DESK_E2E_OUT;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${name}-app.log`), logs);
+  // 页面那边：最近的核心事件、发件箱里没送出的、连接状态怎么变过来的；服务器那边：最近收到了什么
+  const page = await js('return await app.scene()').catch((e) => ({ error: e.message }));
+  const seen = servers.map((s) => ({ name: s.name, connected: !!s.live, hellos: s.hellos.length, got: s.got.slice(-20).map((m) => JSON.stringify(m).slice(0, 300)) }));
+  const file = join(dir, `${name}-scene.json`);
+  writeFileSync(file, JSON.stringify({ page, servers: seen }, null, 2));
+  console.log('现场：', file);
   const { png } = await js('return await app.native.snapshot({ maxWidth: 1200 })');
   writeFileSync(join(dir, `${name}-failed.png`), Buffer.from(png, 'base64'));
 }

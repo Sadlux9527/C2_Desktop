@@ -1,5 +1,6 @@
 // 端到端测试的页面一侧：整个界面照常跑，另外听 core-e2e.mjs 的指挥（读状态、点按钮）。只打进冒烟构建。
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import * as native from "../../src/native";
 import { useC2 } from "../../src/store";
 import { useConn } from "../../src/core/conn";
@@ -15,6 +16,31 @@ import { bench } from "../bench/page";
 const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window);
 window.requestAnimationFrame = (cb) => (document.hidden ? -window.setTimeout(() => cb(performance.now()), 16) : raf(cb));
 window.cancelAnimationFrame = (id) => (id < 0 ? clearTimeout(-id) : caf(id));
+
+// 失败时留现场：最近 20 条核心事件，和连接状态每次变成了什么。只记字段名和长度有限的内容，不记手机登录链接和激活码。
+const AT = performance.now();
+const ms = () => Math.round(performance.now() - AT);
+const cut = (v: unknown) => { const s = typeof v === "string" ? v : JSON.stringify(v) ?? ""; return s.length > 300 ? `${s.slice(0, 300)}…（共 ${s.length} 字）` : s; };
+const recent: { ms: number; generation: number; seq: number; name: string; payload: string }[] = [];
+void getCurrentWebviewWindow().listen<{ generation: number; seq: number; name: string; payload: unknown }>("core-event", ({ payload: e }) => {
+  recent.push({ ms: ms(), generation: e.generation, seq: e.seq, name: e.name, payload: cut(e.payload) });
+  if (recent.length > 20) recent.shift();
+});
+const conns: { ms: number; conn: string; detail: string; status: string; busy: string; why: string; running: boolean; official: boolean }[] = [];
+const noteConn = () => {
+  const { busy, why, running, official } = useConn.getState(), c = useC2.getState();
+  const now = { conn: String(c.conn), detail: c.connDetail ?? "", status: String(c.status), busy, why, running, official };
+  const last = conns[conns.length - 1];
+  if (last && (Object.keys(now) as (keyof typeof now)[]).every((k) => last[k] === now[k])) return;
+  conns.push({ ms: ms(), ...now });
+};
+noteConn(); useConn.subscribe(noteConn); useC2.subscribe(noteConn);
+/** 交给 harness 写进 tmp/verify/ */
+async function scene() {
+  const snap = await invoke<{ generation: number; seq: number; outbox: unknown[] }>("core_snapshot").catch((e) => ({ error: String(e) }));
+  const outbox = "outbox" in snap ? snap.outbox.map(cut) : snap;
+  return { ms: ms(), core: "seq" in snap ? { generation: snap.generation, seq: snap.seq } : null, outbox, events: recent, conn: conns.slice(-40) };
+}
 
 const shown = (e: Element) => !!(e as HTMLElement).offsetParent || e.closest("dialog[open], .dlg-host") !== null;
 const top = () => document.querySelector("dialog[open]") || document.querySelector(".dlg-host:not([data-leaving]) .dlg") || document.body;
@@ -78,7 +104,7 @@ const chat = {
   /** 从外面按快捷键 */
   key: (key: string, more: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more })),
 };
-Object.assign(app, { chat, bench });
+Object.assign(app, { chat, bench, scene });
 const port = new URLSearchParams(location.search).get("port");
 if (native.hello && port) void native.hello().then((h) => {
   if (h?.bundleId !== "io.urd.desktop.coretest") return;

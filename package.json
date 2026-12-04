@@ -13,6 +13,7 @@
     "bench": "node scripts/bench.mjs",
     "faults": "node scripts/faults.mjs",
     "soak": "node scripts/soak.mjs",
+    "test:repeat": "node scripts/repeat.mjs",
     "shots": "vitest run --config tests/shots/vitest.config.ts",
     "tauri": "tauri",
     "build:artifact-react": "vite build --config vite.artifact-react.config.ts"
