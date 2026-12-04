@@ -72,7 +72,7 @@ export interface Prefs {
   consent: ConsentMode; denyAsk: boolean; writesInFolder: boolean; net: boolean;
   hooks: boolean; keepRunning: boolean; mcp: McpServerCfg[];
   /** C2 Cloud：云端对话改动前先问我；新对话在哪里运行 */
-  askFirst: boolean; place: "cloud" | "computer";
+  askFirst: boolean;
   /** 文件页看本机还是云端（原版 prefs.filesPlace）；空 = 跟着当前对话 */
   filesPlace: "pc" | "cloud" | "";
   /** 导出账号数据时带上云端的工作文件（原版 prefs.exportWork） */
@@ -115,6 +115,8 @@ interface S {
   items: Item[]; todos: Timeline["todos"]; context: number; compactedFrom: number | null; stats: SessionStats; hasMore: boolean; loading: boolean;
   consents: Consent[];
   prefs: Prefs; model: string; effort: string; folder: string; planBy: Record<string, boolean>;
+  /** 下一个新对话在哪跑。每次都从本机开始，选云端只管那一个，不存盘（官方 0.1.49 起） */
+  newPlace: "cloud" | "computer";
   filter: string; hits: Record<string, string>;
   flash: MascotMood | null; lastActivity: number; lastKind: string;
   error: string;
@@ -180,7 +182,7 @@ interface S {
   open(id: string): void; newChat(): void; send(text: string, images: { media_type: string; data: string }[], expectedSession?: string | null): Promise<void>;
   stop(): void; loadOlder(): void; answer(session: string, qid: string, answer: unknown): Promise<void>;
   consentReply(id: string, allow: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;
-  setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "place" | "filesPlace" | "exportWork", value: any): Promise<void>;
+  setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "filesPlace" | "exportWork", value: any): Promise<void>;
   saveSnippets(snippets: Snippet[]): void;
   openSettings(tab?: SettingsTab): void; closeSettings(): void;
   openSearch(tab?: SearchTab): void; closeSearch(): void;
@@ -504,7 +506,7 @@ export const useC2 = create<S>((set, get) => {
   const chatSend = (msg: any, typed: string, from: SentFrom) => {
     const s = get();
     if (!cloudOn(s)) return control({ t: "chat_send", ...msg });
-    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.prefs.place, ask: s.prefs.askFirst }, typed, s.prefs.active, from, reconnecting());
+    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, reconnecting());
   };
   if (isCoreMode) on("core-outbox", (entries: any) => restoreUnacked(entries));
   /** 没办成的消息把字和图还给人：还停在原处就放回输入框，不然写成提示。why 空着表示原因已经显示过了。 */
@@ -1040,11 +1042,9 @@ export const useC2 = create<S>((set, get) => {
   /** 带着摘要开新对话：文件夹、运行位置跟原对话一样，摘要放进输入框由用户看过再发。 */
   const carryOver = (session: string, summary: string) => {
     const s = get(), from = s.sessions.find((c) => c.id === session);
-    if (from) {
-      if (from.on_computer && from.folder) { set({ folder: from.folder }); save({ folder: from.folder }); }
-      set((st) => ({ prefs: { ...st.prefs, place: from.on_computer ? "computer" : "cloud" } })); // 只管这个新对话，不改记住的选择
-    }
+    if (from?.on_computer && from.folder) { set({ folder: from.folder }); save({ folder: from.folder }); }
     s.newChat();
+    if (from) set({ newPlace: from.on_computer ? "computer" : "cloud" });
     set({ draftInsert: { text: withIntro(summary), seq: ++draftSeq, note: HANDOFF_READY } });
   };
   const endHandoff = ({ session, summary }: { session: string; summary: string | null }) => {
@@ -1075,9 +1075,9 @@ export const useC2 = create<S>((set, get) => {
     consents: [],
     prefs: {
       folders: [], lastFolder: "", model: "", effort: "", name: "", accounts: [], active: "", snippets: [], editor: "vscode",
-      consent: "skip", denyAsk: false, writesInFolder: false, net: true, hooks: false, keepRunning: false, mcp: [], askFirst: false, place: "computer", filesPlace: "", exportWork: false, me: "",
+      consent: "skip", denyAsk: false, writesInFolder: false, net: true, hooks: false, keepRunning: false, mcp: [], askFirst: false, filesPlace: "", exportWork: false, me: "",
     },
-    model: "", effort: "", folder: "", planBy: {},
+    model: "", effort: "", folder: "", planBy: {}, newPlace: "computer",
     filter: "", hits: {},
     flash: null, lastActivity: Date.now(), lastKind: "",
     error: "",
@@ -1306,7 +1306,7 @@ export const useC2 = create<S>((set, get) => {
         mark(`缓存先画 ${page.events.length} 条，点开后 ${Math.round(performance.now() - t0)}ms`);
       });
     },
-    newChat() { resetStream(); tl = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null }); },
+    newChat() { resetStream(); tl = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null, newPlace: "computer" }); },
     async send(typed, images, expectedSession) {
       const s = get();
       const cur = s.current;
@@ -2045,11 +2045,11 @@ export const useC2 = create<S>((set, get) => {
 /** 当前账号是不是 C2 Cloud（桌面客户端固定使用 Cloud）。 */
 export const cloudOn = (s: Pick<S, "usage" | "accountInfo">) => !!(s.usage?.cloud || s.accountInfo?.cloud || isShell || isEmbedded);
 
-type PlaceS = Pick<S, "usage" | "accountInfo" | "current" | "sessions" | "prefs">;
-/** C2 Cloud：当前对话（新对话看底栏选的）在这台电脑上跑。新对话默认本机，选了云端才去云端（照原版）。 */
+type PlaceS = Pick<S, "usage" | "accountInfo" | "current" | "sessions" | "newPlace">;
+/** C2 Cloud：当前对话（新对话看底栏选的）在这台电脑上跑。 */
 export function onComputer(s: PlaceS): boolean {
   if (!cloudOn(s)) return false;
-  if (!s.current) return s.prefs.place !== "cloud";
+  if (!s.current) return s.newPlace !== "cloud";
   return !!s.sessions.find((c) => c.id === s.current)?.on_computer;
 }
 /** 当前对话在云端容器里跑：文件要上传，改动和输出从步骤里来。 */

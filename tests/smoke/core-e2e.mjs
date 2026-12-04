@@ -332,7 +332,7 @@ test('定时任务：到点发一次，刷新后不重复', async () => {
 test('从官方导入：先导入再请它退出，设置逐项一致，MCP 以官方为准，激活码不带过来', async () => {
   await shut();
   const exact = {
-    consent: 'exec', denyAsk: true, writesInFolder: true, net: false, hooks: true, askFirst: true, place: 'cloud', filesPlace: 'pc',
+    consent: 'exec', denyAsk: true, writesInFolder: true, net: false, hooks: true, askFirst: true, filesPlace: 'pc',
     editor: 'cursor', snippets: [{ n: '问好', v: '你好' }], lastFolder: '/tmp', model: '', effort: '', autoMove: false, pinned: ['x1'], backupKeep: 5,
     schedules: [{ id: 's9', n: '周报', v: '写周报', folder: '', at: '03:00', days: 'weekdays', on: false, last: '2026-11-30' }], autoConnect: true, wait: 30,
   };

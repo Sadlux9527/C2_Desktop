@@ -2,7 +2,7 @@ import type { Prefs } from "./store";
 
 export type PrefKey =
   | "consent" | "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning"
-  | "askFirst" | "place" | "filesPlace" | "exportWork" | "editor" | "snippets";
+  | "askFirst" | "filesPlace" | "exportWork" | "editor" | "snippets";
 export const KERNEL_CMD: { [K in PrefKey]?: (v: Prefs[K]) => [cmd: string, args: Record<string, unknown>] } = {
   consent: (mode) => ["set_consent", { mode }],
   denyAsk: (on) => ["set_consent_deny", { on }],
@@ -23,7 +23,6 @@ export const officialPrefs = (p: any): Pick<Prefs, PrefKey> => ({
   hooks: !!p.hooks,
   keepRunning: !!p.keepRunning,
   askFirst: !!p.askFirst,
-  place: p.place === "cloud" ? "cloud" : "computer",
   filesPlace: p.filesPlace === "cloud" ? "cloud" : p.filesPlace === "pc" ? "pc" : "",
   exportWork: !!p.exportWork,
 });

@@ -136,9 +136,10 @@ test('从官方导入：逐项带过来，激活码剔掉，使用官方值', ()
   assert.equal(proxy, 'http://u:PW@h:1');
   assert.deepEqual(mcp, official.mcp);
   for (const k of ['active', 'connected', 'autoConnect', 'wait', 'consent', 'denyAsk', 'writesInFolder', 'net', 'hooks', 'keepRunning', 'askFirst',
-    'place', 'filesPlace', 'exportWork', 'editor', 'snippets', 'lastFolder', 'model', 'effort', 'autoMove', 'pinned', 'backupDir', 'backupDay', 'schedules']) {
+    'filesPlace', 'exportWork', 'editor', 'snippets', 'lastFolder', 'model', 'effort', 'autoMove', 'pinned', 'backupDir', 'backupDay', 'schedules']) {
     assert.deepEqual(prefs[k], official[k], k);
   }
+  assert.equal(prefs.place, undefined); // 官方 0.1.49 起不记云端还是本机
   assert.equal(prefs.backupKeep, 30);
   assert.deepEqual(prefs.me, { c2: 'me2' });
   assert.deepEqual(prefs.folders, ['/a', '/b', '/w']);

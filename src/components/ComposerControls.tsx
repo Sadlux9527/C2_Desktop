@@ -233,7 +233,7 @@ export function PlaceChip() {
           <div className="pop-label">在哪里运行</div>
           {PLACES.map((p) => (
             <PopItem key={p.v} tick={p === cur} desc={p.desc} icon={<path d={p.ic} />}
-              onClick={() => { setOpen(false); if (p !== cur) void useC2.getState().setLocalPref("place", p.v); }}>
+              onClick={() => { setOpen(false); useC2.setState({ newPlace: p.v }); }}>
               {p.name}<span className="place-tag">{p.tag}</span>
             </PopItem>
           ))}
