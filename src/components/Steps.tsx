@@ -249,6 +249,19 @@ const StepRow = memo(function StepRow({ s, thinkMode, forceOpen = false }: { s: 
   return s.k === "cc" ? <CloudRow s={s} forceOpen={forceOpen} /> : <DeskRow s={s} thinkMode={thinkMode} forceOpen={forceOpen} />;
 });
 
+/** 太长的先显示开头，免得一展开就卡 */
+const RESULT_MAX = 20_000;
+function ToolResult({ text, err }: { text: string; err?: boolean }) {
+  const [all, setAll] = useState(false);
+  const cut = !all && text.length > RESULT_MAX;
+  return (
+    <>
+      <pre className={"result" + (err ? " err" : "")}>{cut ? text.slice(0, RESULT_MAX) : text}</pre>
+      {cut && <button type="button" className="cloud-diff-more" onClick={() => setAll(true)}>后面还有 {(text.length - RESULT_MAX).toLocaleString()} 字，显示全部</button>}
+    </>
+  );
+}
+
 const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<Step, CloudStep>; thinkMode: ThinkMode; forceOpen: boolean }) {
   const [open, setOpen] = useState<boolean | null>(null);
   const isOpen = open ?? forceOpen;
@@ -288,7 +301,7 @@ const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<
       {isOpen && s.k === "tool" && (
         <div className="tool-body">
           <pre className="args">{s.raw}</pre>
-          {s.result && <pre className={"result" + (s.err ? " err" : "")}>{s.result.length > 20000 ? s.result.slice(0, 20000) + "\n…（太长，已截断显示）" : s.result}</pre>}
+          {s.result && <ToolResult text={s.result} err={s.err} />}
         </div>
       )}
       {s.k === "tool" && s.image && <img className="tool-img" src={s.image} alt="" />}

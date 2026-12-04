@@ -93,7 +93,7 @@ function Question({ data, answer, disabled, send }: { data: any; answer?: any; d
           <div className="qother-wrap">
             <input className="qother" placeholder="其他回答（可选）" disabled={disabled} value={others[i]}
               onChange={(e) => { const no = others.slice(); no[i] = e.target.value; setOthers(no); if (!q.multiSelect && e.target.value.trim()) { const np = picks.slice(); np[i] = []; setPicks(np); } }}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && ready) send(collect()); }} />
+              onKeyDown={(e) => { if (e.nativeEvent.isComposing || e.keyCode === 229) return; if (e.key === "Enter" && ready) send(collect()); }} />
           </div>
         </div>
       ))}

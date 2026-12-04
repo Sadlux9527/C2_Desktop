@@ -19,6 +19,16 @@ export async function writeCorePrefs(patch: Prefs) {
   return true;
 }
 
+/** 壳自己的 Tauri 事件（拖放文件 tauri://drag-drop 等）直接听本窗口。每种只订一次，收到后由 emit 分给各处。 */
+export function tauriEvents(emit: (name: string, payload: unknown) => void) {
+  const subs = new Set<string>();
+  return (name: string) => {
+    if (!name.startsWith("tauri://") || subs.has(name)) return;
+    subs.add(name);
+    void getCurrentWebviewWindow().listen(name, (e) => emit(name, e.payload)).catch(() => subs.delete(name));
+  };
+}
+
 export interface CoreEvent { generation: number; seq: number; name: string; payload: any }
 export function createCoreTransport(): C2Transport {
   const handlers = new Map<string, Set<(v: unknown) => void>>();
@@ -27,6 +37,7 @@ export function createCoreTransport(): C2Transport {
   const infoListeners = new Set<(i: C2Info) => void>();
   let info: C2Info | null = null;
   const emit = (name: string, value: unknown) => handlers.get(name)?.forEach(f => f(value));
+  const subTauri = tauriEvents(emit);
   const change = (s: ConnState, detail?: string) => { state = s; listeners.forEach(f => f(s, detail)); };
   const dispatch = (e: CoreEvent) => {
     if (e.generation < generation || e.seq <= lastSeq) return;
@@ -69,9 +80,9 @@ export function createCoreTransport(): C2Transport {
       return invoke<T>(cmd, args);
     },
     on(name, h) {
-      if (name.startsWith("tauri://")) { const off = getCurrentWebviewWindow().listen(name, e => h(e.payload)); return () => { void off.then(f => f()); }; }
       if (!handlers.has(name)) handlers.set(name, new Set());
       handlers.get(name)!.add(h);
+      subTauri(name);
       return () => { handlers.get(name)?.delete(h); };
     },
     onConn(f) { listeners.add(f); f(state); return () => { listeners.delete(f); }; },

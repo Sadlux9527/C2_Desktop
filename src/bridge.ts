@@ -19,9 +19,8 @@ export type ConnState =
 import { BridgeDenied, openBridge, type BridgeInfo, type Hello } from "./bridge-pair";
 import { askHost, isPopout } from "./popout-link";
 import { invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
-import { createCoreTransport, runningMode, readCorePrefs, writeCorePrefs } from "./core/transport";
+import { createCoreTransport, runningMode, readCorePrefs, tauriEvents, writeCorePrefs } from "./core/transport";
 
 type Handler = (payload: unknown) => void;
 type ConnListener = (s: ConnState, detail?: string) => void;
@@ -398,7 +397,6 @@ function createShellTransport(): C2Transport & { pair(): void } {
   const sConn = new Set<ConnListener>();
   const sInfo = new Set<(i: C2Info) => void>();
   const sPending = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void; timer: number }>();
-  const tauriSubs = new Set<string>();
   let sock: WebSocket | null = null;
   let st: ConnState = "connecting";
   let sInfoV: C2Info | null = null;
@@ -515,12 +513,7 @@ function createShellTransport(): C2Transport & { pair(): void } {
     startProbe(1500);
   }
 
-  /** 壳自己的 Tauri 事件（拖放文件 tauri://drag-drop 等）不经 bridge，直接听本窗口。 */
-  const subTauri = (name: string) => {
-    if (tauriSubs.has(name)) return;
-    tauriSubs.add(name);
-    void getCurrentWebviewWindow().listen(name, (ev) => emitS(name, ev.payload)).catch(() => tauriSubs.delete(name));
-  };
+  const subTauri = tauriEvents(emitS);
 
   return {
     start() { if (started) return; started = true; void connect(); },
@@ -538,7 +531,7 @@ function createShellTransport(): C2Transport & { pair(): void } {
     on(name: string, h: Handler) {
       if (!sHandlers.has(name)) sHandlers.set(name, new Set());
       sHandlers.get(name)!.add(h);
-      if (name.startsWith("tauri://")) subTauri(name);
+      subTauri(name);
       return () => { sHandlers.get(name)?.delete(h); };
     },
     onConn(f: ConnListener) { sConn.add(f); f(st); return () => { sConn.delete(f); }; },

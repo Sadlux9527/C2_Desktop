@@ -9,7 +9,7 @@ import { AgentIcon, Caret, CheckIcon, ChevronLeftIcon, CloseIcon, DiffIcon, Exte
 import { CloudChangesTab, CloudFilesTab, CloudOutputTab, useCloudRecords } from "./CloudPanel";
 import {
   buildDiffRows, changedLine, diffLines, isChangeRecord, splitLines,
-  type ActivityRecord,
+  type ActivityRecord, type DiffOp,
 } from "../activity";
 import { contextScale, dur, timeRows, tokenRows } from "../ctx-stats";
 import { highlight } from "../highlight";
@@ -30,6 +30,18 @@ const tk = (n: number) => (n >= 1_000_000 ? (n / 1_000_000).toFixed(2).replace(/
 const usd = (n: number) => (n <= 0 ? "$0" : n < 0.01 ? "<$0.01" : "$" + n.toFixed(2));
 
 const EDITOR_NAME: Record<string, string> = { vscode: "VS Code", cursor: "Cursor", zed: "Zed", windsurf: "Windsurf", idea: "IDEA", system: "默认应用" };
+
+// 每条改动的差异只算一次：写审查意见时每敲一个字整页都会重画
+const NO_DIFF: { ops: DiffOp[]; added: number; removed: number } = { ops: [], added: 0, removed: 0 };
+const diffs = new WeakMap<ActivityRecord, typeof NO_DIFF>();
+function diffOf(a: ActivityRecord) {
+  let d = diffs.get(a);
+  if (!d) {
+    const ops = diffLines(splitLines(a.old), splitLines(a.new));
+    diffs.set(a, d = { ops, added: ops.filter((o) => o[0] === "+").length, removed: ops.filter((o) => o[0] === "-").length });
+  }
+  return d;
+}
 
 // ---- Diff 评论条目 ----
 interface DiffComment { key: string; file: string; line: number; text: string }
@@ -106,9 +118,7 @@ function ChangesTab({ items, root }: { items: ActivityRecord[]; root: string }) 
 
       {items.map((a, idx) => {
         const isOpen = opened[a.id] ?? idx === 0;
-        const ops = a.ok ? diffLines(splitLines(a.old), splitLines(a.new)) : [];
-        const added = ops.filter((o) => o[0] === "+").length;
-        const removed = ops.filter((o) => o[0] === "-").length;
+        const { ops, added, removed } = a.ok ? diffOf(a) : NO_DIFF;
         const kind = a.undone ? "已撤销" : !a.ok ? "失败" : a.tool === "fs_edit" ? "编辑" : a.old == null ? "新建" : "改写";
         const rows = isOpen && a.ok ? buildDiffRows(ops) : [];
         const filePath = a.path || "";
@@ -174,6 +184,7 @@ function ChangesTab({ items, root }: { items: ActivityRecord[]; root: string }) 
                                 placeholder={`针对 ${filePath}:${lineNo} 的修改意见…（Enter 保存，${keys("Cmd+Enter")} 立即发送全部评论）`}
                                 onChange={(e) => setDraftText(e.target.value)}
                                 onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                   if (e.key === "Escape") { e.preventDefault(); setDraftKey(null); setDraftText(""); }
                                   else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                                     e.preventDefault();
@@ -495,7 +506,7 @@ function OutputTab({ items, root }: { items: ActivityRecord[]; root: string }) {
           disabled={!root || busy}
           placeholder={root ? `在 ${baseName(root)} 中运行命令…` : "先选一个项目文件夹"}
           onChange={(e) => setCmd(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); runNow(); } }}
+          onKeyDown={(e) => { if (e.nativeEvent.isComposing || e.keyCode === 229) return; if (e.key === "Enter") { e.preventDefault(); runNow(); } }}
         />
         <button type="button" className="p-btn primary" disabled={!root || busy || !cmd.trim()} onClick={runNow}>
           {busy ? "运行中…" : "运行"}
