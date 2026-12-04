@@ -470,7 +470,7 @@ pub fn set_keep_running(state: State<Core>, on: bool) {
 pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     match event {
         tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
-            commands::offer(paths)
+            commands::transfer::offer(paths)
         }
         tauri::WindowEvent::CloseRequested { api, .. }
             if window.label() == "main"

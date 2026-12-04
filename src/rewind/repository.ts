@@ -1,0 +1,355 @@
+import * as native from "../native";
+import type { SkippedLargeFile, ProtectedConflict, RestoreJournal, SnapshotMetaFile } from "./types";
+
+// 每个项目串行执行快照与恢复，避免并发修改同一个 c2-index
+const projectLocks = new Map<string, Promise<unknown>>();
+export function withSnapLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = projectLocks.get(projectId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  projectLocks.set(projectId, next.catch(() => {}));
+  return next;
+}
+
+/** 根据规范化目录路径生成稳定且安全的快照仓库 ID。 */
+export function projectSnapId(folderReal: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < folderReal.length; i++) {
+    const c = folderReal.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+  }
+  const base = (folderReal.split("/").filter(Boolean).pop() || "proj")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 20) || "proj";
+  return `${base}-${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(4, "0").slice(0, 4)}`;
+}
+
+const META_REL = (pid: string) => `snapshots/${pid}.meta.json`;
+const JOURNAL_REL = (pid: string) => `snapshots/${pid}.journal.json`;
+export const REPO_REL = (pid: string) => `snapshots/${pid}.git`;
+
+export function gitEnv(repoDir: string, workTree: string, indexFile?: string): Record<string, string> {
+  return {
+    GIT_DIR: repoDir,
+    GIT_WORK_TREE: workTree,
+    GIT_INDEX_FILE: indexFile || `${repoDir}/c2-index`,
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_AUTHOR_NAME: "C2 Snapshot",
+    GIT_AUTHOR_EMAIL: "snapshot@c2.local",
+    GIT_COMMITTER_NAME: "C2 Snapshot",
+    GIT_COMMITTER_EMAIL: "snapshot@c2.local",
+    // 快照按字节存取。Windows 上的 Git 默认开 autocrlf，会在恢复时把 LF 换成 CRLF；长路径也要自己打开
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "core.autocrlf",
+    GIT_CONFIG_VALUE_0: "false",
+    GIT_CONFIG_KEY_1: "core.longpaths",
+    GIT_CONFIG_VALUE_1: "true",
+  };
+}
+
+let cachedHomeReal: string | null = null;
+
+/** 防止误把根目录、主目录或 C2Refresh 自身当作快照工作区。 */
+export async function resolveWorkTree(folder: string): Promise<{ ok: true; real: string; dataDir: string; projectId: string } | { ok: false; error: string }> {
+  const h = await native.hello();
+  if (!h?.dataDir) return { ok: false, error: "原生通道不可用" };
+  const [st, homeSt] = await Promise.all([
+    native.stat(folder).catch(() => null),
+    cachedHomeReal === null ? native.stat("~").catch(() => null) : Promise.resolve(null),
+  ]);
+  if (!st?.exists || st.type !== "dir") return { ok: false, error: "工作区目录不存在" };
+  const real = (st.realpath || st.path).replace(/\/+$/, "") || "/";
+  if (cachedHomeReal === null && homeSt) cachedHomeReal = (homeSt.realpath || homeSt.path || "").replace(/\/+$/, "");
+  const homeReal = cachedHomeReal || "";
+  const dataReal = h.dataDir.replace(/\/+$/, "");
+  if (
+    real === "/" ||
+    real === "/Users" ||
+    real === "/tmp" ||
+    real === "/private/tmp" ||
+    /^[A-Za-z]:(\/Users)?$/i.test(real) || // Windows 的 C:/ 和 C:/Users
+    (homeReal && real === homeReal) ||
+    real === dataReal ||
+    real.startsWith(`${dataReal}/`)
+  ) {
+    return { ok: false, error: `目录 ${real} 不适合作为快照工作区` };
+  }
+  return { ok: true, real, dataDir: dataReal, projectId: projectSnapId(real) };
+}
+
+export async function readMeta(dataDir: string, pid: string, folder: string): Promise<SnapshotMetaFile> {
+  const txt = await native.readText(`${dataDir}/${META_REL(pid)}`, 4 * 1024 * 1024).catch(() => "");
+  if (txt) {
+    try {
+      const parsed = JSON.parse(txt) as Partial<SnapshotMetaFile>;
+      if (Array.isArray(parsed.snapshots)) {
+        return {
+          projectId: pid,
+          folder: parsed.folder || folder,
+          snapshots: parsed.snapshots,
+          lastLarge: Array.isArray(parsed.lastLarge) ? parsed.lastLarge : [],
+          snapsSinceGc: typeof parsed.snapsSinceGc === "number" ? parsed.snapsSinceGc : 0,
+        };
+      }
+    } catch { /* 损坏则重建元数据视图 */ }
+  }
+  return { projectId: pid, folder, snapshots: [], lastLarge: [], snapsSinceGc: 0 };
+}
+
+export async function writeMeta(meta: SnapshotMetaFile): Promise<void> {
+  await native.writeData(META_REL(meta.projectId), JSON.stringify(meta, null, 2));
+}
+
+export async function writeJournal(j: RestoreJournal): Promise<void> {
+  await native.writeData(JOURNAL_REL(j.projectId), JSON.stringify(j, null, 2));
+}
+
+export async function clearJournal(pid: string): Promise<void> {
+  await native.call("fs.remove", { path: JOURNAL_REL(pid) }).catch(() => {});
+}
+
+export async function readInterruptedRestore(folder: string): Promise<RestoreJournal | null> {
+  const ctx = await resolveWorkTree(folder);
+  if (!ctx.ok) return null;
+  const txt = await native.readText(`${ctx.dataDir}/${JOURNAL_REL(ctx.projectId)}`, 256 * 1024).catch(() => "");
+  if (!txt) return null;
+  try {
+    const j = JSON.parse(txt) as RestoreJournal;
+    return j && j.stage !== "done" ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureBareRepo(dataDir: string, pid: string): Promise<string> {
+  const repoDir = `${dataDir}/${REPO_REL(pid)}`;
+  const headSt = await native.stat(`${repoDir}/HEAD`).catch(() => null);
+  if (!headSt?.exists) {
+    // 确保 snapshots 父目录存在
+    await native.writeData("snapshots/.keep", "").catch(() => {});
+    const init = await native.runGit(["init", "-q", "--bare", repoDir], { cwd: dataDir });
+    if (init.code !== 0) {
+      throw new Error(`初始化快照仓库失败：${init.stderr.trim() || `exit ${init.code}`}`);
+    }
+  }
+  // 清理上次异常强杀残留的 index 锁（在项目串行锁内安全）
+  const lockRel = `${REPO_REL(pid)}/c2-index.lock`;
+  const lockSt = await native.stat(`${dataDir}/${lockRel}`).catch(() => null);
+  if (lockSt?.exists) {
+    await native.call("fs.remove", { path: lockRel }).catch(() => {});
+  }
+  return repoDir;
+}
+
+/** 数据目录所在磁盘的剩余空间；给了 repoDir 就顺便算快照仓库多大。 */
+export async function checkDiskAndRepoSize(dataDir: string, repoDir?: string): Promise<{ freeBytes: number; repoBytes: number }> {
+  const r = await native.call<{ freeBytes: number; sizeBytes: number }>("fs.usage", { path: dataDir, ...(repoDir ? { sizeOf: repoDir } : {}) });
+  return { freeBytes: r.freeBytes, repoBytes: r.sizeBytes };
+}
+
+function escapeGitExclude(rel: string): string {
+  const escaped = rel.replace(/[\\*?[\]]/g, (ch) => "\\" + ch);
+  return "/" + escaped;
+}
+
+/**
+ * 找出工作区里超过 maxFileBytes 且未被 .gitignore 忽略的普通文件。
+ * 首次建索引时全目录快扫一次；已有索引时先用 git status 找变动路径 + 上次大文件清单逐个 stat，避免拖慢增量拍摄。
+ */
+async function findLargeNonIgnored(
+  workTree: string,
+  repoDir: string,
+  env: Record<string, string>,
+  hasIndex: boolean,
+  prevLarge: string[],
+  ignoredSet: Set<string>,
+  maxFileBytes: number,
+  checkDeadline?: () => void,
+): Promise<SkippedLargeFile[]> {
+  if (!hasIndex) {
+    const { files: list } = await native.call<{ files: SkippedLargeFile[] }>("fs.large", { path: workTree, minBytes: maxFileBytes });
+    return list.filter((x) => !ignoredSet.has(x.path));
+  }
+
+  // 增量：只检查本次 git status 报告改动/新增的路径 + 上次已知的大文件路径
+  const stRes = await native.runGit(["status", "--porcelain", "-z", "-uall"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 });
+  const candidates = new Set<string>(prevLarge);
+  if (stRes.code === 0 && stRes.stdout) {
+    const tokens = stRes.stdout.split("\0");
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok || tok.length < 4) continue;
+      const xy = tok.slice(0, 2);
+      const p = tok.slice(3);
+      if (p) candidates.add(p);
+      if (xy.includes("R") || xy.includes("C")) i++; // 跳过 rename 原路径
+    }
+  }
+  const toCheck = [...candidates].filter((rel) => rel && !ignoredSet.has(rel) && !rel.startsWith(".git/"));
+  const large: SkippedLargeFile[] = [];
+  for (let i = 0; i < toCheck.length; i += 32) {
+    checkDeadline?.();
+    const chunk = toCheck.slice(i, i + 32);
+    const stats = await Promise.all(chunk.map((rel) => native.stat(`${workTree}/${rel}`).catch(() => null)));
+    for (let j = 0; j < chunk.length; j++) {
+      const st = stats[j];
+      if (st?.exists && st.type === "file" && !st.isLink && typeof st.size === "number" && st.size > maxFileBytes) {
+        large.push({ path: chunk[j], size: st.size });
+      }
+    }
+  }
+  return large;
+}
+
+/** 写入快照仓库专用的 info/exclude（只影响快照仓库，不碰真实项目的 .gitignore / .git/info/exclude）。 */
+async function writeSnapExclude(pid: string, large: SkippedLargeFile[], extraIgnored: string[] = []): Promise<void> {
+  const seen = new Set<string>();
+  const lines = [
+    "# C2 snapshot auto-exclude (files above size limit + real repo local excludes)",
+    ".git/",
+  ];
+  for (const x of large) {
+    if (!seen.has(x.path)) { seen.add(x.path); lines.push(escapeGitExclude(x.path)); }
+  }
+  for (const p of extraIgnored) {
+    if (!seen.has(p)) { seen.add(p); lines.push(escapeGitExclude(p)); }
+  }
+  await native.writeData(`${REPO_REL(pid)}/info/exclude`, lines.join("\n") + "\n");
+}
+
+/** 检测两个相对路径是否完全重合或存在文件/目录父子替换冲突。 */
+function pathsConflict(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+/** 检测目标快照树将要写回的路径与当前未入快照的超限大文件/被忽略路径之间是否存在覆盖冲突。 */
+export async function findProtectedConflicts(
+  workTree: string,
+  env: Record<string, string>,
+  targetTree: string,
+  skippedLarge: SkippedLargeFile[],
+  ignoredList: string[],
+): Promise<ProtectedConflict[]> {
+  if (!skippedLarge.length && !ignoredList.length) return [];
+  const lsRes = await native.runGit(["ls-tree", "-r", "-z", "--name-only", targetTree], {
+    cwd: workTree,
+    env,
+    maxOutput: 8 * 1024 * 1024,
+  });
+  if (lsRes.code !== 0 || !lsRes.stdout) return [];
+  const targetPaths = lsRes.stdout.split("\0").filter(Boolean);
+  const conflicts: ProtectedConflict[] = [];
+  const seen = new Set<string>();
+
+  for (const tp of targetPaths) {
+    for (const lg of skippedLarge) {
+      if (pathsConflict(tp, lg.path)) {
+        const key = `large:${tp}:${lg.path}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          conflicts.push({ path: tp, protectedPath: lg.path, reason: "large" });
+        }
+      }
+    }
+    for (const ig of ignoredList) {
+      if (pathsConflict(tp, ig)) {
+        const key = `ignored:${tp}:${ig}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          conflicts.push({ path: tp, protectedPath: ig, reason: "ignored" });
+        }
+      }
+    }
+  }
+  return conflicts;
+}
+
+/** 计算当前工作区的快照树（不创建 ref，供拍快照和预览 diff 共用）。 */
+export async function captureWorktree(
+  workTree: string,
+  repoDir: string,
+  pid: string,
+  prevLarge: string[],
+  maxFileBytes: number,
+  indexPath?: string,
+  checkDeadline?: () => void,
+): Promise<{
+  tree: string;
+  fileCount: number;
+  skippedLarge: SkippedLargeFile[];
+  ignoredList: string[];
+  skippedIgnoredCount: number;
+  skippedIgnoredSample: string[];
+}> {
+  const idx = indexPath || `${repoDir}/c2-index`;
+  const env = gitEnv(repoDir, workTree, idx);
+  // 先并行检查索引、真实 .git 目录，并清空快照自用 exclude
+  const [idxSt, realGitDot] = await Promise.all([
+    native.stat(idx).catch(() => null),
+    native.stat(`${workTree}/.git`).catch(() => null),
+    writeSnapExclude(pid, [], []),
+  ]);
+  const hasIndex = !!idxSt?.exists;
+  checkDeadline?.();
+
+  // 若工作区本身是 Git 仓库，并行读取快照与真实仓库的 --exclude-standard，把仅在真实仓库本地排除的文件同步到快照 exclude
+  const [ignRes, realIgn] = await Promise.all([
+    native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
+    realGitDot?.exists
+      ? native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: workTree, env: { GIT_OPTIONAL_LOCKS: "0" }, maxOutput: 4 * 1024 * 1024 })
+      : Promise.resolve(null),
+  ]);
+  const snapIgnored = ignRes.code === 0 && ignRes.stdout ? ignRes.stdout.split("\0").filter(Boolean) : [];
+  let realLocalOnlyIgnored: string[] = [];
+  const ignoredSet = new Set<string>(snapIgnored);
+  if (realIgn && realIgn.code === 0 && realIgn.stdout) {
+    for (const p of realIgn.stdout.split("\0").filter(Boolean)) {
+      if (!ignoredSet.has(p)) {
+        ignoredSet.add(p);
+        realLocalOnlyIgnored.push(p);
+      }
+    }
+  }
+  const ignoredList = [...ignoredSet];
+
+  checkDeadline?.();
+  const skippedLarge = await findLargeNonIgnored(workTree, repoDir, env, hasIndex, prevLarge, ignoredSet, maxFileBytes, checkDeadline);
+  checkDeadline?.();
+  await writeSnapExclude(pid, skippedLarge, realLocalOnlyIgnored);
+
+  // 如果之前已跟踪的小文件后来变大超过上限，或后来被加入 .git/info/exclude，仅从快照 index 移除（不动工作区文件）
+  const toEvict = [...skippedLarge.map((x) => x.path), ...realLocalOnlyIgnored];
+  if (toEvict.length && hasIndex) {
+    for (let i = 0; i < toEvict.length; i += 200) {
+      checkDeadline?.();
+      await native.runGit(["rm", "--cached", "--ignore-unmatch", "-f", "--", ...toEvict.slice(i, i + 200)], { cwd: workTree, env });
+    }
+  }
+
+  checkDeadline?.();
+  const addRes = await native.runGit(["add", "-A", "."], { cwd: workTree, env, timeoutMs: 120_000 });
+  checkDeadline?.();
+  if (addRes.code !== 0) {
+    throw new Error(`写入快照索引失败：${addRes.stderr.trim() || `exit ${addRes.code}`}`);
+  }
+  const treeRes = await native.runGit(["write-tree"], { cwd: workTree, env });
+  if (treeRes.code !== 0 || !treeRes.stdout.trim()) {
+    throw new Error(`生成快照树失败：${treeRes.stderr.trim() || `exit ${treeRes.code}`}`);
+  }
+  const tree = treeRes.stdout.trim();
+  checkDeadline?.();
+  const lsRes = await native.runGit(["ls-files", "-z"], { cwd: workTree, env, maxOutput: 8 * 1024 * 1024 });
+  const fileCount = lsRes.code === 0 && lsRes.stdout ? lsRes.stdout.split("\0").filter(Boolean).length : 0;
+
+  return {
+    tree,
+    fileCount,
+    skippedLarge,
+    ignoredList,
+    skippedIgnoredCount: ignoredList.length,
+    skippedIgnoredSample: ignoredList.slice(0, 8),
+  };
+}

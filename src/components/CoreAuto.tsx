@@ -7,7 +7,7 @@ import { runSchedule, saveSchedules, schedules } from "../core/auto";
 import { backup, backupPrefs, backupWhen, listBackups, restore, useLocalBackup } from "../core/local-backup";
 import type { Schedule } from "../core/schedule";
 import { useC2 } from "../store";
-import { Row } from "./CloudSettings";
+import { SettingRow as Row } from "./settings/SettingRow";
 import { Segments, Switch, ask } from "./ui";
 
 const useOnline = () => { const on = useC2((s) => s.status === "online"); return useConn((s) => s.running) && on; };

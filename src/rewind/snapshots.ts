@@ -1,0 +1,304 @@
+import * as native from "../native";
+import {
+  DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_SNAPSHOTS, DEFAULT_MAX_REPO_BYTES, DEFAULT_MIN_FREE_BYTES,
+  type SnapshotRecord, type SnapshotOptions,
+} from "./types";
+import {
+  withSnapLock, REPO_REL, gitEnv, resolveWorkTree, readMeta, writeMeta, readInterruptedRestore,
+  ensureBareRepo, checkDiskAndRepoSize, captureWorktree,
+} from "./repository";
+
+export async function createSnapshotRef(
+  workTree: string,
+  repoDir: string,
+  snapId: string,
+  tree: string,
+  msg: string,
+): Promise<string> {
+  const env = gitEnv(repoDir, workTree);
+  const ct = await native.runGit(["commit-tree", tree, "-m", msg], { cwd: workTree, env });
+  if (ct.code !== 0 || !ct.stdout.trim()) {
+    throw new Error(`创建快照提交失败：${ct.stderr.trim() || `exit ${ct.code}`}`);
+  }
+  const commit = ct.stdout.trim();
+  const ur = await native.runGit(["update-ref", `refs/c2/snaps/${snapId}`, commit], { cwd: workTree, env });
+  if (ur.code !== 0) {
+    throw new Error(`记录快照引用失败：${ur.stderr.trim() || `exit ${ur.code}`}`);
+  }
+  return commit;
+}
+
+/** 按数量与仓库体积上限淘汰最旧快照并执行 git gc。 */
+export async function pruneSnapshots(
+  folder: string,
+  opts: { maxSnapshots?: number; maxRepoBytes?: number; forceGc?: boolean } = {},
+): Promise<{ removedIds: string[]; ranGc: boolean; repoBytesAfter: number }> {
+  const ctx = await resolveWorkTree(folder);
+  if (!ctx.ok) return { removedIds: [], ranGc: false, repoBytesAfter: 0 };
+  return withSnapLock(ctx.projectId, () => pruneUnlocked(ctx.real, ctx.dataDir, ctx.projectId, opts));
+}
+
+async function pruneUnlocked(
+  workTree: string,
+  dataDir: string,
+  pid: string,
+  opts: { maxSnapshots?: number; maxRepoBytes?: number; forceGc?: boolean } = {},
+): Promise<{ removedIds: string[]; ranGc: boolean; repoBytesAfter: number }> {
+  const maxSnapshots = opts.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS;
+  const maxRepoBytes = opts.maxRepoBytes ?? DEFAULT_MAX_REPO_BYTES;
+  const repoDir = `${dataDir}/${REPO_REL(pid)}`;
+  const meta = await readMeta(dataDir, pid, workTree);
+  const env = gitEnv(repoDir, workTree);
+
+  const journal = await readInterruptedRestore(workTree);
+  const protectedIds = new Set<string>();
+  if (journal?.targetId) protectedIds.add(journal.targetId);
+  if (journal?.preRestoreId) protectedIds.add(journal.preRestoreId);
+  // 永远保留最新 3 张快照
+  for (const rec of meta.snapshots.slice(-3)) protectedIds.add(rec.id);
+
+  const removedIds: string[] = [];
+  const dropOldest = async (): Promise<boolean> => {
+    const idx = meta.snapshots.findIndex((s) => !protectedIds.has(s.id));
+    if (idx < 0) return false;
+    const [victim] = meta.snapshots.splice(idx, 1);
+    await native.runGit(["update-ref", "-d", `refs/c2/snaps/${victim.id}`], { cwd: workTree, env }).catch(() => {});
+    await native.runGit(["update-ref", "-d", `refs/c2/snaps/${victim.id}-after`], { cwd: workTree, env }).catch(() => {});
+    removedIds.push(victim.id);
+    return true;
+  };
+
+  while (meta.snapshots.length > maxSnapshots) {
+    if (!await dropOldest()) break;
+  }
+
+  let { repoBytes } = await checkDiskAndRepoSize(dataDir, repoDir).catch(() => ({ freeBytes: 0, repoBytes: 0 }));
+  let ranGc = false;
+
+  if (repoBytes > maxRepoBytes) {
+    // 先删最旧快照直到低于上限或只剩受保护的
+    while (repoBytes > maxRepoBytes && meta.snapshots.length > 3) {
+      if (!await dropOldest()) break;
+      // 每删一批跑一次 gc 以准确衡量真实体积
+      if (removedIds.length % 5 === 1 || meta.snapshots.length <= 4) {
+        await native.runGit(["gc", "--prune=now", "--quiet"], { cwd: workTree, env, timeoutMs: 120_000 }).catch(() => {});
+        ranGc = true;
+        repoBytes = (await checkDiskAndRepoSize(dataDir, repoDir).catch(() => ({ repoBytes: 0 }))).repoBytes;
+      }
+    }
+  }
+
+  if ((removedIds.length > 0 || opts.forceGc || meta.snapsSinceGc >= 20) && !ranGc) {
+    await native.runGit(["gc", "--prune=now", "--quiet"], { cwd: workTree, env, timeoutMs: 120_000 }).catch(() => {});
+    ranGc = true;
+    repoBytes = (await checkDiskAndRepoSize(dataDir, repoDir).catch(() => ({ repoBytes: 0 }))).repoBytes;
+  }
+
+  if (ranGc) meta.snapsSinceGc = 0;
+  if (removedIds.length > 0 || ranGc) await writeMeta(meta);
+  return { removedIds, ranGc, repoBytesAfter: repoBytes };
+}
+
+/**
+ * 给工作区拍一张快照（每次发消息前调用，或恢复前备份当前现场）。
+ * 磁盘空间不足时直接报错返回，不破坏仓库。
+ */
+export async function takeSnapshot(folder: string, opts: SnapshotOptions = {}): Promise<SnapshotRecord> {
+  if (opts.maxWaitMs === undefined) return captureSnapshot(folder, opts);
+  const waitMs = opts.maxWaitMs;
+  const deadline = performance.now() + waitMs;
+  const timeoutError = new Error("工作区快照超时");
+  const checkDeadline = () => {
+    if (performance.now() >= deadline) throw timeoutError;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(timeoutError), waitMs); });
+  try {
+    return await Promise.race([captureSnapshot(folder, opts, checkDeadline), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function captureSnapshot(folder: string, opts: SnapshotOptions, checkDeadline?: () => void): Promise<SnapshotRecord> {
+  const ctx = await resolveWorkTree(folder);
+  checkDeadline?.();
+  if (!ctx.ok) throw new Error(ctx.error);
+  const minFreeBytes = opts.minFreeBytes ?? DEFAULT_MIN_FREE_BYTES;
+  const maxFileBytes = opts.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+
+  return withSnapLock(ctx.projectId, async () => {
+    // 超时后仍持有项目锁，等正在执行的 Git 操作结束再让下一次快照使用索引。
+    checkDeadline?.();
+    const t0 = performance.now();
+    const { freeBytes } = await checkDiskAndRepoSize(ctx.dataDir);
+    if (freeBytes < minFreeBytes) {
+      const mb = Math.floor(freeBytes / (1024 * 1024));
+      const needMb = Math.ceil(minFreeBytes / (1024 * 1024));
+      throw new Error(`磁盘空间不足：剩余 ${mb} MB，低于安全阈值 ${needMb} MB，已取消快照`);
+    }
+
+    checkDeadline?.();
+    const repoDir = await ensureBareRepo(ctx.dataDir, ctx.projectId);
+    const meta = await readMeta(ctx.dataDir, ctx.projectId, ctx.real);
+    checkDeadline?.();
+    const cap = await captureWorktree(ctx.real, repoDir, ctx.projectId, meta.lastLarge, maxFileBytes, undefined, checkDeadline);
+    checkDeadline?.();
+    const atMs = opts.atMs ?? Date.now();
+    const id = `snap-${atMs}-${Math.random().toString(36).slice(2, 7)}`;
+    const kind = opts.kind ?? "turn";
+    const commit = await createSnapshotRef(ctx.real, repoDir, id, cap.tree, `c2 ${kind} ${opts.session || "new"}`);
+    const ms = Math.round(performance.now() - t0);
+
+    const rec: SnapshotRecord = {
+      id,
+      projectId: ctx.projectId,
+      folder: ctx.real,
+      session: opts.session ?? null,
+      atMs,
+      turnMark: opts.turnMark ?? null,
+      kind,
+      tree: cap.tree,
+      commit,
+      fileCount: cap.fileCount,
+      skippedLarge: cap.skippedLarge,
+      skippedIgnoredCount: cap.skippedIgnoredCount,
+      skippedIgnoredSample: cap.skippedIgnoredSample,
+      ms,
+      maxFileBytes,
+      label: opts.label ? opts.label.slice(0, 60) : undefined,
+    };
+
+    let published = false;
+    try {
+      checkDeadline?.();
+      await writeMeta({
+        ...meta,
+        snapshots: [...meta.snapshots, rec],
+        lastLarge: cap.skippedLarge.map((x) => x.path),
+        snapsSinceGc: meta.snapsSinceGc + 1,
+      });
+      published = true;
+      checkDeadline?.();
+    } catch (error) {
+      // 元数据写入若赶上期限，仍在项目锁内撤下本轮记录再清理 ref。
+      if (published) await writeMeta(meta);
+      await native.runGit(["update-ref", "-d", `refs/c2/snaps/${id}`], { cwd: ctx.real, env: gitEnv(repoDir, ctx.real) }).catch(() => {});
+      throw error;
+    }
+
+    if (!opts.skipPrune && !opts.backgroundPrune) {
+      await pruneUnlocked(ctx.real, ctx.dataDir, ctx.projectId, {
+        maxSnapshots: opts.maxSnapshots,
+        maxRepoBytes: opts.maxRepoBytes,
+      }).catch(() => {});
+    }
+    return rec;
+  }).then((rec) => {
+    if (!opts.skipPrune && opts.backgroundPrune) {
+      void withSnapLock(ctx.projectId, () => pruneUnlocked(ctx.real, ctx.dataDir, ctx.projectId, {
+        maxSnapshots: opts.maxSnapshots,
+        maxRepoBytes: opts.maxRepoBytes,
+      })).catch(() => {});
+    }
+    return rec;
+  });
+}
+
+/** 按精确 snapshotId 将新对话 / 重来分支首轮拍下的快照绑定到正式 sessionId。 */
+export async function bindSnapshotById(folder: string, snapId: string, sessionId: string): Promise<boolean> {
+  if (!folder || !snapId || !sessionId) return false;
+  const ctx = await resolveWorkTree(folder);
+  if (!ctx.ok) return false;
+  return withSnapLock(ctx.projectId, async () => {
+    const meta = await readMeta(ctx.dataDir, ctx.projectId, ctx.real);
+    const rec = meta.snapshots.find((s) => s.id === snapId);
+    if (!rec) return false;
+    rec.session = sessionId;
+    await writeMeta(meta);
+    return true;
+  });
+}
+
+/** 新对话发出后拿到了正式 sessionId，将最近一张未绑定会话的快照关联到该会话（兼容兜底）。 */
+export async function bindPendingSnapshot(folder: string, sessionId: string): Promise<void> {
+  if (!folder || !sessionId) return;
+  const ctx = await resolveWorkTree(folder);
+  if (!ctx.ok) return;
+  await withSnapLock(ctx.projectId, async () => {
+    const meta = await readMeta(ctx.dataDir, ctx.projectId, ctx.real);
+    const now = Date.now();
+    for (let i = meta.snapshots.length - 1; i >= 0; i--) {
+      const s = meta.snapshots[i];
+      if (s.kind === "turn" && s.session === null && now - s.atMs < 120_000) {
+        s.session = sessionId;
+        await writeMeta(meta);
+        return;
+      }
+    }
+  });
+}
+
+/**
+ * 一轮对话结束（running -> false）时记录该轮末工作区树，
+ * 以便恢复预览时精准识别你在对话停下之后「手动改过的文件」。
+ */
+export async function markTurnEnd(folder: string, sessionId: string | null, snapId?: string): Promise<string | null> {
+  if (!folder || !sessionId) return null;
+  const ctx = await resolveWorkTree(folder);
+  if (!ctx.ok) return null;
+  return withSnapLock(ctx.projectId, async () => {
+    const meta = await readMeta(ctx.dataDir, ctx.projectId, ctx.real);
+    let target: SnapshotRecord | null = null;
+    for (let i = meta.snapshots.length - 1; i >= 0; i--) {
+      if (meta.snapshots[i].session === sessionId && meta.snapshots[i].kind === "turn" && (!snapId || meta.snapshots[i].id === snapId)) {
+        target = meta.snapshots[i];
+        break;
+      }
+    }
+    if (!target || target.afterTurnTree) return null;
+    const repoDir = await ensureBareRepo(ctx.dataDir, ctx.projectId);
+    const cap = await captureWorktree(ctx.real, repoDir, ctx.projectId, meta.lastLarge, target.maxFileBytes || DEFAULT_MAX_FILE_BYTES);
+    // 用单独 ref 钉住 afterTurnTree，防止 gc 回收
+    const commit = await createSnapshotRef(ctx.real, repoDir, `${target.id}-after`, cap.tree, `c2 after-turn ${sessionId}`);
+    void commit;
+    target.afterTurnTree = cap.tree;
+    target.afterTurnAtMs = Date.now();
+    await writeMeta(meta);
+    return cap.tree;
+  });
+}
+
+/** 列出指定项目的全部快照（按时间升序）。 */
+export async function listSnapshots(folder: string): Promise<SnapshotRecord[]> {
+  const ctx = await resolveWorkTree(folder);
+  if (!ctx.ok) return [];
+  const meta = await readMeta(ctx.dataDir, ctx.projectId, ctx.real);
+  return meta.snapshots;
+}
+
+/**
+ * 为「从这里重来」查找最匹配的轮次快照：
+ * 仅在同会话、合理时间窗口（atMs 前 30 秒至后 15 秒）内匹配，绝不把缺失快照的轮次静默指到遥远的旧快照。
+ */
+export async function findSnapshotForRewind(
+  folder: string,
+  session: string,
+  atMs: number,
+  turnMark?: string | null,
+): Promise<SnapshotRecord | null> {
+  const list = await listSnapshots(folder);
+  if (!list.length) return null;
+  const turns = list.filter((s) => s.kind === "turn" && s.session === session);
+  if (!turns.length) return null;
+  if (turnMark) {
+    const exact = turns.find((s) => s.turnMark && s.turnMark === turnMark);
+    if (exact) return exact;
+  }
+  const inWindow = turns.filter((s) => s.atMs >= atMs - 30_000 && s.atMs <= atMs + 15_000);
+  if (!inWindow.length) return null;
+  // 窗口内优先选不晚于 atMs + 5s 的最近一张，否则选时间绝对差最小的一张
+  const before = inWindow.filter((s) => s.atMs <= atMs + 5000);
+  if (before.length) return before[before.length - 1];
+  return inWindow.reduce((best, s) => (Math.abs(s.atMs - atMs) < Math.abs(best.atMs - atMs) ? s : best));
+}

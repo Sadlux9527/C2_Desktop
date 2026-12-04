@@ -1,0 +1,118 @@
+export const DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024; // 单文件 20 MB 以上不收
+export const DEFAULT_MAX_SNAPSHOTS = 60;
+export const DEFAULT_MAX_REPO_BYTES = 512 * 1024 * 1024; // 快照仓库总上限 512 MB
+export const DEFAULT_MIN_FREE_BYTES = 100 * 1024 * 1024; // 剩余磁盘低于 100 MB 时拒绝操作
+
+export interface SkippedLargeFile {
+  path: string;
+  size: number;
+}
+
+export interface SnapshotRecord {
+  id: string;
+  projectId: string;
+  folder: string;
+  session: string | null;
+  atMs: number;
+  turnMark?: string | null;
+  kind: "turn" | "pre-restore";
+  tree: string;
+  commit: string;
+  afterTurnTree?: string;
+  afterTurnAtMs?: number;
+  fileCount: number;
+  skippedLarge: SkippedLargeFile[];
+  skippedIgnoredCount: number;
+  skippedIgnoredSample: string[];
+  ms: number;
+  maxFileBytes: number;
+  label?: string;
+}
+
+export interface RestoreDiffItem {
+  /** 从目标快照到当前现场的变化：M=修改，A=快照后新增（恢复将删除），D=快照后删除（恢复将写回），R=改名（恢复将改回原名） */
+  status: "M" | "A" | "D" | "R";
+  path: string;
+  oldPath?: string;
+  /** 是否在对话停下后由用户手动 / 外部终端修改过 */
+  manual: boolean;
+  /** 同一目录内是否检测到其他会话在目标时间之后也有改动 */
+  otherSession?: boolean;
+}
+
+export interface ProtectedConflict {
+  path: string;
+  protectedPath: string;
+  reason: "large" | "ignored";
+}
+
+export interface RestorePreview {
+  target: SnapshotRecord;
+  currentTree: string;
+  diffs: RestoreDiffItem[];
+  manualCount: number;
+  otherSessionCount: number;
+  protectedConflicts: ProtectedConflict[];
+  skippedLarge: SkippedLargeFile[];
+  skippedIgnoredCount: number;
+  skippedIgnoredSample: string[];
+}
+
+export type RestoreStage = "disk-check" | "stale-preview" | "conflict-check" | "backup-current" | "checkout" | "clean-added" | "done";
+
+export interface RestoreJournal {
+  projectId: string;
+  folder: string;
+  targetId: string;
+  targetTree: string;
+  preRestoreId?: string;
+  preRestoreTree?: string;
+  stage: RestoreStage;
+  startedAt: number;
+}
+
+export interface RestoreResult {
+  ok: boolean;
+  stage: RestoreStage;
+  targetId: string;
+  preRestoreId?: string;
+  restoredCount?: number;
+  removedCount?: number;
+  stalePreview?: boolean;
+  conflicts?: ProtectedConflict[];
+  error?: string;
+}
+
+export interface SnapshotOptions {
+  session?: string | null;
+  atMs?: number;
+  turnMark?: string | null;
+  kind?: "turn" | "pre-restore";
+  label?: string;
+  maxFileBytes?: number;
+  minFreeBytes?: number;
+  maxSnapshots?: number;
+  maxRepoBytes?: number;
+  skipPrune?: boolean;
+  /** 让当前快照先返回。淘汰与 git gc 在后台继续占用同一项目锁。 */
+  backgroundPrune?: boolean;
+  /** 自动快照最多让发送等多久，包括等项目锁的时间。手动快照和恢复不设这个期限。 */
+  maxWaitMs?: number;
+}
+
+export interface RestoreOptions {
+  minFreeBytes?: number;
+  maxFileBytes?: number;
+  /** 传入预览阶段拿到的 currentTree；若确认期间工作区又发生了变化，立即中止恢复并提示重新预览。 */
+  expectedCurrentTree?: string;
+  /** 测试专用：在指定阶段结束后人为中断，用于验收恢复中断后的二次恢复能力。 */
+  interruptAfterStage?: "backup-current" | "checkout";
+}
+
+export interface SnapshotMetaFile {
+  projectId: string;
+  folder: string;
+  snapshots: SnapshotRecord[];
+  lastLarge: string[];
+  snapsSinceGc: number;
+}

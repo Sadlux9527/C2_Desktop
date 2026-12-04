@@ -8,7 +8,8 @@ import {
 } from "../cloud/billing";
 import { serverText } from "../cloud/settings";
 import { ChevronLeftIcon } from "./icons";
-import { Row, day, when } from "./CloudSettings";
+import { SettingRow as Row } from "./settings/SettingRow";
+import { day, when } from "./settings/dates";
 import { ask } from "./ui";
 import { WaitDots } from "./WaitDots";
 

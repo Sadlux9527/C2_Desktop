@@ -1,0 +1,378 @@
+import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { mcpIsOn, mcpKey, sameMcp, type McpRuntimeState, type McpServerCfg } from "../../mcp";
+import { McpForm } from "../McpForm";
+import { useC2 } from "../../store";
+import { Switch, ask } from "../ui";
+import { previewMcpCommand } from "../../preview-bus";
+import * as native from "../../native";
+import {
+  callInstalledMcpbTool, cancelInspectMcpb, inspectMcpb, installMcpb, isMcpbOwnedServer,
+  listInstalledMcpb, probeInstalledMcpb, setMcpbEnabled, uninstallMcpb, type McpbInspectResult,
+  type McpbInstalledExt,
+} from "../../mcpb";
+
+// ---- 5. MCP 扩展（/mcp + 本机 .mcpb 安装） ----
+function McpCard({ s, rt, owned, onEdit, onDelete }: { s: McpServerCfg; rt?: McpRuntimeState; owned: boolean; onEdit: () => void; onDelete: () => void }) {
+  const { toggleMcp, reconnectMcp } = useC2.getState();
+  const on = mcpIsOn(s), state = on ? rt?.state : undefined;
+  const envN = Object.keys(s.env || {}).length;
+  return (
+    <div className="mcp-card">
+      <div className="mcp-info">
+        <b>{s.name}</b>
+        <span className="set-d mcp-cmd">{s.url || s.command}{envN ? ` · ${envN} 个环境变量` : ""}</span>
+        {state === "ready" && rt!.tools.length > 0
+          ? (
+            <details className="mcp-tools">
+              <summary className="mcp-st ok">已连接 · {rt!.tools.length} 个工具</summary>
+              <span className="set-d">{rt!.tools.join("、")}</span>
+            </details>
+          )
+          : (
+            <span className={"mcp-st" + (state === "failed" ? " bad" : state === "ready" ? " ok" : "")}>
+              {!on ? "已停用" : state === "ready" ? "已连接，但没有提供工具" : state === "failed" ? `启动失败，会自动重试：${rt!.error || "没有说明原因"}` : state ? "正在启动…" : "未连接"}
+            </span>
+          )}
+      </div>
+      <div className="mcp-acts">
+        {on && <button type="button" className="p-btn" disabled={state === "connecting"} onClick={() => reconnectMcp(s.name)}>重连</button>}
+        {!owned && <button type="button" className="p-btn" onClick={onEdit}>编辑</button>}
+        {!owned && <button type="button" className="p-btn danger" onClick={onDelete}>删除</button>}
+        <Switch on={on} onChange={(v) => toggleMcp(s.name, v)} label={`开关 ${s.name}`} />
+      </div>
+    </div>
+  );
+}
+
+export function McpTab() {
+  const { mcp, mcpState } = useC2(useShallow((s) => ({ mcp: s.prefs.mcp, mcpState: s.mcpState })));
+  const [form, setForm] = useState<{ old?: McpServerCfg } | null>(null);
+  const { refreshMcp, toggleMcp, reconnectMcp, importMcp, addMcpServer, removeMcpServer } = useC2.getState();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [exts, setExts] = useState<McpbInstalledExt[]>([]);
+  const [nativeOk, setNativeOk] = useState(false);
+  const [inspecting, setInspecting] = useState<McpbInspectResult | null>(null);
+  const [cfgDraft, setCfgDraft] = useState<Record<string, string>>({});
+  const [expandedExt, setExpandedExt] = useState<string | null>(null);
+  const [callTool, setCallTool] = useState<Record<string, string>>({});
+  const [callArgs, setCallArgs] = useState<Record<string, string>>({});
+  const [callOut, setCallOut] = useState<Record<string, string>>({});
+  const hasPreviewMcp = mcp.some((m) => sameMcp(m.name, "c2-preview"));
+
+  const reloadExts = async () => {
+    const ok = await native.available();
+    setNativeOk(ok);
+    if (ok) setExts(await listInstalledMcpb().catch(() => []));
+  };
+
+  useEffect(() => {
+    refreshMcp();
+    reloadExts();
+    const t = setInterval(refreshMcp, 2000);
+    return () => clearInterval(t);
+  }, [refreshMcp]);
+
+  const byName = Object.fromEntries(mcpState.map((x) => [x.name, x]));
+  const showPreviewMcpBtn = !hasPreviewMcp || byName["c2-preview"]?.state === "failed";
+
+  const done = (message = "") => { setForm(null); setNote(message); };
+
+  const pickMcpb = async () => {
+    setBusy(true); setNote("");
+    try {
+      const dlg = await native.call<{ cancelled?: boolean; paths?: string[] }>("dlg.open", {
+        title: "选择 .mcpb 扩展包（首版支持自带依赖的 Node stdio 服务）",
+        multiple: false,
+      });
+      if (dlg.cancelled || !dlg.paths?.length) return;
+      if (inspecting?.stagingRel) await cancelInspectMcpb(inspecting.stagingRel);
+      const res = await inspectMcpb(dlg.paths[0]);
+      setInspecting(res);
+      const initCfg: Record<string, string> = {};
+      if (res.manifest?.userConfig) {
+        for (const [k, f] of Object.entries(res.manifest.userConfig)) {
+          if (f.sensitive) initCfg[k] = "";
+          else initCfg[k] = res.existingConfig[k] ?? (f.default !== undefined ? String(f.default) : "");
+        }
+      }
+      setCfgDraft(initCfg);
+    } catch (e: any) {
+      setNote(`打开或校验 .mcpb 失败：${e?.message || String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmInstallMcpb = async () => {
+    if (!inspecting || !inspecting.manifest) return;
+    // 防止覆盖用户已手工注册的同名 C2 MCP 服务器
+    const existingMcp = mcp.find((m) => sameMcp(m.name, inspecting.manifest!.name));
+    if (existingMcp && !isMcpbOwnedServer(existingMcp, inspecting.extId)) {
+      setNote(`已阻止安装：C2 中已存在同名手工 MCP 配置「${existingMcp.name}」，为避免覆盖原有配置请先处理冲突项`);
+      return;
+    }
+    setBusy(true); setNote("");
+    try {
+      const res = await installMcpb(inspecting, cfgDraft);
+      if (!res.ok || !res.ext) {
+        setNote(res.error || "安装失败");
+        return;
+      }
+      const { message: regMsg } = await addMcpServer({ name: res.ext.mcpName, command: res.ext.command });
+      if (res.upgradedFrom) await reconnectMcp(res.ext.mcpName);
+      setInspecting(null);
+      setCfgDraft({});
+      await reloadExts();
+      setExpandedExt(res.ext.extId);
+      setNote(
+        res.upgradedFrom
+          ? `已从 v${res.upgradedFrom} 升级到 v${res.ext.activeVersion}（发现 ${res.ext.tools.length} 个工具，已保留旧版目录）；${regMsg}`
+          : `已安装 ${res.ext.displayName} v${res.ext.activeVersion}（发现 ${res.ext.tools.length} 个工具）；${regMsg}`,
+      );
+    } catch (e: any) {
+      setNote(`安装失败：${e?.message || String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runToolTest = async (ext: McpbInstalledExt) => {
+    const tool = callTool[ext.extId] || ext.tools[0]?.name;
+    if (!tool) return;
+    setBusy(true);
+    setCallOut((m) => ({ ...m, [ext.extId]: "正在试调…" }));
+    try {
+      const raw = (callArgs[ext.extId] || "{}").trim();
+      const parsed = raw ? JSON.parse(raw) : {};
+      const r = await callInstalledMcpbTool(ext.extId, tool, parsed);
+      setCallOut((m) => ({
+        ...m,
+        [ext.extId]: r.ok ? JSON.stringify(r.result, null, 2) : `调用失败：${r.error || "未知错误"}`,
+      }));
+    } catch (e: any) {
+      setCallOut((m) => ({ ...m, [ext.extId]: `参数或调用出错：${e?.message || String(e)}` }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="set-pane">
+      <div className="set-head-row">
+        <div>
+          <h3>本机 MCP 服务器</h3>
+          <div className="set-d">在你的电脑上运行，Claude 可以调用</div>
+        </div>
+        <div className="set-actions">
+          {nativeOk && (
+            <button type="button" className="p-btn" disabled={busy} onClick={pickMcpb}>安装 .mcpb 扩展…</button>
+          )}
+          {showPreviewMcpBtn && (
+            <button type="button" className="p-btn" disabled={busy} onClick={async () => {
+              setBusy(true); setNote("");
+              try {
+                setNote((await addMcpServer({ name: "c2-preview", command: await previewMcpCommand() })).message);
+                if (hasPreviewMcp) await reconnectMcp("c2-preview");
+              } catch (e: any) {
+                setNote(`启用预览 MCP 失败：${e?.message || String(e)}`);
+              } finally { setBusy(false); }
+            }}>{hasPreviewMcp ? "重试启用预览 MCP" : "启用预览 MCP"}</button>
+          )}
+          <button type="button" className="p-btn" disabled={busy} onClick={async () => {
+            setBusy(true); setNote("");
+            try { setNote(await importMcp()); } finally { setBusy(false); }
+          }}>{busy ? "处理中…" : "从其他应用导入"}</button>
+          <button type="button" className="p-btn primary" onClick={() => { setNote(""); setForm({}); }}>添加</button>
+        </div>
+      </div>
+      {note && <div className="set-ok" role="status">{note}</div>}
+      {form && !form.old && <McpForm onDone={done} />}
+
+      {inspecting && (
+        <div className="mcp-card" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <div>
+              <b>{inspecting.manifest ? `${inspecting.manifest.displayName} v${inspecting.manifest.version}` : "扩展校验未通过"}</b>
+              {inspecting.manifest?.author && <span className="set-d"> · {inspecting.manifest.author}</span>}
+              {inspecting.duplicateVersion
+                ? <span className="set-ok" style={{ marginLeft: 8 }}>重装 v{inspecting.manifest?.version}（新包启动并列出工具后才替换，凭据沿用）</span>
+                : inspecting.upgradeFrom && <span className="set-ok" style={{ marginLeft: 8 }}>从 v{inspecting.upgradeFrom} 升级（将保留旧版，新版启动并列出工具后才切换）</span>}
+            </div>
+            <button type="button" className="p-btn" disabled={busy} onClick={async () => {
+              await cancelInspectMcpb(inspecting.stagingRel);
+              setInspecting(null);
+            }}>取消</button>
+          </div>
+          {inspecting.manifest?.description && <div className="set-d">{inspecting.manifest.description}</div>}
+          {inspecting.manifest && (
+            <div className="set-d">
+              类型：{inspecting.manifest.serverType} · 入口：{inspecting.manifest.entryPoint || "（未指定）"} · Node：v{inspecting.manifest.currentNode}
+              {inspecting.manifest.nodeRequirement ? `（要求 ${inspecting.manifest.nodeRequirement}）` : ""}
+            </div>
+          )}
+          {inspecting.issues.length > 0 && (
+            <div className="mcp-st bad">{inspecting.issues.join("；")}</div>
+          )}
+          {inspecting.notes?.length > 0 && (
+            <div className="mcp-st">{inspecting.notes.join("；")}</div>
+          )}
+          {inspecting.ok && inspecting.manifest && Object.keys(inspecting.manifest.userConfig).length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {Object.entries(inspecting.manifest.userConfig).map(([k, f]) => {
+                const keptSecret = f.sensitive && inspecting.existingSecretKeys.includes(k);
+                return (
+                  <label key={k} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    <span className="set-t">
+                      {f.title}{f.required ? " *" : ""}{f.sensitive ? "（敏感凭据：仅存 0600 本机文件，不写入 C2 偏好）" : ""}
+                    </span>
+                    {f.description && <span className="set-d">{f.description}</span>}
+                    <input
+                      type={f.sensitive ? "password" : "text"}
+                      className="set-input"
+                      value={cfgDraft[k] ?? ""}
+                      placeholder={keptSecret ? "已保存凭据（留空沿用旧值）" : (f.default !== undefined ? String(f.default) : "")}
+                      onChange={(e) => setCfgDraft((d) => ({ ...d, [k]: e.target.value }))}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          <div className="set-actions">
+            <button type="button" className="p-btn primary" disabled={busy || !inspecting.ok} onClick={confirmInstallMcpb}>
+              {busy ? "启动校验中…" : inspecting.duplicateVersion ? "验证并重装" : inspecting.upgradeFrom ? "验证新版并升级" : "安装并校验工具"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {exts.length > 0 && (
+        <>
+          <h3>已安装的 .mcpb 扩展</h3>
+          <div className="mcp-list">
+            {exts.map((ext) => {
+              const open = expandedExt === ext.extId;
+              const selTool = callTool[ext.extId] || ext.tools[0]?.name || "";
+              return (
+                <div key={ext.extId} className="mcp-card" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                    <div className="mcp-info">
+                      <b>{ext.displayName} <span className="set-d">v{ext.activeVersion}</span></b>
+                      <span className="set-d">
+                        {ext.description || ext.mcpName}
+                        {ext.versions.length > 1 ? ` · 已保留版本：${ext.versions.join(", ")}` : ""}
+                        {ext.secretKeys.length ? ` · 已隔离保存 ${ext.secretKeys.length} 项凭据` : ""}
+                      </span>
+                      <span className={"mcp-st" + (ext.enabled ? " ok" : "")}>
+                        {ext.enabled ? `已启用 · ${ext.tools.length} 个工具` : "已禁用"}
+                      </span>
+                    </div>
+                    <div className="mcp-acts">
+                      <button type="button" className="p-btn" disabled={busy} onClick={() => setExpandedExt(open ? null : ext.extId)}>
+                        {open ? "收起工具" : `工具与试调 (${ext.tools.length})`}
+                      </button>
+                      <Switch
+                        on={ext.enabled}
+                        label={`开关扩展 ${ext.displayName}`}
+                        onChange={async (v) => {
+                          setBusy(true);
+                          try {
+                            await setMcpbEnabled(ext.extId, v);
+                            await toggleMcp(ext.mcpName, v);
+                            await reloadExts();
+                          } finally { setBusy(false); }
+                        }}
+                      />
+                      <button type="button" className="p-btn danger" disabled={busy} onClick={async () => {
+                        const ok = await ask({
+                          title: `卸载扩展「${ext.displayName}」？`,
+                          body: `将从 C2 注销 ${ext.mcpName}，并删除 C2Refresh/extensions/${ext.extId} 下的全部版本和凭据。`,
+                          ok: "卸载",
+                          danger: true,
+                        });
+                        if (!ok) return;
+                        setBusy(true); setNote("");
+                        try {
+                          const existingMcp = mcp.find((m) => sameMcp(m.name, ext.mcpName));
+                          if (existingMcp && isMcpbOwnedServer(existingMcp, ext.extId)) {
+                            const reg = await removeMcpServer(ext.mcpName);
+                            if (!reg.ok) {
+                              setNote(`卸载已中止：${reg.message}（保留扩展文件与凭据）`);
+                              return;
+                            }
+                            await uninstallMcpb(ext.extId);
+                            await reloadExts();
+                            setNote(`已卸载 ${ext.displayName}（${reg.message}）`);
+                          } else {
+                            // 若 C2 里同名项不属于本扩展，仅删本扩展目录，不动手工 MCP
+                            await uninstallMcpb(ext.extId);
+                            await reloadExts();
+                            setNote(`已卸载本地扩展 ${ext.displayName}${existingMcp ? `（未改动同名手工 MCP「${existingMcp.name}」）` : ""}`);
+                          }
+                        } finally { setBusy(false); }
+                      }}>卸载</button>
+                    </div>
+                  </div>
+                  {open && (
+                    <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <select
+                          className="set-sel"
+                          value={selTool}
+                          onChange={(e) => setCallTool((m) => ({ ...m, [ext.extId]: e.target.value }))}
+                        >
+                          {ext.tools.map((t) => <option key={t.name} value={t.name}>{t.name}{t.description ? ` — ${t.description.slice(0, 40)}` : ""}</option>)}
+                        </select>
+                        <button type="button" className="p-btn" disabled={busy} onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const p = await probeInstalledMcpb(ext.extId);
+                            await reloadExts();
+                            setNote(p.ok ? `${ext.displayName} 探测成功：${(p.tools || []).length} 个工具` : `探测失败：${p.error}`);
+                          } finally { setBusy(false); }
+                        }}>重新探测工具</button>
+                        <button type="button" className="p-btn primary" disabled={busy || !selTool} onClick={() => runToolTest(ext)}>试调工具</button>
+                      </div>
+                      <textarea
+                        className="set-textarea"
+                        rows={2}
+                        placeholder='工具参数 JSON，例如 {"text":"hello"}'
+                        value={callArgs[ext.extId] ?? "{}"}
+                        onChange={(e) => setCallArgs((m) => ({ ...m, [ext.extId]: e.target.value }))}
+                      />
+                      {callOut[ext.extId] && (
+                        <pre style={{ margin: 0, padding: 8, borderRadius: 6, background: "var(--surface)", overflow: "auto", maxHeight: 160, fontSize: 12 }}>
+                          {callOut[ext.extId]}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {!mcp.length ? (
+        !form && <div className="p-empty">还没有 MCP 服务器。点右上角「添加」填一条启动命令，或者「从其他应用导入」。</div>
+      ) : (
+        <div className="mcp-list">
+          {mcp.map((s) => form?.old?.name === s.name ? <McpForm key={s.name} old={form.old} onDone={done} /> : (
+            <McpCard
+              key={s.name} s={s} rt={byName[mcpKey(s.name)]}
+              owned={exts.some((x) => isMcpbOwnedServer(s, x.extId))}
+              onEdit={() => { setNote(""); setForm({ old: s }); }}
+              onDelete={async () => {
+                if (!(await ask({ title: `删除「${s.name}」？`, body: "会停掉这个服务器，并从列表里去掉它的启动命令和环境变量。", ok: "删除", danger: true }))) return;
+                done((await removeMcpServer(s.name)).message);
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

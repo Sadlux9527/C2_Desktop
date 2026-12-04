@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { readParentPrefs } from "../bridge";
 import { activeConn, askKey, connect, disconnect, importNow, pairPhone, removeAccount, saveLink, switchTo, useConn } from "../core/conn";
 import { useC2 } from "../store";
-import { Row } from "./CloudSettings";
+import { SettingRow as Row } from "./settings/SettingRow";
 import { MoreIcon, TrashIcon } from "./icons";
 import { PopItem, Popover, Switch, ask, menuKeys } from "./ui";
 

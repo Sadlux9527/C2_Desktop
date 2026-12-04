@@ -2,11 +2,10 @@ bug：切账号后还显示上一个账号的设置（03125ed）
 测试：tests/ui/settings.test.tsx
 变红：切账号后，长期指令不再是上一个账号的
 
-diff --git a/src/store.ts b/src/store.ts
-index f69add5..eaba46e 100644
---- a/src/store.ts
-+++ b/src/store.ts
-@@ -631,3 +631,2 @@ export const useC2 = create<S>((set, get) => {
+diff --git a/src/store/account.ts b/src/store/account.ts
+--- a/src/store/account.ts
++++ b/src/store/account.ts
+@@ -70,3 +70,2 @@
        // 这两份按账号存在服务器上：不清的话，设置页显示的是上一个账号的值，长期指令还会存到新账号里
 -      ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
        ...more,

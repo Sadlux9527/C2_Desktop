@@ -1,0 +1,86 @@
+import { control, isCoreMode, isEmbedded, readParentPrefs, transport } from "../bridge";
+import { syncParentNotifyDedup } from "../attention";
+import { setOnline } from "../cloud/files";
+import { PROXY_BAD, onProxyStatus, watchNetworkBack } from "../cloud/net";
+import { fetchResets } from "../cloud/resets";
+import { lostRewinds, resendUnacked, type Waiting } from "../cloud/send";
+import type { SetC2, GetC2 } from "./types";
+import { cloudOn } from "./selectors";
+import { saveUsageCache } from "./local-cache";
+
+interface ConnectionHooks {
+  loadPrefsFromC2(): void;
+  isLocal(id: string): boolean;
+  loadHistory(id: string): void;
+  mark(label: string): void;
+  giveBack(u: Waiting, why: string): void;
+  account(): string;
+  loadLocal(): void;
+}
+
+export const REWIND_LOST = "「从这里重来」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）";
+
+export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
+  const { mark, isLocal, loadHistory, loadPrefsFromC2, giveBack, account, loadLocal } = hooks;
+  const { on, onConn, onInfo, invoke } = transport;
+  let resetsAsked = false;
+  onConn((conn, connDetail) => {
+    set({ conn, connDetail });
+    mark(`conn ${conn}`);
+    if (conn === "ready") {
+      if (isCoreMode) {
+        void loadPrefsFromC2();
+        if (!get().status) set({ status: "stopped" });
+        return; // the snapshot/live online event triggers chat/history requests once
+      }
+      syncParentNotifyDedup();
+      // 内嵌模式没有握手快照，iframe 刷新后不知道当前连接状态：先问原版设备循环在不在跑。
+      // 没在跑就记成 stopped（和原版 c2ly-status 同名），不再等会话列表回来后猜成 online。
+      if (isEmbedded) {
+        invoke<boolean>("is_running", {}, 5000).then((running) => {
+          if (!running && get().status !== "stopped") set({ status: "stopped" });
+        }).catch(() => {});
+      }
+      control({ t: "chat_list" }).catch(() => {});
+      get().fetchCCSettings(); // 上下文圆环要按自动压缩阈值算
+      loadPrefsFromC2();
+      const cur = get().current;
+      setOnline(true);
+      resendUnacked(get().prefs.active);
+      if (cur && !isLocal(cur)) loadHistory(cur); // 重连后补上断开期间的内容
+      if (get().applying === "working") set({ applying: "" }); // C2 装完重启后又连上了
+      if (!isEmbedded) get().refreshUpdate();
+    }
+  });
+  onInfo((c2) => set({ c2 }));
+  watchNetworkBack(() => cloudOn(get()));
+  setInterval(() => { if (get().status === "online" && cloudOn(get())) fetchResets(); }, 15 * 60_000);
+  on("c2ly-status", (p) => {
+    const raw = String(p || "");
+    const next = raw.split("|")[0] || raw;
+    const prev = get().status;
+    set({ status: next });
+    setOnline(next === "online");
+    if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
+    if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
+    if (prev === "online" && next !== "online") for (const u of lostRewinds()) giveBack(u, REWIND_LOST);
+    if (next === "online" && prev !== "online") resendUnacked(isCoreMode ? readParentPrefs()?.active : get().prefs.active);
+    // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
+    if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
+      control({ t: "chat_list" }).catch(() => {});
+      get().fetchCCSettings();
+      if (cloudOn(get())) { resetsAsked = true; fetchResets(); }
+      loadPrefsFromC2();
+      const cur = get().current;
+      if (cur && !isLocal(cur)) loadHistory(cur);
+    }
+  });
+  on("c2ly-member", (p: any) => set({ member: p?.name || "" }));
+  on("c2ly-usage", (p: any) => {
+    const me = account();
+    set({ usage: p }); saveUsageCache(get().prefs.active, p);
+    if (p?.cloud && !resetsAsked && get().status === "online") { resetsAsked = true; fetchResets(); }
+    if (account() !== me) void loadLocal();
+  });
+  return () => { resetsAsked = false; };
+}

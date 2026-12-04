@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isCoreMode } from "../bridge";
 import { importNow, leaveCore, useConn } from "../core/conn";
 import { modeKey, selectedMode } from "../core/transport";
-import { Row } from "./CloudSettings";
+import { SettingRow as Row } from "./settings/SettingRow";
 import { ask } from "./ui";
 
 /** 用哪个核心连服务器。换了要重启才生效 */

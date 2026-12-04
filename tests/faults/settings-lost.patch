@@ -2,11 +2,10 @@ bug：界面里改的设置重启后丢失（309e1ed；那次的写法后来随 
 测试：tests/ui/settings.test.tsx
 变红：改一个开关：马上生效，也写进了存设置的文件，重启后还在
 
-diff --git a/src/store.ts b/src/store.ts
-index f69add5..19b339c 100644
---- a/src/store.ts
-+++ b/src/store.ts
-@@ -429,3 +429,2 @@ export const useC2 = create<S>((set, get) => {
+diff --git a/src/store/settings.ts b/src/store/settings.ts
+--- a/src/store/settings.ts
++++ b/src/store/settings.ts
+@@ -31,3 +31,2 @@
      set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
--    await persistToC2({ [key]: value });
+-    await persistToC2(get, { [key]: value });
    };

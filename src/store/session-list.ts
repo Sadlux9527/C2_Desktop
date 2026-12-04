@@ -1,0 +1,143 @@
+import { control, isEmbedded } from "../bridge";
+import { saveSessionsCache } from "../history-cache";
+import { listLocal, moveHere, removeLocal, searchLocal, sendBack, type LocalConv } from "../cloud/convs";
+import { isOnline } from "../cloud/files";
+import type { Session, C2State, SetC2, GetC2 } from "./types";
+import { cloudOn } from "./selectors";
+import type { StoreApi } from "zustand";
+
+type SessionActions = Pick<C2State, "rename" | "archive" | "remove" | "reloadLocal" | "moveConvHere" | "sendConvBack" | "search">;
+
+interface SessionHooks {
+  loadHistory(id: string): void;
+  mark(label: string): void;
+  queueNote(id: string, text: string): void;
+}
+
+export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2State>["subscribe"], { loadHistory, mark, queueNote }: SessionHooks) {
+  const backJobs = new Map<string, Promise<boolean>>();
+  let searchTimer = 0;
+  let sessionsFromServer = false;
+  let localList: LocalConv[] = [];
+  // 搜索：服务器和本机各回各的，同一个词的合在一起
+  let found = { q: "", server: {} as Record<string, string>, local: {} as Record<string, string> };
+  const showHits = (q: string, part: "server" | "local", map: Record<string, string>) => {
+    if (q !== get().filter) return;
+    if (found.q !== q) found = { q, server: {}, local: {} };
+    found[part] = map;
+    set({ hits: { ...found.local, ...found.server } });
+  };
+  const onServer = (list: Session[]) => list.filter((c) => !c.local);
+  const account = () => String(get().usage?.me || get().prefs.me || "");
+  const isLocal = (id: string | null | undefined) => !!id && !!get().sessions.find((c) => c.id === id)?.local;
+  /** 服务器的列表 + 本机的。两边都有时听服务器的；服务器的列表还没来（只有缓存）时听本机的。 */
+  const setLists = (server: Session[]) => {
+    const was = new Set(get().sessions.filter((c) => c.local).map((c) => c.id));
+    const mine = new Set(localList.map((c) => c.id));
+    const base = sessionsFromServer ? server : server.filter((c) => !mine.has(c.id));
+    const there = new Set(base.map((c) => c.id));
+    set({ sessions: base.concat(localList.filter((c) => !there.has(c.id))) });
+    // 开着的对话换了地方（两边的事件编号不同）：重新加载，往前翻才接得上
+    const st = get();
+    for (const id of new Set([st.current, st.splitSession])) {
+      if (id && was.has(id) !== isLocal(id) && st.sessions.some((c) => c.id === id)) loadHistory(id);
+    }
+  };
+  const loadLocal = async () => {
+    const me = account();
+    const list = await listLocal(me);
+    if (account() !== me) return; // 等的时候切了账号
+    if (!list.length && !localList.length) return;
+    localList = list;
+    setLists(onServer(get().sessions));
+  };
+
+  function receiveList(list: Session[]) {
+    const s = get();
+    if (!sessionsFromServer) { sessionsFromServer = true; mark(`会话列表 ${list.length} 个`); }
+    if (s.prefs.active) saveSessionsCache(s.prefs.active, list);
+    set((st) => ({ status: st.status || (isEmbedded ? "online" : st.status) }));
+    // 服务器少了对话：可能是移到这台电脑了（原版自动移的，或者另一个窗口），看一眼本机
+    const now = new Set(list.map((c) => c.id));
+    const gone = s.sessions.some((c) => !c.local && !now.has(c.id) && !localList.some((l) => l.id === c.id));
+    setLists(list);
+    if (gone && cloudOn(get())) void loadLocal();
+  }
+
+  function cacheAfterLogin(active: string) {
+    const sessions = get().sessions;
+    if (sessionsFromServer && active && sessions.length) saveSessionsCache(active, onServer(sessions));
+  }
+
+  function reset() {
+    localList = [];
+    sessionsFromServer = false;
+  }
+
+  const actions: SessionActions = {
+    rename(id, title) { control({ t: "chat_rename", session: id, title }).catch(() => {}); },
+    archive(id, archived) { control({ t: "chat_archive", session: id, archived }).catch(() => {}); if (archived && id === get().current) get().newChat(); },
+    remove(id) {
+      if (isLocal(id)) {
+        removeLocal(account(), id).catch((e) => get().localNote(`没有删掉：${e?.message || e}`, "err")).then(loadLocal);
+        if (id === get().current) get().newChat();
+        return;
+      }
+      control({ t: "chat_delete", session: id }).catch(() => {}); if (id === get().current) get().newChat();
+    },
+    reloadLocal: loadLocal,
+    async moveConvHere(id, auto = false) {
+      const me = account();
+      const busy = get().convMove;
+      if (busy) { if (!auto) get().localNote("正在搬另一个对话，等它搬完再移。", "warn"); return false; }
+      if (!me || !isOnline()) { if (!auto) get().localNote("没有连上服务器，先等连接恢复。", "warn"); return false; }
+      set({ convMove: { id, to: "here" } });
+      try {
+        await moveHere(me, id, loadLocal, (done, size) => set({ convMove: { id, to: "here", done, size } }));
+        // 开着的话会从本机重新加载一遍，提示排在加载完之后
+        queueNote(id, "这个对话已移到这台电脑，服务器上已清除。");
+        setLists(onServer(get().sessions).filter((c) => c.id !== id));
+        return true;
+      } catch (e: any) {
+        if (!auto) get().localNoteFor(id, `没有移走，对话仍在服务器上：${e?.message || e}`, "err");
+        return false;
+      } finally {
+        set({ convMove: null });
+        void loadLocal();
+        control({ t: "chat_list" }).catch(() => {});
+      }
+    },
+    sendConvBack(id) {
+      // 同一个对话同时要送两次（点了菜单又发消息）：等同一趟
+      const going = backJobs.get(id);
+      if (going) return going;
+      const job = (async () => {
+        const fail = (why: string) => { get().localNoteFor(id, `没能送回云端，对话仍在这台电脑上：${why}`, "err"); return false; };
+        // 后台在搬别的对话：排在它后面，不叫人再发一次
+        while (get().convMove) await new Promise<void>((ok) => { const off = subscribe((st) => { if (!st.convMove) { off(); ok(); } }); });
+        if (!isOnline()) return fail("没有连上服务器");
+        set({ convMove: { id, to: "back" } });
+        try { await sendBack(account(), id, (done, size) => set({ convMove: { id, to: "back", done, size } })); } catch (e: any) { return fail(e?.message || String(e)); } finally { set({ convMove: null }); }
+        localList = localList.filter((c) => c.id !== id);
+        const st = get();
+        set({ sessions: st.sessions.map((c) => { if (c.id !== id || !c.local) return c; const { local: _l, size: _s, ...rest } = c; return rest; }) });
+        for (const open of new Set([st.current, st.splitSession])) if (open === id) loadHistory(id);
+        control({ t: "chat_list" }).catch(() => {});
+        return true;
+      })().finally(() => backJobs.delete(id));
+      backJobs.set(id, job);
+      return job;
+    },
+    search(q) {
+      const filter = q.trim().toLowerCase();
+      set({ filter, hits: filter.length < 2 ? {} : get().hits });
+      clearTimeout(searchTimer);
+      if (filter.length >= 2) searchTimer = window.setTimeout(() => {
+        control({ t: "chat_search", q: filter }).catch(() => {});
+        // 本机的对话在本机搜（断线时也行），两边的结果合在一起
+        if (localList.length) void searchLocal(account(), filter).then((map) => showHits(filter, "local", map));
+      }, 250);
+    },
+  };
+  return { actions, receiveList, reset, cacheAfterLogin, isLocal, account, loadLocal, showHits };
+}
