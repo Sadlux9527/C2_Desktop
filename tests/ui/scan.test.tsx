@@ -138,6 +138,16 @@ test("还没识别完就发，有的页又没附图：先问；选等识别完�
   expect(m.text).toContain("第8页认出来的字");
 }, 30_000);
 
+test("窗口最小化或被挡住时照样识别、照样画页面图", async () => {
+  // 看不见的窗口里浏览器不再回调 requestAnimationFrame
+  const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+  try {
+    disk["/u/后台.pdf"] = scanPdf(range(2).map(color));
+    expect((await native.ocr("/u/后台.pdf", 2)).text).toBe("第2页认出来的字");
+    expect((await colorAt({ media_type: "image/png", data: (await native.renderPage("/u/后台.pdf", 2)).png })).page).toBe(2);
+  } finally { raf.mockRestore(); }
+});
+
 test("点停止：不再识别后面的页", async () => {
   let open!: () => void;
   gate = new Promise((ok) => { open = ok; });

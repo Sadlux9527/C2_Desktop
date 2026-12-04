@@ -133,7 +133,8 @@ async function renderPdfPage(path: string, pageNo: number, scale: number, maxSid
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(vp.width));
   canvas.height = Math.max(1, Math.round(vp.height)) + top;
-  await pg.render({ canvas, viewport: vp, background: "#ffffff" }).promise;
+  // 默认的 display 方式一段段等 requestAnimationFrame，窗口最小化或被挡住时会一直等下去
+  await pg.render({ canvas, viewport: vp, background: "#ffffff", intent: "print" }).promise;
   const blank = !label && isBlank(canvas);
   if (label) {
     const g = canvas.getContext("2d")!;
