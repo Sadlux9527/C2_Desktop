@@ -38,6 +38,20 @@ test("切到外观页选深色：整个界面跟着变，存了下来", async ()
   await expect.element(modes.getByRole("radio", { name: "浅色" })).toHaveAttribute("aria-checked", "true");
 });
 
+test("去掉账号在「…」里，点了还要确认；取消就什么都不动", async () => {
+  await tab("账号与用量");
+  const remove = page.getByRole("menuitem", { name: "从这台电脑上去掉…" });
+  await expect.element(remove).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "「乙」的更多操作" }));
+  await userEvent.click(remove);
+  const dlg = page.getByRole("dialog", { name: "从这台电脑上去掉「乙」？" });
+  await userEvent.click(dlg.getByRole("button", { name: "取消" }));
+  await expect.element(dlg).not.toBeInTheDocument();
+  expect(fake.prefs.connections.map((c: { name: string }) => c.name)).toEqual(["甲", "乙"]);
+  // 账号名在这一页只出现一次
+  expect(page.getByText("甲", { exact: true }).elements()).toHaveLength(1);
+});
+
 test("切账号后，长期指令不再是上一个账号的", async () => {
   await tab("长期指令");
   await chat({ t: "instructions", text: "甲的长期指令" });

@@ -26,7 +26,7 @@ export function CoreMode() {
   return (
     <section data-core="mode">
       <h3>核心</h3>
-      <Row title="由谁连接服务器" desc="内置核心和官方 C2 Cloud 用的是同一份开源代码、同一个设备身份，同时只能有一个连着。">
+      <Row title="由谁连接服务器" desc="两边同一时间只能有一个连着">
         <select aria-label="由谁连接服务器" className="set-sel" value={mode} disabled={busy} onChange={(e) => void change(e.target.value)}>
           <option value="official">官方 C2 Cloud</option>
           <option value="builtin">Urd 内置核心</option>

@@ -226,7 +226,7 @@ function DataSec() {
   return (
     <section data-cloud="data">
       <h3>账号数据</h3>
-      <Row title="导出我的全部数据" desc="对话、记忆、全局说明和设置打包成一个文件，存到「下载」文件夹。不含 Claude 登录。">
+      <Row title="导出我的全部数据" desc="对话、记忆和设置打包存到「下载」，不含 Claude 登录">
         <button type="button" className="p-btn" disabled={ex.state === "busy"} onClick={() => startExport(work)}>{ex.state === "busy" ? "正在导出…" : "导出…"}</button>
       </Row>
       <div className="cs-data" role="status" data-cloud="export-state">
@@ -239,10 +239,10 @@ function DataSec() {
         )}
       </div>
       {ex.error && <div className="p-err" role="alert" data-cloud="export-error">{ex.error}</div>}
-      <Row title="导出时包含工作文件" desc="云端工作目录 ~/c2ly-work 里的文件，最多 1 GB；超过就不带，并告诉你。">
+      <Row title="导出时包含工作文件" desc="带上 ~/c2ly-work 里的文件，超过 1 GB 就不带">
         <Switch on={work} onChange={(v) => void useC2.getState().setLocalPref("exportWork", v)} label="导出时包含工作文件" />
       </Row>
-      <Row title="导入导出文件" desc="把以前导出的文件导回这个账号：补上缺的对话、记忆、设置和工作文件，不覆盖已有的；不含 Claude 登录。">
+      <Row title="导入导出文件" desc="补上这个账号缺的对话、记忆和文件，已有的不覆盖">
         <button type="button" className="p-btn" disabled={im.state === "busy"} onClick={async () => {
           const path = await pickImport();
           if (!path) return;
@@ -272,7 +272,7 @@ export function CloudTab() {
       <ContainerSec />
       <SignInSec />
       <h3>权限</h3>
-      <Row title="云端对话：改动前先问我" desc="Claude 在云端容器里写文件、改文件或运行会改动东西的命令之前，先在对话里弹出卡片，由你允许或拒绝。只读的操作不问。电脑关机时它会一直等你回答。">
+      <Row title="云端对话：改动前先问我" desc="改文件、跑会改东西的命令前先问你，只读的不问。你不回它就一直等">
         <Switch on={askFirst} onChange={(v) => useC2.getState().setLocalPref("askFirst", v)} label="云端对话：改动前先问我" />
       </Row>
       <MemorySec />

@@ -1,11 +1,12 @@
 // 内置核心：设置「账号与用量」里的账号和连接，以及主界面顶上的连接条。
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { readParentPrefs } from "../bridge";
 import { activeConn, askKey, connect, disconnect, importNow, pairPhone, removeAccount, saveLink, switchTo, useConn } from "../core/conn";
 import { useC2 } from "../store";
 import { Row } from "./CloudSettings";
-import { Switch, ask } from "./ui";
+import { MoreIcon, TrashIcon } from "./icons";
+import { PopItem, Popover, Switch, ask, menuKeys } from "./ui";
 
 /** 停着、在重试还是在线，加上该点什么 */
 function useLink() {
@@ -44,36 +45,48 @@ export function CoreBar() {
   );
 }
 
-export function CoreConnSec() {
+function AccountCard({ id, name, state, running, only }: { id: string; name: string; /** 正在用的那个才有 */ state?: string; running: boolean; only: boolean }) {
+  const busy = useConn((c) => !!c.busy);
+  const more = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mcp-card">
+      <div className="mcp-info">
+        <b>{name}</b>
+        {state && <span className="set-d" role="status">{state}</span>}
+      </div>
+      <div className="set-actions">
+        {!state ? <button type="button" className="p-btn" disabled={busy} onClick={() => void switchTo(id)}>切换</button>
+          : running ? <button type="button" className="p-btn" disabled={busy} onClick={() => void disconnect()}>断开连接</button>
+          : <button type="button" className="p-btn primary" disabled={busy} onClick={() => void connect()}>连接</button>}
+        {!only && (
+          <>
+            <button ref={more} type="button" className="ghost icon" aria-label={`「${name}」的更多操作`} title="更多" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><MoreIcon size={14} /></button>
+            <Popover open={open} onClose={() => setOpen(false)} anchor={more} side="below-right" label="账号操作">
+              <div role="menu" className="pop-body" onKeyDown={menuKeys}>
+                <PopItem danger disabled={busy} icon={<TrashIcon />} onClick={async () => {
+                  setOpen(false);
+                  if (await ask({ title: `从这台电脑上去掉「${name}」？`, body: "服务器上的账号和对话不受影响。以后要在这台电脑上再用它，得向管理员要一个新的激活码。", ok: "去掉", danger: true })) void removeAccount(id);
+                }}>从这台电脑上去掉…</PopItem>
+              </div>
+            </Popover>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 这台电脑上的账号：连接、切换、添加 */
+export function CoreAccounts() {
   const s = useLink();
   const { accounts, active } = useC2(useShallow((x) => ({ accounts: x.prefs.accounts, active: x.prefs.active })));
-  const p = readParentPrefs() || {};
-  const [proxy, setProxy] = useState<string | null>(null);
   const busy = !!s.busy;
-  const saveProxy = (e: FormEvent) => { e.preventDefault(); if (proxy !== null) void saveLink({ proxy }).then(() => setProxy(null)); };
   const state = s.busy || (s.online ? "已连接" : s.official ? "官方 C2 Cloud 占着" : s.running ? "正在连接…" : "已断开");
   return (
-    <section data-core="conn">
-      <h3>账号和连接</h3>
+    <section data-core="conn" className="core-accts">
       <div className="mcp-list">
-        {accounts.map((a) => (
-          <div key={a.id} className="mcp-card">
-            <div className="mcp-info">
-              <b>{a.name}</b>
-              {a.id === active && <span className="set-d" role="status">{state}</span>}
-            </div>
-            <div className="set-actions">
-              {a.id === active
-                ? s.running
-                  ? <button type="button" className="p-btn" disabled={busy} onClick={() => void disconnect()}>断开连接</button>
-                  : <button type="button" className="p-btn primary" disabled={busy} onClick={() => void connect()}>连接</button>
-                : <button type="button" className="p-btn" disabled={busy} onClick={() => void switchTo(a.id)}>切换</button>}
-              {accounts.length > 1 && <button type="button" className="p-btn danger" disabled={busy} onClick={async () => {
-                if (await ask({ title: `从这台电脑上去掉「${a.name}」？`, body: "服务器上的账号和对话不受影响。以后要在这台电脑上再用它，得向管理员要一个新的激活码。", ok: "去掉", danger: true })) void removeAccount(a.id);
-              }}>去掉</button>}
-            </div>
-          </div>
-        ))}
+        {accounts.map((a) => <AccountCard key={a.id} id={a.id} name={a.name} state={a.id === active ? state : undefined} running={s.running} only={accounts.length < 2} />)}
       </div>
       {s.why && <div className="p-err" role="alert">{s.why}</div>}
       <div className="set-actions">
@@ -81,7 +94,17 @@ export function CoreConnSec() {
         {accounts.length > 0 && !s.running && <button type="button" className="p-btn" disabled={busy} onClick={() => askKey("first")}>重新激活当前账号…</button>}
         <button type="button" className="p-btn" disabled={!s.online} onClick={() => void pairPhone().catch((e) => useC2.getState().localNote(`没拿到二维码：${e?.message || e}`, "err"))}>在手机上使用…</button>
       </div>
+    </section>
+  );
+}
 
+export function CoreNet() {
+  const busy = !!useLink().busy;
+  const p = readParentPrefs() || {};
+  const [proxy, setProxy] = useState<string | null>(null);
+  const saveProxy = (e: FormEvent) => { e.preventDefault(); if (proxy !== null) void saveLink({ proxy }).then(() => setProxy(null)); };
+  return (
+    <section data-core="net">
       <h3>网络</h3>
       <Row title="打开时自动连接" desc="关掉后，每次打开要自己点「连接」。">
         <Switch on={p.autoConnect !== false} onChange={(v) => void saveLink({ autoConnect: v })} label="打开时自动连接" />
@@ -98,7 +121,7 @@ export function CoreConnSec() {
             aria-describedby="core-proxy-d" onChange={(e) => setProxy(e.target.value)} />
           <button type="submit" className="p-btn" disabled={busy || proxy === null}>保存</button>
         </div>
-        <small id="core-proxy-d" className="set-d">只有公司网络要走代理时才填，清空就是直连。密码存在系统钥匙串里，保存后这里不再显示；正连着会马上用新的重连。</small>
+        <small id="core-proxy-d" className="set-d">公司网络要走代理时才填，清空就是直连。密码存进钥匙串，保存后不再显示</small>
       </form>
     </section>
   );

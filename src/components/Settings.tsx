@@ -1,5 +1,5 @@
 // 设置中心（能力 B + 界面第 6 批）：通用与权限、外观与动效（含对比度检查）、Claude Code 设置、长期指令、MCP、提示片段、账号与用量。
-import { ChevronDownIcon, CloseIcon } from "./icons";
+import { CardIcon, ChevronDownIcon, ClockIcon, CloseIcon, CloudIcon, FileIcon, McpIcon, PackageIcon, PaletteIcon, SlidersIcon, SupportIcon, TerminalIcon, UserIcon, ZapIcon, type Icon } from "./icons";
 import { WaitDots } from "./WaitDots";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -29,7 +29,7 @@ import {
 import { PopItem, Popover, Segments, Switch, ask, menuKeys } from "./ui";
 import { previewMcpCommand } from "../preview-bus";
 import { SchedulesTab } from "./CoreAuto";
-import { CoreConnSec } from "./CoreConn";
+import { CoreAccounts, CoreNet } from "./CoreConn";
 import { CoreMode } from "./CoreMode";
 import { CloudTab, PluginsTab } from "./CloudSettings";
 import { SubscriptionTab, SupportTab } from "./CloudBilling";
@@ -51,19 +51,19 @@ import {
   type McpbInstalledExt,
 } from "../mcpb";
 
-const TABS: { id: SettingsTab; label: string }[] = [
-  { id: "general", label: "通用与权限" },
-  { id: "appearance", label: "外观与动效" },
-  { id: "claude", label: "Claude Code" },
-  { id: "instructions", label: "长期指令" },
-  { id: "mcp", label: "MCP 扩展" },
-  { id: "snippets", label: "提示片段" },
-  ...(isCoreMode ? [{ id: "schedules" as const, label: "定时任务" }] : []),
-  { id: "cloud", label: "云端与登录" },
-  { id: "plugins", label: "插件" },
-  { id: "subscription", label: "订阅" },
-  { id: "support", label: "支持" },
-  { id: "account", label: "账号与用量" },
+const TABS: { id: SettingsTab; label: string; group: string; icon: Icon }[] = [
+  { id: "general", label: "通用与权限", group: "基本", icon: SlidersIcon },
+  { id: "appearance", label: "外观与动效", group: "基本", icon: PaletteIcon },
+  { id: "claude", label: "Claude Code", group: "Claude", icon: TerminalIcon },
+  { id: "instructions", label: "长期指令", group: "Claude", icon: FileIcon },
+  { id: "snippets", label: "提示片段", group: "Claude", icon: ZapIcon },
+  ...(isCoreMode ? [{ id: "schedules" as const, label: "定时任务", group: "Claude", icon: ClockIcon }] : []),
+  { id: "mcp", label: "MCP 扩展", group: "扩展", icon: McpIcon },
+  { id: "plugins", label: "插件", group: "扩展", icon: PackageIcon },
+  { id: "cloud", label: "云端与登录", group: "账号", icon: CloudIcon },
+  { id: "subscription", label: "订阅", group: "账号", icon: CardIcon },
+  { id: "support", label: "支持", group: "账号", icon: SupportIcon },
+  { id: "account", label: "账号与用量", group: "账号", icon: UserIcon },
 ];
 /** 只有 C2 Cloud 才有的页 */
 const CLOUD_TABS = new Set<SettingsTab>(["cloud", "plugins", "subscription", "support"]);
@@ -97,8 +97,35 @@ function GeneralTab() {
 
   return (
     <div className="set-pane">
+      <h3>本机工具权限</h3>
+      <SettingRow title="执行前确认方式" desc="Claude 运行命令、改文件之前要不要先问你">
+        <Segments<ConsentMode>
+          small
+          label="确认方式"
+          value={prefs.consent}
+          onChange={(v) => setConsentMode(v)}
+          options={[
+            { value: "skip", label: "跳过确认" },
+            { value: "exec", label: "命令前问" },
+            { value: "all", label: "全确认" },
+          ]}
+        />
+      </SettingRow>
+      <SettingRow title="写文件仅限项目文件夹" desc="Claude 改不了项目文件夹外面的文件">
+        <Switch on={prefs.writesInFolder} onChange={(v) => setLocalPref("writesInFolder", v)} label="写文件仅限项目文件夹" />
+      </SettingRow>
+      <SettingRow title="不等确认，直接拒绝" desc="该问你的直接拒绝，Claude 跳过它接着做。适合人不在的时候">
+        <Switch on={prefs.denyAsk} onChange={(v) => setLocalPref("denyAsk", v)} label="不等确认，直接拒绝" />
+      </SettingRow>
+      <SettingRow title="允许本机工具访问网络" desc={adminNet ? "命令和网页工具可以联网" : "管理员关掉了本机联网"}>
+        <Switch on={adminNet && prefs.net} disabled={!adminNet} onChange={(v) => setLocalPref("net", v)} label="允许联网" />
+      </SettingRow>
+      <SettingRow title="运行项目 Hooks" desc="运行项目 .claude/settings.json 里写的钩子脚本">
+        <Switch on={prefs.hooks} onChange={(v) => setLocalPref("hooks", v)} label="运行 Hooks" />
+      </SettingRow>
+
       <h3>对话与界面</h3>
-      <SettingRow title="思考过程显示" desc="控制过程组里 Claude 思考内容的默认展开方式（切换后立即生效）">
+      <SettingRow title="思考过程显示" desc="Claude 的思考默认展开还是收起">
         <Segments<ThinkMode>
           small
           label="思考显示"
@@ -111,7 +138,7 @@ function GeneralTab() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="消息导航位置" desc="对话边上的轮次刻度，指针移上去展开整张轮次卡；Alt+↑ / Alt+↓ 跳到上一轮 / 下一轮（对话区窄于 960px 时隐藏）">
+      <SettingRow title="消息导航位置" desc="对话边上的轮次刻度。Alt+↑ / Alt+↓ 跳到上一轮 / 下一轮">
         <Segments<TurnNavPosition>
           small
           label="消息导航位置"
@@ -124,37 +151,29 @@ function GeneralTab() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="默认外部编辑器" desc="右侧面板点「编辑器」打开代码文件时使用的应用">
+      <SettingRow title="默认外部编辑器" desc="从右侧面板打开代码文件时用">
         <select className="set-sel" value={prefs.editor} onChange={(e) => setLocalPref("editor", e.target.value)}>
           {EDITORS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
       </SettingRow>
       <VscodeExtRow />
-      <SettingRow title="关闭窗口后保持运行" desc="关掉主窗口后继续保持与服务器的连接（点击程序坞图标可重开窗口）">
+      <SettingRow title="关闭窗口后保持运行" desc="关掉主窗口后不断开连接">
         <Switch on={prefs.keepRunning} onChange={(v) => setLocalPref("keepRunning", v)} label="关闭窗口后保持运行" />
       </SettingRow>
-      {isShell && (
-        <SettingRow title="Urd 版本" desc={`有新版时会在对话上方提示，点了才安装。${isCoreMode ? "内置核心跟着一起更新" : "C2 Cloud 由它自己更新"}`}>
-          <AppVersionCtl />
-        </SettingRow>
-      )}
-
-      {isShell && <CoreMode />}
-
-      <h3>通知、提示音与天鹅</h3>
-      <SettingRow title="后台系统通知" desc="窗口在后台时，遇到审批、提问、计划或任务结束自动合并推送（自动关闭原窗口重复提醒）">
+      <h3>通知和提示音</h3>
+      <SettingRow title="后台系统通知" desc="窗口在后台时，用系统通知提醒">
         <div className="set-actions">
           <button type="button" className="p-btn" onClick={() => sendTestNotification()}>发一条测试</button>
           <Switch on={attn.notifyEnabled} onChange={(v) => saveAttentionPrefs({ notifyEnabled: v })} label="后台系统通知" />
         </div>
       </SettingRow>
-      <SettingRow title="完成时提醒" desc="对话跑完进入空闲时发出提醒">
+      <SettingRow title="完成时提醒" desc="Claude 做完的时候">
         <Switch on={attn.notifyDone} onChange={(v) => saveAttentionPrefs({ notifyDone: v })} label="完成时提醒" />
       </SettingRow>
-      <SettingRow title="需要处理或出错时提醒" desc="权限批准、提问、计划审批或出错时优先推送">
+      <SettingRow title="需要处理或出错时提醒" desc="要你批准、要你回答或者出错的时候">
         <Switch on={attn.notifyAttention} onChange={(v) => saveAttentionPrefs({ notifyAttention: v })} label="需要处理时提醒" />
       </SettingRow>
-      <SettingRow title="提示音音量" desc="WebAudio 合成音，点击档位立即试听">
+      <SettingRow title="提示音音量" desc="点一下试听">
         <div className="set-actions">
           <Segments<SoundLevel>
             small
@@ -178,7 +197,9 @@ function GeneralTab() {
           )}
         </div>
       </SettingRow>
-      <SettingRow title="天鹅位置" desc="选择像素天鹅浮在输入框左侧、右侧，或隐藏以留出更多阅读空间">
+
+      <h3>天鹅</h3>
+      <SettingRow title="天鹅位置" desc="像素天鹅站在输入框哪一边">
         <Segments<MascotPos>
           small
           label="天鹅位置"
@@ -192,50 +213,32 @@ function GeneralTab() {
         />
       </SettingRow>
       {attn.mascotPos !== "hidden" && (
-        <SettingRow title="天鹅头顶像素气泡" desc="悬停或任务完成 / 等你操作时在头顶弹出像素气泡显示额度与本会话统计">
+        <SettingRow title="天鹅头顶像素气泡" desc="鼠标停上去、做完或等你操作时冒出来">
           <Switch on={attn.mascotBubble} onChange={(v) => saveAttentionPrefs({ mascotBubble: v })} label="头顶像素气泡" />
         </SettingRow>
       )}
       {attn.mascotPos !== "hidden" && attn.mascotBubble && (
-        <>
-          <SettingRow title="气泡显示 5 小时额度" desc="5 小时窗口已用的百分比">
+        <div className="set-sub">
+          <SettingRow title="气泡显示 5 小时额度">
             <Switch on={attn.mascotFiveHour} onChange={(v) => saveAttentionPrefs({ mascotFiveHour: v })} label="气泡显示 5 小时额度" />
           </SettingRow>
-          <SettingRow title="气泡显示本周额度" desc="7 天窗口已用的百分比">
+          <SettingRow title="气泡显示本周额度">
             <Switch on={attn.mascotWeek} onChange={(v) => saveAttentionPrefs({ mascotWeek: v })} label="气泡显示本周额度" />
           </SettingRow>
-          <SettingRow title="气泡显示本会话花费" desc="当前对话花了多少钱；还没花钱时显示回合数。三项全关时只在完成、等你操作、出错时弹气泡">
+          <SettingRow title="气泡显示本会话花费" desc="还没花钱时显示回合数">
             <Switch on={attn.mascotSession} onChange={(v) => saveAttentionPrefs({ mascotSession: v })} label="气泡显示本会话花费" />
           </SettingRow>
-        </>
+        </div>
       )}
 
-      <h3>本机工具权限</h3>
-      <SettingRow title="执行前确认方式" desc="控制 Claude 在你电脑上运行命令或修改文件前是否弹窗询问">
-        <Segments<ConsentMode>
-          small
-          label="确认方式"
-          value={prefs.consent}
-          onChange={(v) => setConsentMode(v)}
-          options={[
-            { value: "skip", label: "跳过确认" },
-            { value: "exec", label: "命令前问" },
-            { value: "all", label: "全确认" },
-          ]}
-        />
-      </SettingRow>
-      <SettingRow title="写文件仅限项目文件夹" desc="开启后，Claude 不能修改项目文件夹之外的文件">
-        <Switch on={prefs.writesInFolder} onChange={(v) => setLocalPref("writesInFolder", v)} label="写文件仅限项目文件夹" />
-      </SettingRow>
-      <SettingRow title="不等确认，直接拒绝" desc="按上面的确认方式需要你点头的操作不再弹窗，立即拒绝，Claude 跳过它接着做。适合人不在电脑前的时候；选了跳过确认时不起作用">
-        <Switch on={prefs.denyAsk} onChange={(v) => setLocalPref("denyAsk", v)} label="不等确认，直接拒绝" />
-      </SettingRow>
-      <SettingRow title="允许本机工具访问网络" desc={adminNet ? "允许命令和网页工具联网" : "管理员策略已关闭本机联网"}>
-        <Switch on={adminNet && prefs.net} disabled={!adminNet} onChange={(v) => setLocalPref("net", v)} label="允许联网" />
-      </SettingRow>
-      <SettingRow title="运行项目 Hooks" desc="执行项目 .claude/settings.json 中定义的 Claude Code 钩子脚本">
-        <Switch on={prefs.hooks} onChange={(v) => setLocalPref("hooks", v)} label="运行 Hooks" />
-      </SettingRow>
+      {isShell && <h3>版本</h3>}
+      {isShell && (
+        <SettingRow title="Urd 版本" desc="有新版时会在对话上方提示，点了才安装">
+          <AppVersionCtl />
+        </SettingRow>
+      )}
+
+      {isShell && <CoreMode />}
     </div>
   );
 }
@@ -389,7 +392,13 @@ function ZoomControl({
   );
 }
 
+type LookPage = "theme" | "type" | "home" | "side" | "chat";
+const LOOK_PAGES: { value: LookPage; label: string }[] = [
+  { value: "theme", label: "主题" }, { value: "type", label: "文字" }, { value: "home", label: "首页与动效" }, { value: "side", label: "侧栏与品牌" }, { value: "chat", label: "对话与输入" },
+];
+
 function AppearanceTab() {
+  const [sub, setSub] = useState<LookPage>("theme");
   const theme = useTheme();
   const [ratios, setRatios] = useState<Record<string, number | null>>({});
   const [resolvedHex, setResolvedHex] = useState<Record<string, string>>({});
@@ -420,8 +429,10 @@ function AppearanceTab() {
 
   return (
     <div className="set-pane">
-      <h3>主题与配色</h3>
-      <SettingRow title="外观模式" desc="浅深切换带 300ms 柔和平滑淡入">
+      <Segments<LookPage> label="外观分类" value={sub} onChange={setSub} options={LOOK_PAGES} />
+
+      {sub === "theme" && <>
+      <SettingRow title="外观模式">
         <Segments<Appearance>
           small
           label="外观模式"
@@ -432,7 +443,6 @@ function AppearanceTab() {
       </SettingRow>
       <div className="set-block">
         <div className="set-t">配色方案</div>
-        <div className="set-d">共 7 套，点卡片即刻生效</div>
         <div className="pal-grid" role="radiogroup" aria-label="配色方案">
           {PALETTES.map((p) => {
             const active = theme.palette === p.id;
@@ -460,8 +470,8 @@ function AppearanceTab() {
       <div className="set-block">
         <div className="set-head-row">
           <div>
-            <div className="set-t">自定义颜色（带 WCAG 对比度检查）</div>
-            <div className="set-d">覆写当前配色的局部颜色，对比度低于标准时自动标黄提醒</div>
+            <div className="set-t">自定义颜色</div>
+            <div className="set-d">改当前配色里的某个颜色，看不清的会标黄</div>
           </div>
           {Object.keys(theme.custom).length > 0 && (
             <button type="button" className="p-btn" onClick={() => update({ custom: {} })}>恢复预设</button>
@@ -498,10 +508,12 @@ function AppearanceTab() {
         </div>
       </div>
 
-      <h3>字体与缩放</h3>
+      </>}
+
+      {sub === "type" && <>
       <div className="set-block">
-        <div className="set-t">三套字体角色</div>
-        <div className="set-d">点卡片可独立切换正文、界面与代码字体，预览实时呈现</div>
+        <div className="set-t">字体</div>
+        <div className="set-d">点卡片换字体</div>
         <div className="tf-grid">
           <TypefaceCard
             roleLabel="正文字体"
@@ -529,21 +541,20 @@ function AppearanceTab() {
           />
         </div>
       </div>
-      <SettingRow title="页面缩放" desc="调整整个界面的显示比例（悬停或聚焦输入框可拖滑块）">
+      <SettingRow title="页面缩放" desc="整个界面一起放大缩小">
         <ZoomControl label="页面缩放" value={theme.zoom} min={0.85} max={1.25} step={0.05} onChange={(zoom) => update({ zoom })} />
       </SettingRow>
-      <SettingRow title="界面字号" desc="独立缩放界面文字与控件字号（85%～120%）">
+      <SettingRow title="界面字号" desc="只改文字大小">
         <ZoomControl label="界面字号" value={theme.fontScale} min={0.9} max={1.2} step={0.05} onChange={(fontScale) => update({ fontScale })} />
       </SettingRow>
 
-      <BrandSection theme={theme} update={update} />
-      <SidebarSettingsSection />
+      </>}
 
-      <h3>阅读与输入</h3>
-      <ChatComposerSettingsSection />
+      {sub === "side" && <><SidebarSettingsSection /><BrandSection theme={theme} update={update} /></>}
+      {sub === "chat" && <ChatComposerSettingsSection />}
 
-      <h3>新会话页与动效</h3>
-      <SettingRow title="新会话页版面" desc="在「概览版面（用量统计与活跃热力图）」与「经典居中」之间切换">
+      {sub === "home" && <>
+      <SettingRow title="新会话页版面" desc="概览有用量和活跃热力图，经典只有居中的输入框">
         <Segments<HomeLayout>
           small
           label="新会话页版面"
@@ -555,14 +566,15 @@ function AppearanceTab() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="新会话页水波纹背景" desc="移动指针或点击空白处泛起轻柔点阵水波纹（默认关闭，减弱动效档自动停用）">
+      <SettingRow title="新会话页水波纹背景" desc="鼠标经过时泛起点阵波纹">
         <Switch on={homePrefs.ripple} onChange={(v) => saveHomePrefs({ ripple: v })} label="新会话页水波纹背景" />
       </SettingRow>
-      <SettingRow title="动效档位" desc="「减弱」会把过渡压成 0.01ms、循环停在静止帧">
+      <SettingRow title="动效档位" desc="「减弱」会关掉大部分动画">
         <Segments<Motion> small label="动效档位" value={theme.motion} onChange={(motion) => update({ motion })}
           options={[{ value: "system", label: "随系统" }, { value: "reduced", label: "减弱" }, { value: "always", label: "总是" }]} />
       </SettingRow>
       <MotionCards />
+      </>}
     </div>
   );
 }
@@ -597,7 +609,7 @@ function BrandSection({ theme, update }: { theme: Theme; update: (patch: Partial
   return (
     <>
       <h3>品牌</h3>
-      <SettingRow title="侧栏品牌栏" desc="切换默认 Urd 标识、隐藏品牌栏，或自定义品牌名与图标">
+      <SettingRow title="侧栏品牌栏" desc="侧栏最上面那一行">
         <Segments<BrandMode>
           small
           label="侧栏品牌栏"
@@ -661,7 +673,7 @@ function SidebarSettingsSection() {
   return (
     <>
       <h3>侧栏</h3>
-      <SettingRow title="侧栏密度" desc="调整工作区与会话行的行高和组间距">
+      <SettingRow title="侧栏密度" desc="每一行的高度和间距">
         <Segments<SidebarDensity>
           small
           label="侧栏密度"
@@ -673,7 +685,7 @@ function SidebarSettingsSection() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="会话状态点位置" desc="运行中、未读完成（蓝点）与待确认（黄点）显示在行首还是行尾">
+      <SettingRow title="会话状态点位置" desc="运行中、有新回复（蓝）、等你确认（黄）的小点">
         <Segments<SidebarStatusSide>
           small
           label="会话状态点位置"
@@ -685,7 +697,7 @@ function SidebarSettingsSection() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="侧栏收起形态" desc="收起后保留 52px 快捷图标轨，或完全隐藏腾出全屏空间">
+      <SettingRow title="侧栏收起形态" desc="收起后留一排图标，或完全隐藏">
         <Segments<SidebarCollapsedMode>
           small
           label="侧栏收起形态"
@@ -697,12 +709,12 @@ function SidebarSettingsSection() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="收起时悬停左缘预览侧栏" desc="指针停在左侧边缘（顶栏下方）时浮出侧栏，不遮挡顶栏展开按钮">
+      <SettingRow title="收起时悬停左缘预览侧栏" desc="鼠标停在窗口左边时，侧栏浮出来">
         <Switch on={peek} onChange={setSidebarPeek} label="收起时悬停左缘预览侧栏" />
       </SettingRow>
       <div className="set-block">
         <div className="set-t">顶部快捷入口</div>
-        <div className="set-d">勾选显示在「新对话」下方的入口（也可在侧栏顶部右键快速切换）</div>
+        <div className="set-d">「新对话」下面显示哪些，在侧栏顶部点右键也能改</div>
         <div className="side-entry-grid">
           {entryList.map(([id, label]) => (
             <label key={id} className="side-entry-chk">
@@ -726,13 +738,13 @@ function ChatComposerSettingsSection() {
   const { setChatAnchor, setComposerMarkdown, setComposerGap } = useUiPrefs.getState();
   return (
     <>
-      <SettingRow title="回答首行定位" desc="发出新提问后把该轮锚定在视口顶部，长回答往下自然展开不被推走；手动滚动立即交还控制">
+      <SettingRow title="回答首行定位" desc="发出消息后停在回答开头，不跟着长回答往下滚">
         <Switch on={chatAnchor} onChange={setChatAnchor} label="回答首行定位" />
       </SettingRow>
-      <SettingRow title="输入框 Markdown 与公式实时预览" desc="草稿含 Markdown 或 $…$ / $$…$$ 公式时，在输入框上方显示可折叠实时预览">
+      <SettingRow title="输入框 Markdown 与公式实时预览" desc="输入里有 Markdown 或公式时，上方显示排好的样子">
         <Switch on={composerMarkdown} onChange={setComposerMarkdown} label="输入框 Markdown 与公式实时预览" />
       </SettingRow>
-      <SettingRow title="输入框底部留白" desc="调整对话区底部输入框与窗口底边的距离">
+      <SettingRow title="输入框底部留白" desc="输入框离窗口底边多远">
         <Segments<ComposerGap>
           small
           label="输入框底部留白"
@@ -921,7 +933,7 @@ const CC_GROUPS: { name: string; fields: CCField[] }[] = [
     fields: [
       { key: "autoCompactEnabled", kind: "toggle", title: "自动压缩上下文", detail: "快满时自动把较早的对话浓缩成摘要" },
       {
-        key: "autoCompactWindow", kind: "choice", title: "自动压缩阈值", detail: "会预留约 33k 提前压缩，例如选 300k 约在 267k 触发；每个账号单独设置", unset: "默认（约 150k）", toNum: true,
+        key: "autoCompactWindow", kind: "choice", title: "自动压缩阈值", detail: "到阈值前约 33k 就压缩，选 300k 就是约 267k。按账号分开存", unset: "默认（约 150k）", toNum: true,
         options: [100000, 200000, 300000, 400000, 500000, 750000, 1000000].map((v) => [String(v), `${v / 1000}k`]),
       },
       { key: "precomputeCompactionEnabled", kind: "toggle", title: "提前准备压缩摘要", detail: "后台提前算好摘要，真正压缩时少等" },
@@ -1049,7 +1061,7 @@ function InstructionsTab() {
   return (
     <div className="set-pane">
       <h3>长期指令（全局 CLAUDE.md）</h3>
-      <p className="set-d">每次对话都会附带这里的长期偏好、规范与背景说明，保存在服务器端。</p>
+      <p className="set-d">每次对话都会带上这里写的内容，保存在服务器上。</p>
       <textarea
         className="set-textarea"
         rows={14}
@@ -1218,7 +1230,7 @@ function McpTab() {
       <div className="set-head-row">
         <div>
           <h3>本机 MCP 服务器</h3>
-          <div className="set-d">由你电脑上的 C2 启动并暴露给 Claude（工具前缀 mcp__device__）</div>
+          <div className="set-d">在你的电脑上运行，Claude 可以调用</div>
         </div>
         <div className="set-actions">
           {nativeOk && (
@@ -1519,9 +1531,10 @@ function AccountTab() {
 
   return (
     <div className="set-pane">
-      <h3>当前账号</h3>
+      <h3>账号</h3>
+      {isCoreMode && <CoreAccounts />}
       <div className="sp-sec">
-        <div className="sp-row"><span className="sp-k">账号名</span><span className="sp-v">{member || "—"}</span></div>
+        {!isCoreMode && <div className="sp-row"><span className="sp-k">账号名</span><span className="sp-v">{member || "—"}</span></div>}
         {usage?.label && <div className="sp-row"><span className="sp-k">员工编号</span><span className="sp-v mono">{usage.label}</span></div>}
         <div className="sp-row">
           <span className="sp-k">C2 账号有效期至</span>
@@ -1547,13 +1560,16 @@ function AccountTab() {
             </div>
             {a.logged_in && plan && <div className="sp-row"><span className="sp-k">订阅套餐</span><span className="sp-v">{plan}</span></div>}
             {a.logged_in && a.org_name && <div className="sp-row"><span className="sp-k">组织</span><span className="sp-v">{a.org_name}</span></div>}
-            {a.logged_in && a.org_id && (
-              <div className="sp-row"><span className="sp-k">组织号</span>
-                <span className="sp-v-wrap"><span className="sp-v mono" title={a.org_id}>{a.org_id}</span><CopyBtn text={a.org_id} /></span>
-              </div>
-            )}
             {a.logged_in && a.renews_on && <div className="sp-row"><span className="sp-k">订阅下次续费</span><span className="sp-v mono">{fmtDay(new Date(a.renews_on + "T12:00:00"))}</span></div>}
             {a.logged_in && a.login_expires_at && <div className="sp-row"><span className="sp-k">Claude 登录有效期至</span><span className="sp-v mono">{fmtDay(new Date(a.login_expires_at * 1000))}</span></div>}
+            {a.logged_in && a.org_id && (
+              <details className="set-more">
+                <summary>更多信息</summary>
+                <div className="sp-row"><span className="sp-k">组织号</span>
+                  <span className="sp-v-wrap"><span className="sp-v mono" title={a.org_id}>{a.org_id}</span><CopyBtn text={a.org_id} /></span>
+                </div>
+              </details>
+            )}
           </>
         )}
       </div>
@@ -1576,7 +1592,7 @@ function AccountTab() {
         </div>
       )}
 
-      {isCoreMode ? <CoreConnSec /> : <>
+      {isCoreMode ? <CoreNet /> : <>
       <h3>账号管理</h3>
       <div className="sp-sec">
         <div className="sp-row"><span className="sp-k">添加或删除账号</span><span className="sp-v">{isEmbedded ? "放 use-orig-ui 开关后按 Cmd+Shift+R，切回原版界面操作" : "菜单栏「Claude → 显示 C2 原窗口」"}</span></div>
@@ -1649,10 +1665,15 @@ export function SettingsModal() {
       <div className="set-modal" role="dialog" aria-modal="true" aria-label="设置中心">
         <aside className="set-nav">
           <div className="set-nav-title">设置</div>
-          {tabs.map((t) => (
-            <button key={t.id} type="button" className={"set-nav-item" + (tab === t.id ? " cur" : "")} onClick={() => openSettings(t.id)}>
-              {t.label}{t.id === "support" && unread > 0 ? ` (${unread})` : ""}
-            </button>
+          {[...new Set(tabs.map((t) => t.group))].map((g) => (
+            <div key={g} className="set-nav-grp" role="group" aria-label={g}>
+              <div className="set-nav-label" aria-hidden="true">{g}</div>
+              {tabs.filter((t) => t.group === g).map((t) => (
+                <button key={t.id} type="button" className={"set-nav-item" + (tab === t.id ? " cur" : "")} aria-current={tab === t.id ? "page" : undefined} onClick={() => openSettings(t.id)}>
+                  <t.icon />{t.label}{t.id === "support" && unread > 0 ? ` (${unread})` : ""}
+                </button>
+              ))}
+            </div>
           ))}
         </aside>
         <section className="set-main">
@@ -1660,7 +1681,7 @@ export function SettingsModal() {
             <h2>{TABS.find((t) => t.id === tab)?.label}</h2>
             <button type="button" className="ghost icon" onClick={closeSettings} aria-label="关闭设置"><CloseIcon /></button>
           </header>
-          <div className="set-scroll">
+          <div className="set-scroll" key={tab}>
             {tab === "general" && <GeneralTab />}
             {tab === "appearance" && <AppearanceTab />}
             {tab === "claude" && <ClaudeTab />}

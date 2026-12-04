@@ -3,9 +3,9 @@
 // 例外：Brand.tsx 的标识、天鹅、上下文圆环，和顶栏两个收起按钮（里面那条线自己会动）。
 import {
   AppWindow, Archive, ArchiveRestore, ArrowUp, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, Clock,
-  Cloud, Copy, CornerDownLeft, Ellipsis, ExternalLink, Eye, EyeOff, File, FileArchive, FileCode, FileImage, FilePen, FileSpreadsheet, FileText, FileDiff, Files, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History, Info,
+  Cloud, Copy, CornerDownLeft, CreditCard, Ellipsis, ExternalLink, Eye, EyeOff, File, FileArchive, FileCode, FileImage, FilePen, FileSpreadsheet, FileText, FileDiff, Files, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History, Info,
   Keyboard, Laptop, List, Loader, MessageCircle, MessageCirclePlus, MessageSquare, Monitor, NotebookText, Palette, PencilLine, Plug, Plus, RefreshCw, RotateCcw,
-  Search, Settings, Shield, SlidersHorizontal, Sparkles, SquareTerminal, Star, Target, Terminal, Trash2, ArrowLeftRight, X, Zap, type LucideIcon,
+  Search, Settings, Shield, SlidersHorizontal, Sparkles, SquareTerminal, Star, Target, Terminal, Trash2, ArrowLeftRight, CircleUserRound, LifeBuoy, X, Zap, type LucideIcon,
 } from "lucide-react";
 
 export interface IconProps { size?: number; className?: string }
@@ -20,6 +20,7 @@ export const ArchiveIcon = icon(Archive);
 export const ArrowUpIcon = icon(ArrowUp);
 export const BookmarkIcon = icon(Bookmark);
 export const CalendarIcon = icon(Calendar);
+export const CardIcon = icon(CreditCard);
 export const CheckIcon = icon(Check);
 export const ChevronDownIcon = icon(ChevronDown);
 export const ChevronLeftIcon = icon(ChevronLeft);
@@ -71,11 +72,13 @@ export const SettingsIcon = icon(Settings);
 export const ShieldIcon = icon(Shield);
 export const SlidersIcon = icon(SlidersHorizontal);
 export const StarIcon = icon(Star);
+export const SupportIcon = icon(LifeBuoy);
 export const SwapIcon = icon(ArrowLeftRight);
 export const TargetIcon = icon(Target);
 export const TerminalIcon = icon(Terminal);
 export const ThinkIcon = icon(Sparkles);
 export const TrashIcon = icon(Trash2);
+export const UserIcon = icon(CircleUserRound);
 export const ZapIcon = icon(Zap);
 
 const KINDS: [RegExp, Icon][] = [

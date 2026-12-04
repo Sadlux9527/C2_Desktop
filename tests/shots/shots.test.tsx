@@ -53,6 +53,7 @@ const shots: Record<string, () => unknown> = {
   "quota-high": () => usage(91, 64),
   "quota-pop": () => page.getByRole("button", { name: /^5 小时/ }).click(),
   rail: () => page.getByRole("button", { name: "收起侧栏" }).first().click(),
+  "set-acct-more": async () => { settings("account")(); await page.getByRole("button", { name: "「乙」的更多操作" }).click(); },
   narrow: async () => { await page.viewport(820, 820); await panel("files")(); },
   split: async () => { await talking(); st().openSplit("d"); await history("d", talk); },
   "panel-none": async () => { await panel("files")(); useC2.setState({ panelTabs: [] }); },
@@ -61,6 +62,9 @@ const shots: Record<string, () => unknown> = {
   ...Object.fromEntries(["changes", "files", "output", "terminal", "preview", "artifacts", "tasks", "details"].map((t) => [`panel-${t}`, panel(t)])),
   ...Object.fromEntries(["general", "appearance", "claude", "instructions", "mcp", "snippets", "schedules", "cloud", "plugins", "subscription", "account"].map((t) => [`set-${t}`, settings(t)])),
 };
+
+for (const [k, label] of [["type", "文字"], ["home", "首页与动效"], ["side", "侧栏与品牌"], ["chat", "对话与输入"]])
+  shots[`set-look-${k}`] = async () => { settings("appearance")(); await page.getByRole("radio", { name: label, exact: true }).click(); };
 
 const only = new RegExp(import.meta.env.SHOTS_ONLY || ".");
 
