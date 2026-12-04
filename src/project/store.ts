@@ -11,7 +11,7 @@
 import { create } from "zustand";
 import * as native from "../native";
 import { useC2 } from "../store";
-import { books, decks, extract, kindOf, newId as attId, ocrPages, officeNow, unsupportedHint, type Att } from "../attach/extract";
+import { books, decks, extract, kindOf, newId as attId, ocrPage, officeNow, unsupportedHint, type Att } from "../attach/extract";
 import { baseName } from "../paths";
 import { rawBlock, type SentAttachment } from "../attach/format";
 import type { ArtKind } from "../artifacts/store";
@@ -209,7 +209,7 @@ export async function chunkFile(path: string): Promise<{ kind: string; chunks: C
     if (a.status === "scan" && a.pages) {
       const want = a.pages.filter((p) => p.chars < 5).map((p) => p.page).slice(0, OCR_PAGES_MAX);
       const pages = [...a.pages];
-      await ocrPages(a, want, (p) => { pages[p.page - 1] = p; });
+      for (const n of want) pages[n - 1] = await ocrPage(path, n);
       a = { ...a, pages };
       notes.length = 0;
       notes.push(`扫描件，识别了 ${want.length} 页文字${(a.pageCount ?? 0) > OCR_PAGES_MAX ? `（只识别前 ${OCR_PAGES_MAX} 页）` : ""}`);

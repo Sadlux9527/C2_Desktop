@@ -18,18 +18,18 @@ const short = (titles: string[], n = 4) => titles.slice(0, n).join("；") + (tit
 
 const cache = new Map<string, Block>();
 
-/** 按当前选择生成要发出去的块。结果按选择缓存，卡片每次渲染都可以调。 */
-export function buildBlock(a: Att): Block {
-  const key = JSON.stringify([a.id, a.status, a.pageSpec, a.ocrDone, a.picked, a.sheet, a.range, a.lineSpec, a.pages?.length, a.withNotes, a.withImages]);
+/** 按当前选择生成要发出去的块，pics 是附了图的页。结果按选择缓存，卡片每次渲染都可以调。 */
+export function buildBlock(a: Att, pics: number[] = []): Block {
+  const key = JSON.stringify([pics, a.id, a.status, a.pageSpec, a.ocrDone, a.ocrBusy, a.picked, a.sheet, a.range, a.lineSpec, a.pages?.length, a.withNotes, a.withImages]);
   const hit = cache.get(key);
   if (hit) return hit;
-  const b = build(a);
+  const b = build(a, pics);
   if (cache.size > 200) cache.clear();
   cache.set(key, b);
   return b;
 }
 
-function build(a: Att): Block {
+function build(a: Att, pics: number[]): Block {
   const none = (error: string): Block => ({ text: "", chars: 0, range: "", truncated: "", error });
   if (a.status === "reading") return none("还在读取");
   if (a.status === "failed") return none(a.error || "读取失败");
@@ -43,15 +43,20 @@ function build(a: Att): Block {
       const got = want.filter((n) => all[n - 1]);
       if (got.length < want.length) truncated = `第 ${pageList(want.filter((n) => !all[n - 1]))} 页没读到`;
       const empty = got.filter((n) => all[n - 1].chars === 0 && all[n - 1].ocr === undefined);
-      if (empty.length === got.length) return none(a.status === "scan" ? "扫描件要先识别文字" : "选中的页没有文字");
+      if (empty.length === got.length && !pics.length) return none(a.status !== "scan" ? "选中的页没有文字" : a.ocrBusy ? "还在识别文字" : "扫描件还没识别文字，也没有附图");
       body = got.map((n) => {
         const p = all[n - 1];
-        const tag = p.ocrErr ? "（OCR 识别失败）"
-          : p.ocr !== undefined && p.chars === 0 ? "（OCR 没认出文字）"
-          : p.ocr !== undefined ? `（OCR 识别，平均置信度 ${p.ocr.toFixed(2)}${p.ocr < OCR_WARN ? "，可能有错" : ""}）`
-          : p.chars === 0 ? "（这页没有文字）" : "";
-        return `--- 第 ${n} 页${tag} ---\n${p.text.trim()}`;
+        const tag = [
+          p.ocrErr ? "OCR 识别失败"
+            : p.blank ? "空白页"
+            : p.ocr !== undefined && p.chars === 0 ? "OCR 没认出文字"
+            : p.ocr !== undefined ? `OCR 识别，平均置信度 ${p.ocr.toFixed(2)}${p.ocr < OCR_WARN ? "，可能有错" : ""}`
+            : p.chars === 0 ? (a.status === "scan" ? "还没识别文字" : "这页没有文字") : "",
+          pics.includes(n) ? "附了这页的图" : "",
+        ].filter(Boolean).join("，");
+        return `--- 第 ${n} 页${tag && `（${tag}）`} ---\n${p.text.trim()}`;
       }).join("\n\n");
+      if (pics.length) body = `随消息附了第 ${pageList(pics)} 页的图，每张图上方写着文件名和页码。文字和图不一致时以图为准，看不清就直说，不要猜。\n\n${body}`;
       range = `第 ${pageList(got)} 页（共 ${max} 页）`;
       break;
     }

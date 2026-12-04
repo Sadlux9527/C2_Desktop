@@ -6,7 +6,7 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { CloseIcon } from "./icons";
 import { Popover } from "./ui";
 import type { PickedElement } from "../pick";
-import { IMAGE_LIMIT, SCAN_PAGE_CHARS, extOf, ocrLow, ocrPages, officeNow, pageList, parseSpec, type Att, type PdfPage } from "../attach/extract";
+import { IMAGE_LIMIT, extOf, ocrLow, ocrPending, ocrTodo, officeNow, pageList, parseSpec, pptxImageCount, type Att } from "../attach/extract";
 import { buildBlock, kindLabel, type SentAttachment } from "../attach/format";
 
 export const fmtChars = (n: number) => (n >= 10_000 ? `约 ${(n / 10_000).toFixed(1).replace(/\.0$/, "")} 万字` : `${n} 字`);
@@ -40,14 +40,14 @@ export function AttTile({ name, badge, meta, tone, busy, onOpen, onRemove, btnRe
 
 const badgeOf = (name: string, kind: string) => (extOf(name) || kindLabel(kind)).slice(0, 4).toUpperCase();
 
-/** 卡片第二行：状态 + 页数 / 工作表 + 将发送的字数。导出给测试用。 */
-export function metaOf(a: Att, chars: number): { text: string; tone?: "warn" | "bad" } {
+/** 卡片第二行：状态 + 页数 / 工作表 + 将发送的字数 */
+function metaOf(a: Att, chars: number): { text: string; tone?: "warn" | "bad" } {
   if (a.status === "reading") return { text: "提取中…" };
   if (a.status === "failed") return { text: "失败：" + (a.error || "读不出来"), tone: "bad" };
   const size = a.kind === "pdf" || a.kind === "pptx" ? `${a.pageCount} 页` : a.kind === "sheet" ? `${a.sheets?.length ?? 0} 张表` : a.kind === "docx" ? `${a.sections?.length ?? 0} 段` : "";
   const ocred = (a.pages ?? []).filter((p) => p.ocr !== undefined).length;
   if (a.status === "scan") {
-    if (a.ocrBusy) return { text: `扫描件 · 识别中 ${ocred}/${a.pageCount}`, tone: "warn" };
+    if (ocrPending(a)) return { text: `扫描件 · 识别中 ${ocred}/${ocred + ocrTodo(a).length}`, tone: "warn" };
     return ocred ? { text: `扫描件 · 已识别 ${ocred} 页 · ${fmtChars(chars)}`, tone: lowPages(a).length ? "warn" : undefined }
       : { text: `扫描件 · ${size} · 点开识别文字`, tone: "warn" };
   }
@@ -58,32 +58,26 @@ export function metaOf(a: Att, chars: number): { text: string; tone?: "warn" | "
 const lowPages = (a: Att) => (a.pages ?? []).filter(ocrLow).map((p) => p.page);
 
 /** 输入框里的附件卡 + 范围选择弹层。 */
-export function AttachCard({ a, update, onRemove, imageRoom }: {
-  a: Att; update: (fn: (a: Att) => Att) => void; onRemove: () => void; imageRoom: number;
-}) {
+/** pics：这份附件要附图的页；onPath：改成只给路径，没有就不显示按钮 */
+interface CardProps { a: Att; update: (fn: (a: Att) => Att) => void; onRemove: () => void; imageRoom: number; pics: number[]; onPath?: () => void }
+export function AttachCard({ a, update, onRemove, imageRoom, pics, onPath }: CardProps) {
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const block = buildBlock(a);
+  const block = buildBlock(a, pics);
   const m = metaOf(a, block.chars);
   return (
     <>
-      <AttTile name={a.name} badge={badgeOf(a.name, a.kind)} meta={m.text} tone={m.tone} busy={a.status === "reading" || a.ocrBusy}
+      <AttTile name={a.name} badge={badgeOf(a.name, a.kind)} meta={pics.length ? <>{m.text}<br />{a.withImages ? "附图" : "自动附图"}：第 {pageList(pics)} 页</> : m.text} tone={m.tone} busy={a.status === "reading" || ocrPending(a)}
         btnRef={btn} expanded={open} onOpen={() => setOpen(!open)} onRemove={onRemove} />
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" gap={8} className="att-pop" label={`${a.name} 的发送范围`}>
-        {open && <RangePicker a={a} update={update} imageRoom={imageRoom} onDone={() => setOpen(false)} onRemove={() => { setOpen(false); onRemove(); }} />}
+        {open && <RangePicker a={a} update={update} imageRoom={imageRoom} pics={pics} onPath={onPath} onDone={() => setOpen(false)} onRemove={() => { setOpen(false); onRemove(); }} />}
       </Popover>
     </>
   );
 }
 
-// 正在识别的附件被移除或点了停止时，下一页之前停下
-const ocrStop = new Set<string>();
-export const stopOcr = (id: string) => ocrStop.add(id);
-
-function RangePicker({ a, update, imageRoom, onDone, onRemove }: {
-  a: Att; update: (fn: (a: Att) => Att) => void; imageRoom: number; onDone: () => void; onRemove: () => void;
-}) {
-  const block = buildBlock(a);
+function RangePicker({ a, update, imageRoom, pics, onPath, onDone, onRemove }: CardProps & { onDone: () => void }) {
+  const block = buildBlock(a, pics);
   const body = block.text ? block.text.slice(block.text.indexOf("\n") + 1, block.text.lastIndexOf("\n</")) : "";
   return (
     <div className="pop-body att-pick">
@@ -95,7 +89,7 @@ function RangePicker({ a, update, imageRoom, onDone, onRemove }: {
       {a.notes.map((n, i) => <div key={i} className="att-msg is-warn">{n}</div>)}
       {a.status !== "failed" && a.status !== "reading" && (
         <>
-          {a.kind === "pdf" && <PdfPick a={a} update={update} imageRoom={imageRoom} />}
+          {a.kind === "pdf" && <PdfPick a={a} update={update} imageRoom={imageRoom} pics={pics} />}
           {a.kind === "docx" && <DocPick a={a} update={update} />}
           {a.kind === "pptx" && <PptxPick a={a} update={update} imageRoom={imageRoom} />}
           {(a.kind === "sheet" || a.kind === "csv") && <SheetPick a={a} update={update} />}
@@ -111,6 +105,7 @@ function RangePicker({ a, update, imageRoom, onDone, onRemove }: {
       )}
       <div className="att-foot">
         <button type="button" className="p-btn danger" onClick={onRemove}>移除</button>
+        {onPath && <button type="button" className="p-btn" title="去掉附件，在输入框写上文件路径，让 Claude 自己打开" onClick={onPath}>改成只给路径</button>}
         <span className="grow" />
         <button type="button" className="p-btn primary" onClick={onDone}>完成</button>
       </div>
@@ -128,53 +123,47 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
   );
 }
 
-function PdfPick({ a, update, imageRoom }: { a: Att; update: (fn: (a: Att) => Att) => void; imageRoom: number }) {
+function PdfPick({ a, update, imageRoom, pics }: Pick<CardProps, "a" | "update" | "imageRoom" | "pics">) {
   const max = a.pageCount ?? 0;
   const want = parseSpec(a.pageSpec ?? "", max);
   const pages = a.pages ?? [];
-  const todo = (want ?? []).filter((n) => pages[n - 1] && pages[n - 1].chars < SCAN_PAGE_CHARS && pages[n - 1].ocr === undefined);
+  const todo = ocrTodo(a), running = ocrPending(a);
   const low = lowPages(a).filter((n) => want?.includes(n));
   const failed = pages.filter((p) => p.ocrErr && want?.includes(p.page));
-  const runOcr = async () => {
-    ocrStop.delete(a.id);
-    update((x) => ({ ...x, ocrBusy: true }));
-    await ocrPages(a, todo, (p: PdfPage) => update((x) => {
-      const ps = (x.pages ?? []).slice(); ps[p.page - 1] = p;
-      return { ...x, pages: ps, ocrDone: (x.ocrDone ?? 0) + 1 };
-    }), () => ocrStop.has(a.id));
-    ocrStop.delete(a.id);
-    update((x) => ({ ...x, ocrBusy: false }));
-  };
   const n = want?.length ?? 0;
+  const auto = a.autoImages !== false;
   return (
     <>
       <Field label="页码" hint={want ? `选了 ${n} 页` : "写法：1-3, 5, 8-（空着 = 全部）"}>
         <input className="dlg-input att-input" value={a.pageSpec ?? ""} placeholder={`全部（共 ${max} 页），例如 1-3, 5`}
           spellCheck={false} onChange={(e) => { const v = e.target.value; update((x) => ({ ...x, pageSpec: v })); }} />
       </Field>
-      {(todo.length > 0 || a.ocrBusy) && (
+      {todo.length > 0 && (
         <div className="att-row">
-          <span className="att-hint">{a.ocrBusy ? `正在识别文字…（已完成 ${pages.filter((p) => p.ocr !== undefined).length} 页）` : `${todo.length} 页没有文字层，可以用系统的文字识别（中文、英文）读出来`}</span>
-          {a.ocrBusy
-            ? <button type="button" className="p-btn" onClick={() => stopOcr(a.id)}>停止</button>
-            : <button type="button" className="p-btn primary" onClick={runOcr}>识别文字（{todo.length} 页）</button>}
+          <span className="att-hint">{running ? `正在识别文字…（已完成 ${pages.filter((p) => p.ocr !== undefined).length} 页）` : `${todo.length} 页没有文字层，可以用系统的文字识别（中文、英文）读出来`}</span>
+          {running
+            ? <button type="button" className="p-btn" onClick={() => update((x) => ({ ...x, ocrRun: false }))}>停止</button>
+            : <button type="button" className="p-btn primary" onClick={() => update((x) => ({ ...x, ocrRun: true }))}>识别文字（{todo.length} 页）</button>}
         </div>
       )}
-      {low.length > 0 && <div className="att-msg is-warn">第 {pageList(low)} 页识别可能有错或没认出字，建议核对原文，或勾选下面的「同时附上这几页的图」（这几页会在发出去的文字里标明）。</div>}
+      {low.length > 0 && <div className="att-msg is-warn">第 {pageList(low)} 页识别可能有错或没认出字（发出去的文字里会标明）。关键数字请核对原文，附了图 Claude 也可能看错小字。</div>}
       {failed.length > 0 && <div className="att-msg is-bad">第 {pageList(failed.map((p) => p.page))} 页识别失败：{failed[0].ocrErr}</div>}
+      {(a.status === "scan" || low.length > 0 || failed.length > 0) && !a.withImages && (
+        <label className="att-check">
+          <input type="checkbox" checked={auto} onChange={(e) => { const v = e.target.checked; update((x) => ({ ...x, autoImages: v })); }} />
+          <span>自动附图{auto && pics.length ? `：第 ${pageList(pics)} 页` : ""}</span>
+          <span className="att-hint">页数少的扫描件全附；放不下时只附识别得差的页，让 Claude 对着原图看</span>
+        </label>
+      )}
       <label className="att-check">
         <input type="checkbox" checked={!!a.withImages} disabled={!want || (!imageRoom && !a.withImages)}
           onChange={(e) => { const v = e.target.checked; update((x) => ({ ...x, withImages: v })); }} />
-        <span>同时附上这几页的图{want && n > imageRoom ? `（只附前 ${Math.min(n, imageRoom)} 页）` : ""}</span>
+        <span>同时附上这几页的图{want && n > imageRoom ? (a.withImages ? `（名额不够，附第 ${pageList(pics)} 页）` : `（最多附 ${imageRoom} 页）`) : ""}</span>
         <span className="att-hint">图片最多 {IMAGE_LIMIT} 张，和输入框里的图片共用；表格、图表多的页附图更准</span>
       </label>
     </>
   );
 }
-
-/** 选中页里不重复的图片数（不扣小图标，要解码才知道大小）。 */
-export const pptxImageCount = (a: Att, sel: number[]) =>
-  new Set(sel.flatMap((n) => (a.slides?.[n - 1]?.images ?? []).map((i) => i.path))).size;
 
 function PptxPick({ a, update, imageRoom }: { a: Att; update: (fn: (a: Att) => Att) => void; imageRoom: number }) {
   const slides = a.slides ?? [];
@@ -182,7 +171,7 @@ function PptxPick({ a, update, imageRoom }: { a: Att; update: (fn: (a: Att) => A
   const want = parseSpec(a.pageSpec ?? "", max);
   const on = new Set(want ?? []);
   const setSel = (sel: number[]) => update((x) => ({ ...x, pageSpec: sel.length === max ? "" : pageList(sel) }));
-  const imgs = pptxImageCount(a, want ?? []);
+  const imgs = pptxImageCount(a);
   const anyNotes = slides.some((s) => s.noteChars > 0);
   return (
     <>

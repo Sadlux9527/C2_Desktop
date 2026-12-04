@@ -1,13 +1,13 @@
 // 附件提取：按类型分派。PDF 走原生通道 doc.pdf / doc.ocr / doc.render；DOCX、XLSX、CSV 用 fs.read 读字节，
 // 交给懒加载的 office.ts（mammoth、SheetJS）；PPTX 也在 office.ts 里解；TXT、MD 直接解码。图片不在这里，照旧走 read_attachment。
 import * as native from "../native";
-import { IMAGE_MIME, shrink } from "./image";
+import { IMAGE_MIME, shrink, type Img } from "./image";
 import type { BookResult, DocSection, PptxResult, SheetInfo, Slide } from "./office";
 
 export type AttachKind = "pdf" | "docx" | "pptx" | "sheet" | "csv" | "text";
 export type AttachStatus = "reading" | "ok" | "partial" | "scan" | "failed";
 
-export interface PdfPage { page: number; text: string; chars: number; ocr?: number; ocrErr?: string }
+export interface PdfPage { page: number; text: string; chars: number; ocr?: number; ocrErr?: string; blank?: boolean }
 
 export interface Att {
   id: string;
@@ -23,6 +23,8 @@ export interface Att {
   pages?: PdfPage[];
   pageSpec?: string; // 空 = 全部
   withImages?: boolean; // PDF：附上选中页的图；PPTX：附上选中页里的图片（共用 6 张上限）
+  autoImages?: boolean; // PDF：看不清的页自动附图，没设就是开
+  ocrRun?: boolean; // 要不要识别没有文字的页；没设时扫描件自动识别，其余等用户点
   // PPTX
   slides?: Slide[];
   withNotes?: boolean;
@@ -243,32 +245,86 @@ export function pageList(ns: number[]): string {
  *  清楚的中文页平均也常是 0.5，所以线划在 0.45：一页里一半以上的行是 0.3 才标。 */
 export const OCR_WARN = 0.45;
 
-/** 识别过、没报错，但置信度低或者一个字都没认出来的页。 */
-export const ocrLow = (p: PdfPage) => p.ocr !== undefined && !p.ocrErr && (p.chars === 0 || p.ocr < OCR_WARN);
+/** 识别过、没报错，但置信度低或者一个字都没认出来的页。空白页不算。 */
+export const ocrLow = (p: PdfPage) => p.ocr !== undefined && !p.ocrErr && !p.blank && (p.chars === 0 || p.ocr < OCR_WARN);
+const unread = (p: PdfPage) => p.chars < SCAN_PAGE_CHARS && p.ocr === undefined;
 
-/** 逐页 OCR；每识别完一页回调一次，调用方据此更新卡片。 */
-export async function ocrPages(a: Att, pages: number[], onPage: (p: PdfPage) => void, stop?: () => boolean): Promise<void> {
-  for (const n of pages) {
-    if (stop?.()) return;
-    try {
-      const r = await native.ocr(a.path!, n);
-      onPage({ page: n, text: r.text, chars: visible(r.text), ocr: r.avgConfidence });
-    } catch (e) {
-      onPage({ page: n, text: "", chars: 0, ocr: 0, ocrErr: e instanceof Error ? e.message : String(e) });
-    }
+/** 识别一页。不抛异常，失败写进 ocrErr。 */
+export async function ocrPage(path: string, n: number): Promise<PdfPage> {
+  try {
+    const r = await native.ocr(path, n), chars = visible(r.text);
+    return { page: n, text: r.text, chars, ocr: r.avgConfidence, ...(!chars && r.blank ? { blank: true } : {}) };
+  } catch (e) {
+    return { page: n, text: "", chars: 0, ocr: 0, ocrErr: e instanceof Error ? e.message : String(e) };
   }
+}
+
+const selected = (a: Att) => {
+  const max = a.pageCount ?? 0;
+  return (parseSpec(a.pageSpec ?? "", max) ?? parseSpec("", max)!).flatMap((n) => a.pages?.[n - 1] ?? []);
+};
+/** 选中的页里还没识别的 */
+export const ocrTodo = (a: Att) => (a.kind === "pdf" && a.path ? selected(a).filter(unread).map((p) => p.page) : []);
+/** 该识别、还没识别完 */
+export const ocrPending = (a: Att) => (a.ocrRun ?? a.status === "scan") && ocrTodo(a).length > 0;
+
+/** 一页一页识别，直到选中的页都识别过、点了停止或附件没了。中途改页码，从改过的里面接着挑。 */
+export async function runOcr(get: () => Att | undefined, update: (fn: (a: Att) => Att) => void): Promise<void> {
+  if (get()?.ocrBusy) return;
+  update((x) => ({ ...x, ocrBusy: true }));
+  for (let a = get(); a && ocrPending(a); a = get()) {
+    const p = await ocrPage(a.path!, ocrTodo(a)[0]);
+    update((x) => ({ ...x, pages: x.pages?.map((o) => (o.page === p.page ? p : o)), ocrDone: (x.ocrDone ?? 0) + 1 }));
+  }
+  update((x) => ({ ...x, ocrBusy: false }));
+}
+
+// ---- 附哪几页的图 ----
+
+/** 选中页里不重复的图片数（不扣小图标，要解码才知道大小）。 */
+export const pptxImageCount = (a: Att) =>
+  new Set((parseSpec(a.pageSpec ?? "", a.pageCount ?? 0) ?? []).flatMap((n) => (a.slides?.[n - 1]?.images ?? []).map((i) => i.path))).size;
+
+/** 6 张的名额怎么分，used 是输入框里已经有的图。PDF 给页码，PPTX 给张数。
+ *  先给识别失败、没认出字的页，再给识别把握低的页；然后是用户勾了附图的；最后是扫描件，放得下就全附，放不下只补还没识别的页。 */
+export function pagesToAttach(atts: Att[], used: number): { pages: Record<string, number[]>; slides: Record<string, number> } {
+  let room = Math.max(0, IMAGE_LIMIT - used);
+  const pages: Record<string, number[]> = {}, slides: Record<string, number> = {};
+  const take = (a: Att, ns: number[]) => {
+    for (const n of ns) if (room && !pages[a.id]?.includes(n)) { (pages[a.id] ??= []).push(n); room--; }
+  };
+  const pdfs = atts.filter((a) => a.kind === "pdf" && a.path && a.pages && parseSpec(a.pageSpec ?? "", a.pageCount ?? 0));
+  const auto = pdfs.filter((a) => a.autoImages !== false);
+  const rank = (p: PdfPage) => (p.chars ? p.ocr! : -1);
+  pdfs.filter((a) => a.autoImages !== false || a.withImages)
+    .flatMap((a) => selected(a).filter((p) => p.ocrErr || ocrLow(p)).map((p) => ({ a, p })))
+    .sort((x, y) => rank(x.p) - rank(y.p))
+    .forEach(({ a, p }) => take(a, [p.page]));
+  for (const a of atts) {
+    if (!a.withImages) continue;
+    if (a.kind === "pptx") { slides[a.id] = Math.min(room, pptxImageCount(a)); room -= slides[a.id]; }
+    else if (pdfs.includes(a)) take(a, selected(a).map((p) => p.page));
+  }
+  for (const a of auto) {
+    if (a.status !== "scan") continue;
+    const left = selected(a).filter((p) => (p.ocr !== undefined || unread(p)) && !p.blank && !pages[a.id]?.includes(p.page));
+    take(a, (left.length <= room ? left : left.filter(unread)).map((p) => p.page));
+  }
+  for (const ns of Object.values(pages)) ns.sort((x, y) => x - y);
+  return { pages, slides };
 }
 
 // ---- PPTX 里的图片 ----
 
+const PAGE_IMAGE = { maxSide: 1568, maxBytes: 1_500_000, quality: 0.85 };
 /** 小于 48 像素的多半是图标、logo，不算。 */
-const SLIDE_IMAGE = { maxSide: 1568, maxBytes: 1_500_000, quality: 0.85, minSide: 48 };
+const SLIDE_IMAGE = { ...PAGE_IMAGE, minSide: 48 };
 
 /** 选中页里的图片（去重、跳过小图标和 EMF/WMF 这类矢量图），按页顺序，最多 limit 张。 */
-export async function slideImages(a: Att, limit: number): Promise<{ images: { media_type: string; data: string }[]; skipped: number }> {
+export async function slideImages(a: Att, limit: number): Promise<{ images: Img[]; skipped: number }> {
   const files = decks.get(a.id);
   const sel = parseSpec(a.pageSpec ?? "", a.pageCount ?? 0) ?? [];
-  const images: { media_type: string; data: string }[] = [];
+  const images: Img[] = [];
   let skipped = 0;
   if (!files || !a.slides) return { images, skipped };
   const seen = new Set<string>();
@@ -289,12 +345,16 @@ export async function slideImages(a: Att, limit: number): Promise<{ images: { me
   return { images, skipped };
 }
 
-/** 把选中页渲染成 PNG，作为图片随消息发送。 */
-export async function renderPages(path: string, pages: number[]): Promise<{ media_type: string; data: string }[]> {
-  const out: { media_type: string; data: string }[] = [];
-  for (const n of pages.slice(0, IMAGE_LIMIT)) {
-    const r = await native.renderPage(path, n, 1.5);
-    out.push({ media_type: "image/png", data: r.png });
+/** 页面图最长边 1568：再大 Claude 那边也会缩。上方写着文件名和页码，不靠图片的先后顺序对应。画不出来的页跳过，返回真的画出来的页码。 */
+export async function renderPages(a: Att, pages: number[]): Promise<{ images: Img[]; pages: number[] }> {
+  const out: { images: Img[]; pages: number[] } = { images: [], pages: [] };
+  const name = a.name.length > 40 ? `${a.name.slice(0, 28)}…${a.name.slice(-10)}` : a.name;
+  for (const n of pages) {
+    try {
+      const r = await native.renderPage(a.path!, n, 20, { maxSide: PAGE_IMAGE.maxSide, label: `${name}  第 ${n} 页` });
+      out.images.push((await shrink(native.b64ToBytes(r.png), "image/png", PAGE_IMAGE))!); // 扫描件的 PNG 常有好几 MB
+      out.pages.push(n);
+    } catch { /* 调用方对比页码，说哪页没附上 */ }
   }
   return out;
 }

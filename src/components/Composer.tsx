@@ -15,17 +15,17 @@ import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
 import { CheckIcon, CloseIcon, EnterIcon, FileIcon, TargetIcon } from "./icons";
 import { Mascot, useAttentionPrefs } from "./Mascot";
 import { Outbox } from "./Outbox";
-import { ask } from "./ui";
+import { ask, choose } from "./ui";
 import { armFlight, disarmFlight } from "../send-flight";
 import { attachCaret } from "../caret";
 import { contextScale } from "../ctx-stats";
 import { ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
 import * as native from "../native";
-import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, parseSpec, renderPages, slideImages, unsupportedHint, type Att } from "../attach/extract";
+import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, ocrPending, ocrTodo, pageList, pagesToAttach, renderPages, runOcr, slideImages, unsupportedHint, type Att } from "../attach/extract";
 import { IMAGE_BYTES, IMAGE_MIME, IMAGE_TYPES, shrinkToSend } from "../attach/image";
 import { atPath, baseName, extOf, keys } from "../paths";
 import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
-import { AttachCard, PickedCard, SentAttachments, fmtChars, pptxImageCount, stopOcr } from "./Attach";
+import { AttachCard, PickedCard, SentAttachments, fmtChars } from "./Attach";
 import { useProjectCards } from "../project/cards";
 import { buildPickBlock, pickScopeKey, removePickedCard, updatePickedCard, usePickedCards } from "../pick";
 import type { RestoreJournal, SnapshotRecord } from "../rewind";
@@ -34,12 +34,6 @@ import { hasRichMarkdown, md } from "../markdown";
 let rewindModP: Promise<typeof import("../rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("../rewind"));
 
-/** 这份附件勾了附图时要占几张图片名额。 */
-const imagesWanted = (x: Att) => {
-  if (!x.withImages) return 0;
-  const sel = parseSpec(x.pageSpec ?? "", x.pageCount ?? 0) ?? [];
-  return x.kind === "pptx" ? pptxImageCount(x, sel) : sel.length;
-};
 const dropData = (id: string) => { books.delete(id); decks.delete(id); };
 
 const base = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
@@ -172,6 +166,10 @@ export function Composer({ home }: { home?: boolean }) {
   const setCarried = (u: SentAttachment[] | ((arr: SentAttachment[]) => SentAttachment[])) => setCarriedFor(draftScopeRef.current, u);
   const pickScope = pickScopeKey(s.prefs.active, s.where, s.current);
   const picked = usePickedCards(pickScope);
+  // 输入框里的图片和点选截图先占名额，剩下的给附件
+  const ownPics = imgs.length + picked.filter((p) => p.withImage && p.png).length;
+  const picPlan = pagesToAttach(atts, ownPics);
+  const planned = (id: string) => (picPlan.pages[id]?.length ?? 0) + (picPlan.slides[id] ?? 0);
   const hasAtt = atts.length > 0 || carried.length > 0 || picked.length > 0;
   // C2 Cloud：云端对话的文件先传到容器，消息里写它在哪；传完才发
   const cloudAcct = useC2(cloudOn);
@@ -182,6 +180,9 @@ export function Composer({ home }: { home?: boolean }) {
   const upState = uploadsState(ups);
   const reading = atts.some((a) => a.status === "reading");
   const holdFor = useRef<string | null>(null); // 点了发送但文件还没传完、附件还没提取完：好了自动发
+  const ocring = atts.some(ocrPending);
+  const holdOcr = useRef(false); // 选了「识别完再发」
+  const [held, setHeld] = useState(0); // 选的时候可能刚好识别完了，再看一遍
   // 项目卡片：新对话带上约定和决定，打字时检索固定资料（阶段 3）
   const pc = useProjectCards(s.where, !s.current && !s.rewind, text);
   const projBlocks = pc.cards.map((c) => ({ text: c.raw }));
@@ -303,8 +304,14 @@ export function Composer({ home }: { home?: boolean }) {
   const put = (v: string, at: number | [number, number] = v.length) => { caret.current = at; setText(v); };
 
   // ---- 文件附件 ----
-  const updateAtt = (id: string) => (fn: (a: Att) => Att) => setAtts((arr) => arr.map((x) => (x.id === id ? fn(x) : x)));
-  const removeAtt = (id: string) => { stopOcr(id); dropData(id); setAtts((arr) => arr.filter((x) => x.id !== id)); };
+  const updateAtt = (id: string, scope = draftScopeRef.current) => (fn: (a: Att) => Att) => setAttsFor(scope, (arr) => arr.map((x) => (x.id === id ? fn(x) : x)));
+  // 该识别文字的就在后台识别；切走对话也接着跑，附件没了就停
+  useEffect(() => {
+    for (const { id, ocrBusy } of atts.filter(ocrPending)) {
+      if (!ocrBusy) void runOcr(() => useDrafts.getState().buckets[draftScope]?.atts.find((x) => x.id === id), updateAtt(id, draftScope));
+    }
+  }, [atts, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps
+  const removeAtt = (id: string) => { dropData(id); setAtts((arr) => arr.filter((x) => x.id !== id)); };
   /** 在电脑上运行的对话：读不了的文件和文件夹写成 @路径，Claude 自己去打开（照官方 app.js 的 takePath）。 */
   const addRef = (p: string, scope: string, dir = false) => {
     setTextFor(scope, (t) => {
@@ -314,6 +321,7 @@ export function Composer({ home }: { home?: boolean }) {
     });
     if (scope === draftScopeRef.current) ta.current?.focus();
   };
+  const toPath = (a: Att) => { removeAtt(a.id); addRef(a.path!, draftScopeRef.current); };
   const startAtt = (a: Att, src: { path?: string; file?: File }, scope = draftScopeRef.current) => {
     const curAtts = useDrafts.getState().buckets[scope]?.atts ?? [];
     if (a.path && curAtts.some((x) => x.path === a.path)) return; // 同一个文件不重复加
@@ -666,8 +674,19 @@ export function Composer({ home }: { home?: boolean }) {
     const sentPicked = picked;
     const sentUpIds = ups.map((u) => u.id);
     if (sentAtts.some((a) => a.status === "reading")) { holdFor.current = draftScope; localNote("附件还在提取，提取完会自动发送。"); return; }
-    if (sentAtts.some((a) => a.ocrBusy)) { localNote("还在识别扫描件的文字，等识别完或点「停止」再发。"); return; }
-    const built = sentAtts.map((a) => ({ a, b: buildBlock(a) }));
+    holdOcr.current = false;
+    // 没识别完、也没附图的页，Claude 什么都看不到
+    const blind = sentAtts.filter(ocrPending).map((a) => ({ a, ns: ocrTodo(a).filter((n) => !picPlan.pages[a.id]?.includes(n)) })).filter((x) => x.ns.length);
+    if (blind.length) {
+      const v = await choose({
+        title: "还有页没识别完",
+        body: blind.map((x) => `${x.a.name}：第 ${pageList(x.ns)} 页`).join("\n") + "\n\n这些页没有附图，现在发出去 Claude 看不到它们的内容。",
+        ok: "识别完再发", extra: "现在就发",
+      });
+      if (v === "cancel") return;
+      if (v === "ok") { holdOcr.current = true; holdFor.current = startDraftScope; setHeld((n) => n + 1); return; }
+    }
+    let built = sentAtts.map((a) => ({ a, b: buildBlock(a, picPlan.pages[a.id]) }));
     const empty = built.filter((x) => !x.b.text);
     if (empty.length) {
       const ok = await ask({
@@ -677,13 +696,14 @@ export function Composer({ home }: { home?: boolean }) {
       });
       if (!ok || (empty.length === sentAtts.length && !sentCarried.length && !t)) return;
     }
-    const out = joinMessage(t, [
+    const compose = () => joinMessage(t, [
       ...projBlocks,
       ...sentCarried.map((c) => ({ text: c.raw })),
       ...sentPicked.map((p) => ({ text: buildPickBlock(p).raw })),
       ...built.map((x) => x.b),
     ]);
-    if (out.length > SEND_LIMIT) { localNote(`这次一共 ${fmtChars(out.length)}，超过一次 10 万字的上限。点附件卡片缩小范围（页码、段落或区域）再发。`); return; }
+    const chars = compose().length;
+    if (chars > SEND_LIMIT) { localNote(`这次一共 ${fmtChars(chars)}，超过一次 10 万字的上限。点附件卡片缩小范围（页码、段落或区域），或者改成只给路径。`); return; }
     setSending(true);
     try {
       if (!await restoreIfAsked()) return;
@@ -693,25 +713,27 @@ export function Composer({ home }: { home?: boolean }) {
         if (p.withImage && p.png && pics.length < IMAGE_LIMIT) pics.push({ media_type: "image/png", data: p.png });
       }
       const skipped: string[] = [];
-      for (const { a, b } of built) {
-        if (!a.withImages || !b.text) continue;
-        const room = IMAGE_LIMIT - pics.length;
-        if (a.kind === "pptx") {
-          const r = await slideImages(a, Math.max(0, room));
+      for (const x of built) {
+        const want = picPlan.pages[x.a.id], slides = picPlan.slides[x.a.id];
+        if (!x.b.text) continue;
+        if (slides !== undefined) {
+          const r = await slideImages(x.a, slides);
           pics.push(...r.images);
-          if (r.skipped) skipped.push(`${a.name}：${r.skipped} 张`);
-          continue;
+          if (r.skipped) skipped.push(`${x.a.name}：${r.skipped} 张`);
+        } else if (want) {
+          const r = await renderPages(x.a, want);
+          pics.push(...r.images);
+          if (r.pages.length === want.length) continue;
+          skipped.push(`${x.a.name}：第 ${pageList(want.filter((n) => !r.pages.includes(n)))} 页画不出来`);
+          built = built.map((y) => (y.a === x.a ? { a: y.a, b: buildBlock(y.a, r.pages) } : y)); // 文字里别说附了没附上的图
         }
-        if (a.kind !== "pdf" || !a.path) continue;
-        const want = parseSpec(a.pageSpec ?? "", a.pageCount ?? 0) ?? [];
-        if (room > 0 && want.length) pics.push(...await renderPages(a.path, want.slice(0, room)));
       }
       const curSt = useC2.getState();
       if (curSt.current !== startSession || folderOf(curSt) !== startFolder) {
         curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
         return;
       }
-      await send(withUploads(out), pics, startSession);
+      await send(withUploads(compose()), pics, startSession);
       remember(t);
       sentUpIds.forEach(dropUpload);
       if (skipped.length) useC2.getState().localNoteFor(startSession, `有图片没附上（超出 ${IMAGE_LIMIT} 张上限、太小或格式不支持）：${skipped.join("；")}`);
@@ -731,13 +753,13 @@ export function Composer({ home }: { home?: boolean }) {
 
   // 等文件的那次发送：文件都到了就发；有没传上去的就不发，说怎么办（照原版 uploadsSettled）
   useEffect(() => {
-    if (!holdFor.current || upState === "busy" || reading) return;
+    if (!holdFor.current || upState === "busy" || reading || (holdOcr.current && ocring)) return;
     const mine = holdFor.current === draftScope;
     holdFor.current = null;
     if (!mine) return;
     if (upState === "error") { localNote(UP_HELD, "err"); return; }
     void go();
-  }, [upState, reading, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [upState, reading, ocring, held, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -902,10 +924,13 @@ export function Composer({ home }: { home?: boolean }) {
           </div>
         )}
         {hasAtt && (() => {
-          const total = joinMessage(text.trim(), [...projBlocks, ...carried.map((c) => ({ text: c.raw })), ...picked.map((p) => ({ text: buildPickBlock(p).raw })), ...atts.map(buildBlock)]).length;
+          const total = joinMessage(text.trim(), [...projBlocks, ...carried.map((c) => ({ text: c.raw })), ...picked.map((p) => ({ text: buildPickBlock(p).raw })), ...atts.map((a) => buildBlock(a, picPlan.pages[a.id]))]).length;
+          // 最长的那份最可能是该改的
+          const [longest] = cloudConv ? [] : atts.filter((a) => a.path).sort((x, y) => buildBlock(y, picPlan.pages[y.id]).chars - buildBlock(x, picPlan.pages[x.id]).chars);
           return total > SEND_LIMIT ? (
             <div className="cbar bangbar att-over" role="status">
-              <span>这次一共 {fmtChars(total)}，超过一次 10 万字的上限。点附件卡片缩小范围（页码、段落或区域）。</span>
+              <span>这次一共 {fmtChars(total)}，超过一次 10 万字的上限。点附件卡片缩小范围（页码、段落或区域）{longest && `，或者让 Claude 自己打开 ${longest.name}`}。</span>
+              {longest && <button type="button" className="p-btn" onClick={() => toPath(longest)}>改成只给路径</button>}
             </div>
           ) : null;
         })()}
@@ -917,7 +942,8 @@ export function Composer({ home }: { home?: boolean }) {
               {carried.length > 0 && <SentAttachments list={carried} onRemove={(i) => setCarried(carried.filter((_, j) => j !== i))} />}
               {atts.map((a) => (
                 <AttachCard key={a.id} a={a} update={updateAtt(a.id)} onRemove={() => removeAtt(a.id)}
-                  imageRoom={Math.max(0, IMAGE_LIMIT - imgs.length - picked.filter((p) => p.withImage && p.png).length - atts.filter((x) => x.id !== a.id).reduce((n, x) => n + imagesWanted(x), 0))} />
+                  pics={picPlan.pages[a.id] ?? []} onPath={a.path && !cloudConv ? () => toPath(a) : undefined}
+                  imageRoom={Math.max(0, IMAGE_LIMIT - ownPics - atts.reduce((n, x) => n + (x.id === a.id ? 0 : planned(x.id)), 0))} />
               ))}
               {picked.map((p) => (
                 <PickedCard key={p.id} p={p} update={(patch) => updatePickedCard(p.id, patch, pickScope)} onRemove={() => removePickedCard(p.id, pickScope)} />

@@ -40,6 +40,7 @@ export interface PdfInfo {
 }
 export interface OcrResult {
   text: string; avgConfidence: number; width: number; height: number; page: number; ms: number;
+  blank?: boolean; // 整页空白（只有 PDF 的页会判断）
   lines: { text: string; conf: number; box: [number, number, number, number] }[]; // box：归一化，左上原点 [x, y, w, h]
 }
 
@@ -217,8 +218,9 @@ export function findNode(): Promise<string> {
 export const cmdPath = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
 
 export const pdfInfo = (path: string, opts: { from?: number; to?: number; text?: boolean } = {}) => call<PdfInfo>("doc.pdf", { path, ...opts });
-export const renderPage = (path: string, page: number, scale = 1.5) =>
-  call<{ page: number; pageCount: number; width: number; height: number; png: string }>("doc.render", { path, page, scale });
+/** label：写在图片上方的一行字；maxSide：最长边，小页面也会放大到 scale 倍为止 */
+export const renderPage = (path: string, page: number, scale = 1.5, opts: { maxSide?: number; label?: string } = {}) =>
+  call<{ page: number; pageCount: number; width: number; height: number; png: string }>("doc.render", { path, page, scale, ...opts }, 60_000);
 export const ocr = (path: string, page?: number) => call<OcrResult>("doc.ocr", { path, page }, 120_000);
 export interface SnapshotResult { png: string; width: number; height: number; bytes: number }
 export const snapshot = (opts: { rect?: { x: number; y: number; width: number; height: number }; maxWidth?: number; win?: number } = {}) =>

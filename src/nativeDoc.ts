@@ -102,8 +102,26 @@ async function canvasPng(c: HTMLCanvasElement): Promise<string> {
   return bytesToB64(new Uint8Array(await blob.arrayBuffer()));
 }
 
-/** 画一页到白底画布，最长边不超过 maxSide。 */
-async function renderPdfPage(path: string, pageNo: number, scale: number, maxSide: number) {
+/** 整页没有明暗变化：双面扫描的空白背面。边上一圈不看，常有扫描的黑边。 */
+function isBlank(canvas: HTMLCanvasElement): boolean {
+  const n = 160, c = document.createElement("canvas");
+  c.width = c.height = n;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.imageSmoothingQuality = "high";
+  const mx = canvas.width * 0.06, my = canvas.height * 0.06;
+  g.drawImage(canvas, mx, my, canvas.width - 2 * mx, canvas.height - 2 * my, 0, 0, n, n);
+  const px = g.getImageData(0, 0, n, n).data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < px.length; i += 4) { const v = (px[i] * 2 + px[i + 1] * 5 + px[i + 2]) / 8; if (v < lo) lo = v; if (v > hi) hi = v; }
+  return hi - lo < 24;
+}
+
+const LABEL_H = 40;
+
+/** 画一页到白底画布，最长边不超过 maxSide。label 写在页面上方多出来的一条里，也算在 maxSide 以内。 */
+async function renderPdfPage(path: string, pageNo: number, scale: number, maxSide: number, label = "") {
+  const top = label ? LABEL_H : 0;
+  maxSide -= top;
   const doc = await openPdf(path);
   if (pageNo < 1 || pageNo > doc.numPages) throw new Error(`页码超出范围（共 ${doc.numPages} 页）`);
   const pg = await doc.getPage(pageNo);
@@ -111,14 +129,22 @@ async function renderPdfPage(path: string, pageNo: number, scale: number, maxSid
   let s = scale > 0 ? scale : 1;
   const side = Math.max(base.width, base.height);
   if (side * s > maxSide) s = maxSide / side;
-  const vp = pg.getViewport({ scale: s });
+  const vp = pg.getViewport({ scale: s, offsetY: top });
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(vp.width));
-  canvas.height = Math.max(1, Math.round(vp.height));
+  canvas.height = Math.max(1, Math.round(vp.height)) + top;
   await pg.render({ canvas, viewport: vp, background: "#ffffff" }).promise;
+  const blank = !label && isBlank(canvas);
+  if (label) {
+    const g = canvas.getContext("2d")!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = "#fff"; g.fillRect(0, 0, canvas.width, top);
+    g.fillStyle = "#000"; g.font = "bold 24px system-ui, sans-serif"; g.textBaseline = "middle";
+    g.fillText(label, 10, top / 2, canvas.width - 20);
+  }
   const png = await canvasPng(canvas);
   pg.cleanup();
-  const out = { page: pageNo, pageCount: doc.numPages, width: canvas.width, height: canvas.height, png };
+  const out = { page: pageNo, pageCount: doc.numPages, width: canvas.width, height: canvas.height, png, blank };
   canvas.width = canvas.height = 0; // 早点放掉位图内存
   return out;
 }
@@ -126,7 +152,7 @@ async function renderPdfPage(path: string, pageNo: number, scale: number, maxSid
 async function docRender(a: Record<string, unknown>) {
   const scale = typeof a.scale === "number" ? a.scale : 1.5;
   const maxSide = typeof a.maxSide === "number" ? Math.min(Math.max(Math.trunc(a.maxSide), 16), RENDER_MAX) : RENDER_MAX;
-  return renderPdfPage(String(a.path ?? ""), int(a.page, 1), scale, maxSide);
+  return renderPdfPage(String(a.path ?? ""), int(a.page, 1), scale, maxSide, typeof a.label === "string" ? a.label : "");
 }
 
 const isPdfBytes = (b: Uint8Array) => b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
@@ -156,7 +182,7 @@ async function docOcr(a: Record<string, unknown>, timeoutMs: number): Promise<Oc
   if (isPdfBytes(Uint8Array.from(atob(head.b64), (c) => c.charCodeAt(0)))) {
     const page = int(a.page, 1);
     const r = await renderPdfPage(path, page, 2, OCR_MAX);
-    return call<OcrResult>("ocr.image", { b64: r.png, page, ...extra }, timeoutMs);
+    return { ...await call<OcrResult>("ocr.image", { b64: r.png, page, ...extra }, timeoutMs), blank: r.blank };
   }
   const png = await imagePng(await readFile(path));
   return call<OcrResult>("ocr.image", png ? { b64: png, page: 0, ...extra } : { path, page: 0, ...extra }, timeoutMs);
