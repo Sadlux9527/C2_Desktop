@@ -4,6 +4,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isCoreMode, readParentPrefs, transport, writeParentPrefs } from "../bridge";
 import { cloudOn, useC2, type Session } from "../store";
+import type { C2State } from "../store/types";
 import { CheckIcon } from "./icons";
 import { PopItem, ask, choose, tell } from "./ui";
 import type { Item } from "../timeline";
@@ -82,13 +83,22 @@ export function ResumeNote({ item }: { item: Extract<Item, { k: "resume" }> }) {
   );
 }
 
-/** 提示行；任务到了单次上限时带「继续」，上下文太长、摘要写好时带「带摘要开新对话」。 */
+/** 这条提示还算不算数：对话停着，后面没有再发过消息 */
+const stillLast = (s: C2State, session: string | null, id: number) => {
+  const items = session === s.current ? s.items : session === s.splitSession ? s.splitItems : [];
+  if (s.sessions.find((c) => c.id === session)?.running) return false;
+  for (let i = items.length - 1; i >= 0 && items[i].id !== id; i--) if (items[i].k === "user") return false;
+  return true;
+};
+
+/** 提示行；任务到了单次上限、出了临时性的错时带「继续」，上下文太长、摘要写好时带「带摘要开新对话」。 */
 export function NoteRow({ item, session }: { item: Extract<Item, { k: "note" }>; session: string | null }) {
   const [gone, setGone] = useState(false);
+  const last = useC2((s) => !!item.more && stillLast(s, session, item.id));
   return (
     <div className={"note" + (item.tone ? " " + item.tone : "")}>
       {item.text}
-      {item.more && !gone && session && (
+      {last && !gone && session && (
         <button type="button" className="note-act" onClick={() => { setGone(true); useC2.getState().continueTask(session).catch(() => setGone(false)); }}>继续</button>
       )}
       {item.handoff && session && (

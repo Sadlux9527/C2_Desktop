@@ -271,6 +271,7 @@ export function Header({
               {!s.session?.local && <PopItem disabled={s.exporting} desc="含思考与完整工具输入输出" onClick={() => { setMenuOpen(false); exportChat("full"); }}>导出完整记录 (.md)</PopItem>}
               {!s.session?.local && <PopItem disabled={s.exporting} desc="Claude Code 原始记录" onClick={() => { setMenuOpen(false); exportChat("raw"); }}>导出原始 JSONL</PopItem>}
               <PopItem disabled={s.exporting} onClick={() => { setMenuOpen(false); exportChat("copy"); }}>复制 Markdown</PopItem>
+              {s.session && <PopItem onClick={() => { setMenuOpen(false); void navigator.clipboard.writeText(s.session!.id).catch(() => {}); }}>复制对话 ID</PopItem>}
               {!s.session?.project_id && (
                 <>
                   <div className="pop-sep" role="separator" />

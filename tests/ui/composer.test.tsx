@@ -76,3 +76,17 @@ test("斜杠菜单：打字筛选，方向键和 Enter 选中，Esc 关掉，都
   await expect.element(menu).not.toBeInTheDocument();
   expect(sent()).toEqual([]);
 });
+
+test("命令不用打全：字母按顺序出现就找得到，从头匹配的排前面", async () => {
+  const opts = () => [...document.querySelectorAll(".popup [role=option]")].map((x) => x.textContent!.split(/[^/\w-]/)[0]);
+  await userEvent.fill(box, "/c");
+  await expect.poll(() => opts().slice(0, 5)).toEqual(["/compact", "/clear", "/context", "/cost", "/code-review"]);
+  await userEvent.fill(box, "/cpt");
+  await expect.poll(opts).toEqual(["/compact"]);
+  await userEvent.fill(box, "/review");
+  await expect.poll(opts).toEqual(["/code-review"]);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(box).toHaveValue("/code-review ");
+  await userEvent.fill(box, "/zzz");
+  await expect.poll(opts).toEqual([]);
+});

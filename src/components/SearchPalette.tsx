@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { customCommands, type Custom } from "../cli";
+import { fuzzy } from "../fuzzy";
 import { baseName, keys } from "../paths";
 import { folderOf, useC2, type SearchTab } from "../store";
 import { useUiPrefs } from "../ui-prefs";
@@ -110,18 +111,16 @@ export function SearchPalette() {
     }
 
     if (s.tab === "all" || s.tab === "folders") {
-      for (const f of s.folders) {
-        if (match(baseName(f), f)) {
-          out.push({
-            id: `dir:${f}`,
-            group: "项目文件夹",
-            icon: <FolderIcon />,
-            title: baseName(f),
-            meta: f,
-            hint: f === s.where ? "当前" : undefined,
-            run: () => { closeSearch(); setPick({ folder: f }); newChat(); },
-          });
-        }
+      for (const f of fuzzy(kw, s.folders, baseName, (x) => x)) {
+        out.push({
+          id: `dir:${f}`,
+          group: "项目文件夹",
+          icon: <FolderIcon />,
+          title: baseName(f),
+          meta: f,
+          hint: f === s.where ? "当前" : undefined,
+          run: () => { closeSearch(); setPick({ folder: f }); newChat(); },
+        });
       }
       if (s.where && match("新建 Git Worktree", "worktree")) {
         out.push({
@@ -136,31 +135,27 @@ export function SearchPalette() {
     }
 
     if (s.tab === "all" || s.tab === "skills") {
-      for (const c of cmds) {
-        if (match("/" + c.name, c.desc)) {
-          out.push({
-            id: `cmd:${c.kind}:${c.name}`,
-            group: "技能与项目命令",
-            icon: c.kind === "skill" ? <PackageIcon /> : <TerminalIcon />,
-            title: "/" + c.name,
-            meta: c.desc || undefined,
-            hint: c.kind === "skill" ? "技能" : "命令",
-            run: () => { closeSearch(); insertDraft(`/${c.name} `); },
-          });
-        }
+      for (const c of fuzzy(kw.replace(/^\//, ""), cmds, (x) => x.name, (x) => x.desc)) {
+        out.push({
+          id: `cmd:${c.kind}:${c.name}`,
+          group: "技能与项目命令",
+          icon: c.kind === "skill" ? <PackageIcon /> : <TerminalIcon />,
+          title: "/" + c.name,
+          meta: c.desc || undefined,
+          hint: c.kind === "skill" ? "技能" : "命令",
+          run: () => { closeSearch(); insertDraft(`/${c.name} `); },
+        });
       }
-      for (const sn of s.snippets) {
-        if (match(";" + sn.n, sn.v)) {
-          out.push({
-            id: `snip:${sn.n}`,
-            group: "技能与项目命令",
-            icon: <NoteIcon />,
-            title: `;${sn.n}`,
-            meta: sn.v.replace(/\s+/g, " ").slice(0, 80),
-            hint: "片段",
-            run: () => { closeSearch(); insertDraft(sn.v); },
-          });
-        }
+      for (const sn of fuzzy(kw.replace(/^;/, ""), s.snippets, (x) => x.n, (x) => x.v)) {
+        out.push({
+          id: `snip:${sn.n}`,
+          group: "技能与项目命令",
+          icon: <NoteIcon />,
+          title: `;${sn.n}`,
+          meta: sn.v.replace(/\s+/g, " ").slice(0, 80),
+          hint: "片段",
+          run: () => { closeSearch(); insertDraft(sn.v); },
+        });
       }
     }
 
@@ -179,9 +174,7 @@ export function SearchPalette() {
       if (s.current) {
         actions.push({ id: "a:exp", group: "快捷操作", icon: <ZapIcon />, title: "导出当前对话为 Markdown", run: () => { closeSearch(); exportChat("md"); } });
       }
-      for (const a of actions) {
-        if (match(a.title, a.kbd || "")) out.push(a);
-      }
+      out.push(...fuzzy(kw, actions, (a) => a.title, (a) => a.kbd || ""));
     }
 
     return out.slice(0, 60);

@@ -136,6 +136,7 @@ export interface C2State {
   cancelResume(session: string, itemId: number): Promise<void>;
   /** 任务到了单次上限：让它接着做 */
   continueTask(session: string): Promise<void>;
+  markUnread(id: string): void;
   open(id: string): void; newChat(): void; send(text: string, images: { media_type: string; data: string }[], expectedSession?: string | null): Promise<void>;
   stop(): void; loadOlder(): void; answer(session: string, qid: string, answer: unknown): Promise<void>;
   consentReply(id: string, allow: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;

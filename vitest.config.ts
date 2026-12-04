@@ -10,7 +10,7 @@ export default defineConfig({
   define: { "import.meta.env.FC_SEED": JSON.stringify(process.env.FC_SEED ?? ""), "import.meta.env.FC_PATH": JSON.stringify(process.env.FC_PATH ?? "") },
   // 预先打包好，免得跑到一半发现新依赖，整页重新加载
   optimizeDeps: {
-    include: ["fast-check", "lucide-react", "react", "react-dom", "react-dom/client", "react/jsx-dev-runtime", "zustand", "zustand/react/shallow", "@xterm/xterm", "@xterm/addon-fit", "marked", "dompurify", "katex",
+    include: ["fast-check", "lucide-react", "react", "react-dom", "react-dom/client", "react/jsx-dev-runtime", "zustand", "zustand/react/shallow", "@xterm/xterm", "@xterm/addon-fit", "marked", "fuzzysort", "dompurify", "katex",
       "@tauri-apps/api/core", "@tauri-apps/api/event", "@tauri-apps/api/mocks", "@tauri-apps/api/webviewWindow"],
   },
   test: {

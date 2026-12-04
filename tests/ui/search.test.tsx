@@ -48,3 +48,12 @@ test("Tab 换到下一个分类，Shift+Tab 换回来，焦点留在输入框；
   await expect.element(input).toHaveFocus();
   await expect.element(page.getByText("Tab 换分类")).toBeVisible();
 });
+
+test("搜文件夹不用打全，名字里有的排在前面", async () => {
+  useC2.setState((s) => ({ prefs: { ...s.prefs, folders: ["/w/design-export-site", "/w/my-desk"] } }));
+  await userEvent.fill(page.getByPlaceholder("搜索", { exact: true }), "des");
+  const titles = () => [...document.querySelectorAll(".spal-row-title")].map((x) => x.textContent).filter((t) => /de/.test(t!));
+  await expect.poll(titles).toEqual(["design-export-site", "my-desk"]);
+  await userEvent.fill(page.getByPlaceholder("搜索", { exact: true }), "mdk");
+  await expect.poll(titles).toEqual(["my-desk"]);
+});

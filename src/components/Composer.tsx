@@ -30,6 +30,7 @@ import { useProjectCards } from "../project/cards";
 import { buildPickBlock, pickScopeKey, removePickedCard, updatePickedCard, usePickedCards } from "../pick";
 import type { RestoreJournal, SnapshotRecord } from "../rewind";
 import { hasRichMarkdown, md } from "../markdown";
+import { fuzzy } from "../fuzzy";
 
 let rewindModP: Promise<typeof import("../rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("../rewind"));
@@ -449,12 +450,12 @@ export function Composer({ home }: { home?: boolean }) {
     if (!pw) { setPop((p) => (p?.kind === "hist" ? p : null)); return; }
     let items: Opt[] = [];
     if (pw.kind === "slash") {
-      const q = pw.w.toLowerCase();
-      items = slashFor(cloudAcct).filter(([c]) => c.startsWith(q)).map(([c, d]) => ({ v: c + " ", n: c, d }));
       const own = await customCommands(s.where);
       if (seq !== popSeq.current) return;
-      items = items.concat(own.filter((c) => ("/" + c.name).toLowerCase().startsWith(q))
-        .map((c) => ({ v: "/" + c.name + " ", n: "/" + c.name, d: (c.kind === "skill" ? "技能" : "项目命令") + (c.desc ? " · " + c.desc : "") })));
+      items = fuzzy(pw.w.slice(1), [
+        ...slashFor(cloudAcct).map(([c, d]) => ({ v: c + " ", n: c, d })),
+        ...own.map((c) => ({ v: "/" + c.name + " ", n: "/" + c.name, d: (c.kind === "skill" ? "技能" : "项目命令") + (c.desc ? " · " + c.desc : "") })),
+      ], (x) => x.n.slice(1));
     } else if (pw.kind === "snip") {
       const q = pw.w.slice(1).toLowerCase();
       items = s.prefs.snippets.filter((sn) => sn.n.toLowerCase().includes(q)).slice(0, 12)

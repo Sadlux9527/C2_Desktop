@@ -78,6 +78,7 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
     rename(id, title) { control({ t: "chat_rename", session: id, title }).catch(() => {}); },
     archive(id, archived) { control({ t: "chat_archive", session: id, archived }).catch(() => {}); if (archived && id === get().current) get().newChat(); },
     remove(id) {
+      set((s) => { const { [id]: _gone, ...unreadSessions } = s.unreadSessions; return { unreadSessions }; });
       if (isLocal(id)) {
         removeLocal(account(), id).catch((e) => get().localNote(`没有删掉：${e?.message || e}`, "err")).then(loadLocal);
         if (id === get().current) get().newChat();

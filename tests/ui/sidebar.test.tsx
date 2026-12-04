@@ -1,6 +1,7 @@
 import { conv, got, list, push, show } from "./mount";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Header } from "../../src/components/Header";
 import { Sidebar } from "../../src/components/Sidebar";
 import { useC2 } from "../../src/store";
 
@@ -105,4 +106,18 @@ test("额度是一行，点开看进度和重置时间；快用完时重置时�
   await expect.element(reset.first()).not.toBeVisible();
   await usage(91);
   await expect.element(page.getByText(/^5 小时额度 2 小时 \d+ 分后重置$/)).toBeVisible();
+});
+
+test("复制对话 ID：右键菜单和标题栏菜单里都有", async () => {
+  const copied: string[] = [];
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (t) => { copied.push(t); });
+  await userEvent.click(row("家里的"), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "复制对话 ID" }));
+  await expect.poll(() => copied).toEqual(["h"]);
+  useC2.getState().open("w3");
+  await show(<Header sideHidden={false} onToggleSide={() => {}} />);
+  await userEvent.click(page.getByRole("button", { name: "会话操作" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "复制对话 ID" }));
+  await expect.poll(() => copied).toEqual(["h", "w3"]);
+  write.mockRestore();
 });

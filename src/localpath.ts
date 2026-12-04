@@ -161,7 +161,12 @@ export async function openLocal(ref: LocalRef): Promise<void> {
     const st = (await native.available()) ? await native.stat(ref.path).catch(() => null) : null;
     if (!st || st.type === "file") { await useC2.getState().openPanelFile(rel, ref.line ?? null); return; }
   }
-  const path = absPath(ref.path);
+  await openDefault(ref.path);
+}
+
+/** 用系统默认的程序打开 */
+export async function openDefault(p: string): Promise<void> {
+  const path = absPath(p);
   if (!(await native.has("ws.open"))) {
     copy(path);
     note(`这个文件在项目外，打开它需要给 C2 重新打补丁（原生通道不可用）。路径已复制：${path}`, "warn");

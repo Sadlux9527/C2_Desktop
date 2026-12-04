@@ -125,6 +125,17 @@ const RULES: Rule[] = [
   [/this invite expired on (\S+) without being used/, (m) => `这个邀请码 ${m[1]} 已过期（生成后 12 小时内要用）。请向管理员要一个新的。`],
 ];
 
+/** Claude Code 的临时性报错，过一会儿再来多半就好。原文见 https://code.claude.com/docs/en/errors 的 Server errors、Usage limits、Network errors。 */
+const TEMPORARY: Rule[] = [
+  [/API Error: (5(?!29)\d\d)\b/, (m) => `Claude 的服务器出错了（${m[1]}），多半是暂时的。`],
+  [/API Error:.*(529|overloaded)|temporarily limiting requests|Request rejected \(429\)/i, () => "Claude 现在太忙（不是你的额度用完），稍等再试。"],
+  [/^(API Error: )?Request timed out|No response from API|Stream idle timeout/, () => "等 Claude 回话超时了。"],
+  [/response above may be incomplete|API Error: (Content block|Stream event)/, () => "回答到一半断了，上面的内容可能不完整。"],
+  [/Unable to connect to API|API Error: Connection error/, () => "连不上 Claude 的服务器，多半是网络暂时中断。"],
+];
+RULES.push(...TEMPORARY);
+export const isTemporary = (msg: string) => TEMPORARY.some(([re]) => re.test(msg));
+
 /** 认得的翻成中文，不认得的原样返回 */
 export function translateServerText(msg: string): string {
   for (const [re, f] of RULES) { const m = msg?.match(re); if (m) return f(m); }

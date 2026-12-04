@@ -20,7 +20,7 @@ export function SidebarRail({
 }) {
   const entries = useUiPrefs((s) => s.sidebarEntries);
   const { unreadCount, awaitingCount, runningCount } = useC2(useShallow((s) => ({
-    unreadCount: Object.keys(s.unreadSessions).length,
+    unreadCount: s.sessions.reduce((n, c) => n + (s.unreadSessions[c.id] && c.id !== s.current ? 1 : 0), 0),
     awaitingCount: Object.keys(s.awaitingSessions).length + (s.consents.length > 0 ? 1 : 0),
     runningCount: s.sessions.reduce((n, c) => n + (c.running ? 1 : 0), 0),
   })));

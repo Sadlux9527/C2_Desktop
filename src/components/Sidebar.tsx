@@ -344,7 +344,7 @@ export function Sidebar({
   const statusOf = (c: Session): ConvStatus => {
     if (awaitingSessions[c.id] || (consents > 0 && c.running && c.id === current)) return "awaiting";
     if (c.running) return "running";
-    if (unreadSessions[c.id]) return "unread";
+    if (unreadSessions[c.id] && c.id !== current) return "unread"; // 正开着的标了未读，离开以后才显示
     return null;
   };
   const mergeStatus = (a: ConvStatus, b: ConvStatus): ConvStatus => {
@@ -358,7 +358,7 @@ export function Sidebar({
       if (runningStyle === "ring") return <span className="run-ring" aria-label="运行中" />;
       return null;
     }
-    if (st === "unread") return <span className="st-dot st-unread" aria-label="有新回复" title="后台对话已完成（未读）" />;
+    if (st === "unread") return <span className="st-dot st-unread" aria-label="未读" title="未读" />;
     return null;
   };
 
@@ -855,6 +855,8 @@ export function Sidebar({
             <PopItem onClick={() => { useC2.getState().openSplit(menu.c.id); closeMenu(); }}>在分屏右侧打开</PopItem>
             {!menu.c.local && <PopItem onClick={() => doRename(menu.c)}>重命名…</PopItem>}
             {!menu.c.local && <PopItem onClick={() => { archive(menu.c.id, !menu.c.archived); closeMenu(); }}>{menu.c.archived ? "移出归档" : "归档"}</PopItem>}
+            <PopItem onClick={() => { useC2.getState().markUnread(menu.c.id); closeMenu(); }}>标为未读</PopItem>
+            <PopItem onClick={() => { void navigator.clipboard.writeText(menu.c.id).catch(() => {}); closeMenu(); }}>复制对话 ID</PopItem>
             <ShareItem c={menu.c} onDone={closeMenu} />
             <MoveItem c={menu.c} onDone={closeMenu} />
             <div className="pop-sep" role="separator" />

@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { transport } from "../bridge";
 import { PANEL_TABS, cloudOn, convCloud, folderOf, useC2, type PanelTab } from "../store";
 import { crawl, forgetFiles, matchFiles } from "../cli";
+import { openDefault } from "../localpath";
 import { AgentIcon, Caret, CheckIcon, ChevronLeftIcon, CloseIcon, DiffIcon, ExternalIcon, FileKindIcon, FilesIcon, FolderOpenIcon, GlobeIcon, InfoIcon, NoteIcon, OutputIcon, PackageIcon, PlusIcon, RefreshIcon, TerminalIcon, type Icon } from "./icons";
 import { CloudChangesTab, CloudFilesTab, CloudOutputTab, useCloudRecords } from "./CloudPanel";
 import {
@@ -350,6 +351,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
           <button type="button" className="p-btn" disabled={fileText?.text == null} onClick={() => setEditing(viewing)}>编辑</button>
           <button type="button" className="p-btn" onClick={() => insertDraft(`@${viewing} `)} title="插入到输入框">@</button>
           <button type="button" className="p-btn" onClick={() => revealInFinder(viewing)} title={`在 ${FILE_MANAGER} 中显示`}>{FILE_MANAGER}</button>
+          <button type="button" className="p-btn" onClick={() => void openDefault(viewing)} title="用系统默认的程序打开">默认程序</button>
           <button type="button" className="p-btn" onClick={() => openInEditor(viewing, 1)}>{EDITOR_NAME[editor] || editor}</button>
         </div>
         {fileText?.loading ? (
@@ -433,6 +435,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
         {ctxMenu && (
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>
             {!ctxMenu.isDir && <PopItem onClick={() => { openInEditor(ctxMenu.rel, 1); setCtxMenu(null); }}>用 {EDITOR_NAME[editor] || editor} 打开</PopItem>}
+            {!ctxMenu.isDir && <PopItem onClick={() => { void openDefault(ctxMenu.rel); setCtxMenu(null); }}>用默认程序打开</PopItem>}
             <PopItem onClick={() => { revealInFinder(ctxMenu.rel); setCtxMenu(null); }}>在 {FILE_MANAGER} 中显示</PopItem>
             <PopItem onClick={() => { navigator.clipboard.writeText(ctxMenu.rel).catch(() => {}); setCtxMenu(null); }}>复制相对路径</PopItem>
             <PopItem onClick={() => { insertDraft(`@${ctxMenu.rel} `); setCtxMenu(null); }}>加到输入框（@路径）</PopItem>

@@ -578,7 +578,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     searchOpen: false,
     searchTab: "all",
     shortcutsOpen: false,
-    unreadSessions: {},
+    unreadSessions: saved.unread ?? {},
     awaitingSessions: {},
     exporting: false,
     ...createCloudFilesSlice(set, get),
@@ -590,6 +590,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         splitTl?.cancelResume(itemId); syncSplit();
       } catch (e: any) { get().localNoteFor(session, `没能取消：${e?.message || e}`, "err"); }
     },
+    markUnread(id) { set((s) => ({ unreadSessions: { ...s.unreadSessions, [id]: true } })); },
     async continueTask(session) {
       const s = get();
       if (session === s.splitSession && session !== s.current) { await s.sendSplit("继续"); return; }
@@ -939,6 +940,9 @@ export const useC2 = create<C2State>((set, get, api) => {
 
   };
 });
+
+// 未读的蓝点重启后还在
+useC2.subscribe((s, was) => { if (s.unreadSessions !== was.unreadSessions) save({ unread: s.unreadSessions }); });
 
 // 订阅和工单：连上服务器、也认出是 Cloud 账号了才问（两件事谁先到都行）；换账号、断线重连后再问一次
 let billed = false;
