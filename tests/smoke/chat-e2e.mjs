@@ -115,6 +115,29 @@ test('回答到一半断网：重连后接着收，不重复也不缺字', async
   assert.equal(s.count('chat_send'), 1, '同一条消息只发一次');
 });
 
+test('消息没送到：连接假死时看得到还在送，重连中写的等连上自动发，都只到一次', async () => {
+  const { s, c, start } = await scene('lost');
+  c.reply = async (v) => { await c.write(v, `收到第 ${s.got.filter((m) => m.t === 'chat_send').length} 条`); c.done(v); };
+  await start(); await send('第一条'); await shows('收到第 1 条');
+  // 对面不读也不回，连接看着还在
+  s.live.pause();
+  await send('假死时发的');
+  await sees(/假死时发的\s+.*(服务器还没回话|连上后自动重发)/, 5000);
+  await shows('收到第 2 条', undefined, 30_000);
+  assert.equal(s.hellos.length, 2, '查出断线后重连了');
+  // 服务器暂时不让登录，核心一直在试
+  s.refuse = () => 'this device already has an active session'; s.kick();
+  await until('掉线', () => js('return app.useC2.getState().status !== "online"'));
+  await send('重连中写的');
+  await sees(/重连中写的\s+.*连上后自动发出/);
+  assert.equal(s.count('chat_send'), 2);
+  s.refuse = () => null;
+  await shows('收到第 3 条', undefined, 30_000);
+  assert.deepEqual(s.got.filter((m) => m.t === 'chat_send').map((m) => m.text), ['第一条', '假死时发的', '重连中写的']);
+  assert.deepEqual((await said()).filter((t) => !t.startsWith('收到')), ['第一条', '假死时发的', '重连中写的']);
+  assert.equal(await js('return document.querySelectorAll(".outbox-row").length'), 0);
+});
+
 test('往上翻三页：滚动位置不跳，顺序正确，切在一轮中间的结果接得上', async () => {
   const { c, start } = await scene('older', { pageSize: 40 }); // 一轮 6 条，每一页都切在一轮中间
   const v = c.add('c-1', '长对话', turns(24));

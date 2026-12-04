@@ -560,8 +560,14 @@ pub async fn resume(state: State<'_, Core>) -> Result<(), ()> {
 
 /// Rust owns the pending send until its protocol acknowledgement, including when
 /// the WebView is between reload and listen(). Nothing is written to storage.
+/// With `hold` a message written while reconnecting is kept too (answers false);
+/// the window sends it on the next online.
 #[tauri::command]
-pub fn core_send_tracked(state: State<Core>, entry: Value) -> Result<(), String> {
+pub fn core_send_tracked(
+    state: State<Core>,
+    entry: Value,
+    hold: Option<bool>,
+) -> Result<bool, String> {
     let msg: c2ly_protocol::ClientMsg =
         serde_json::from_value(entry["msg"].clone()).map_err(|_| "消息格式错误")?;
     let c2ly_protocol::ClientMsg::ChatSend { id: Some(id), .. } = &msg else {
@@ -569,9 +575,12 @@ pub fn core_send_tracked(state: State<Core>, entry: Value) -> Result<(), String>
     };
     let id = id.clone();
     let mut events = state.events.lock().unwrap();
-    c2ly_core::chat::send(msg).map_err(|_| "尚未连接")?;
+    let sent = c2ly_core::chat::send(msg).is_ok();
+    if !sent && !hold.unwrap_or(false) {
+        return Err("尚未连接".into());
+    }
     events.outbox.insert(id, entry);
-    Ok(())
+    Ok(sent)
 }
 #[tauri::command]
 pub fn core_forget_send(state: State<Core>, id: String) {

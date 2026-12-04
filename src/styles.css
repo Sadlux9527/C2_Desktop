@@ -763,6 +763,11 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .shellrun pre { margin: 0; padding: 8px 12px 10px; max-height: 220px; overflow: auto; font: 12.5px/1.55 var(--font-code); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; border-top: 0.5px solid var(--border-1); }
 .shellrun.live pre { animation: text-breathe 1.6s ease-in-out infinite; }
 .shellrun.err summary code { color: var(--bad); }
+.outbox:empty { display: none; }
+.outbox { display: flex; flex-direction: column; gap: 4px; }
+.outbox-row { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 10px; background: var(--surface); font-size: 12.5px; line-height: 1.45; }
+.outbox-text { flex: 1; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outbox-stage { flex: none; color: var(--ink-3); }
 .shellhint { margin: 0 4px; font-size: 12px; color: var(--ink-3); }
 .m.user.rewinding .bubble { box-shadow: 0 0 0 1.5px var(--accent); }
 .composer textarea { width: 100%; border: 0; outline: none; resize: none; background: transparent; font-size: 15px; line-height: 1.5; min-height: 24px; max-height: 260px; padding: 2px 0; }

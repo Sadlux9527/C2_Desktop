@@ -39,7 +39,8 @@ import { PREFS_EVENT, ownsCore, switchTo } from "./core/conn";
 import { parseInvite } from "./core/invite";
 import { PROXY_BAD, onProxyStatus, resetNet, watchNetworkBack } from "./cloud/net";
 import { fetchResets, isResetEvent, onResetEvent, resetResets } from "./cloud/resets";
-import { onAccepted, restoreUnacked, resendUnacked, sendAcked, watchUnacked, type SentFrom } from "./cloud/send";
+import { asDraftImg, useDrafts } from "./drafts";
+import { lostRewinds, onAccepted, onCreated, onHistoryUsers, onIdle, onLanded, onRefused, restoreUnacked, resendUnacked, sendAcked, sendRewind, takeBack, watchUnacked, whereOf, type SentFrom, type Waiting } from "./cloud/send";
 
 let rewindModP: Promise<typeof import("./rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("./rewind"));
@@ -127,7 +128,7 @@ interface S {
   activities: ActivityRecord[];
   panelOpen: boolean; panelTab: PanelTab; panelWidth: number; panelFile: string | null; panelFileLine: number | null;
   unseen: { changes: number; output: number };
-  draftInsert: { text: string; seq: number; /** 没送到的消息还回来：输入框空着才放，否则写成提示 */ lost?: string; /** 在输入框上方说一句，改完或发出就没了 */ note?: string; /** 替换整框草稿（空白页模板） */ replace?: boolean; /** 替换后选中的字符范围（如【…】） */ select?: [number, number] } | null;
+  draftInsert: { text: string; seq: number; /** 没送到的消息还回来，这里写原因（已经说过就空着）：输入框空着才放，否则写成提示 */ lost?: string; images?: { media_type: string; data: string }[]; /** 在输入框上方说一句，改完或发出就没了 */ note?: string; /** 替换整框草稿（空白页模板） */ replace?: boolean; /** 替换后选中的字符范围（如【…】） */ select?: [number, number] } | null;
   /** C2 Cloud 接力：正在哪个对话里写交接摘要（一次一个） */
   handoff: string | null;
   /** 让 Claude 写交接摘要，再带着它开新对话；不给就是当前对话。摘要已经写好的直接带走。 */
@@ -208,6 +209,8 @@ interface S {
   setCrossOpen(mode: "ref" | "send" | null): void;
   fetchSessionDigest(sessionId: string): Promise<string>;
   sendToSession(sessionId: string, text: string): Promise<void>;
+  /** 还没发出去的消息不等了，放回输入框 */
+  takeBackSend(id: string): void;
   openSplit(sessionId?: string): void;
   closeSplit(): void;
   swapSplit(): void;
@@ -495,24 +498,40 @@ export const useC2 = create<S>((set, get) => {
     void loadPrefsFromC2();
   });
 
+  /** 没连上，但正在重连：消息先留着，连上自动发 */
+  const reconnecting = () => ["offline", "connecting", "error"].includes(get().status);
   /** 发消息都走这里。Cloud 的服务器会回确认，没确认的重连后重发；desk 照旧。 */
   const chatSend = (msg: any, typed: string, from: SentFrom) => {
     const s = get();
     if (!cloudOn(s)) return control({ t: "chat_send", ...msg });
-    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.prefs.place, ask: s.prefs.askFirst }, typed, s.prefs.active, from);
+    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.prefs.place, ask: s.prefs.askFirst }, typed, s.prefs.active, from, reconnecting());
   };
   if (isCoreMode) on("core-outbox", (entries: any) => restoreUnacked(entries));
-  watchUnacked((u) => {
-    const s = get(), session: string | null = u.msg.session;
-    if (!session && echoText === u.msg.text) { wantNew = false; echoText = null; pendingSendSnap = null; }
+  /** 没办成的消息把字和图还给人：还停在原处就放回输入框，不然写成提示。why 空着表示原因已经显示过了。 */
+  const giveBack = (u: Waiting, why: string) => {
+    const s = get(), session = whereOf(u);
+    if ((!session || u.rewind) && echoText === u.msg.text) { wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null; }
     if (u.account !== s.prefs.active) return; // 另一个账号写的，不放到这边
     if (u.msg.text === HANDOFF_PROMPT && session === s.handoff) { dropHandoff(); set({ handoff: null }); }
-    const why = "有一条消息几分钟都没送达服务器" + (u.msg.images?.length ? "（图片要重新添加）" : "");
-    if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); splitTl.note(`${why}，请再发一次：\n${u.typed}`, "err"); syncSplit(); return; }
-    if (u.from === "main" && session === s.current && u.typed) { set({ draftInsert: { text: u.typed, seq: ++draftSeq, lost: why } }); return; }
-    if (!session && s.current) { s.localNote(`${why}（新对话），请再发一次：\n${u.typed}`, "err"); return; }
-    s.localNoteFor(session, `${why}，请再发一次：\n${u.typed}`, "err");
-  });
+    const images: { media_type: string; data: string }[] = u.msg.images || [];
+    const line = `${why || "有一条消息没有发出"}${images.length ? "（图片要重新添加）" : ""}，请再发一次：\n${u.typed}`;
+    if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); splitTl.note(line, "err"); syncSplit(); return; }
+    if (u.from === "main" && session === s.current && (u.typed || images.length)) {
+      // 重来的字由 rewind 那一路放进输入框
+      if (u.rewind && !s.rewind) {
+        set({ rewind: { ...u.rewind, text: u.typed, seq: ++rewindSeq } });
+        useDrafts.getState().setImgs(`${u.account}::${session}`, images.map(asDraftImg));
+        if (why) s.localNote(`${why}，文字已放回输入框。`, "err");
+        return;
+      }
+      set({ draftInsert: { text: u.typed, images, seq: ++draftSeq, lost: why } });
+      return;
+    }
+    if (!session && s.current) { s.localNote(`新对话：${line}`, "err"); return; }
+    s.localNoteFor(session, line, "err");
+  };
+  const REWIND_LOST = "「从这里重来」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）";
+  watchUnacked((u) => giveBack(u, u.rewind ? REWIND_LOST : "有一条消息几分钟都没送达服务器"));
 
   // ---- C2 Cloud：保存在这台电脑上的对话 ----
   // 列表合在 sessions 里（local: true）；历史、导出、摘要都读本机文件，再照服务器的格式交给 onChat，后面的路一样。
@@ -645,6 +664,7 @@ export const useC2 = create<S>((set, get) => {
     setOnline(next === "online");
     if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
+    if (prev === "online" && next !== "online") for (const u of lostRewinds()) giveBack(u, REWIND_LOST);
     if (next === "online" && prev !== "online") resendUnacked(isCoreMode ? readParentPrefs()?.active : get().prefs.active);
     // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
@@ -751,7 +771,7 @@ export const useC2 = create<S>((set, get) => {
       return;
     }
     if (v.t === "history") {
-      if (!v.before) onHandoffHistory(v.session, v.events || []);
+      if (!v.before) { onHandoffHistory(v.session, v.events || []); onHistoryUsers(v.session, v.events || []); }
       if (peekJob && v.session === peekJob.session) {
         peekJob.events = (v.events || []).concat(peekJob.events);
         if (v.more && v.events?.length && peekJob.events.length < 160) return;
@@ -834,6 +854,8 @@ export const useC2 = create<S>((set, get) => {
     if (isTermEvent(kind)) { onTermEvent(kind, String(v.text || "")); return; }
     if (isShellEvent(kind)) { onShellDone(String(v.text || "")); return; }
     if (v.session) onHandoffEvent(v.session, kind, String(v.text ?? ""));
+    if (kind === "user") onLanded(v.session, String(v.text ?? ""));
+    if (kind === "status" && v.text === "idle") onIdle(v.session);
     if (kind === "error" && exportJob && v.session === exportJob.session) {
       exportJob = null; set({ exporting: false }); get().localNote(`导出失败：${v.text}`, "err"); return;
     }
@@ -841,6 +863,8 @@ export const useC2 = create<S>((set, get) => {
       fullExportJob = null; set({ exporting: false }); get().localNote(`导出失败：${v.text}`, "err"); return;
     }
     if (kind === "created") {
+      const opened = onCreated();
+      if (wantNew && opened) echoText = opened.msg.text; // 断线时连着写了几条新对话：对上是哪一条
       if (wantNew || !s.current) {
         const sentHere = wantNew;
         wantNew = false;
@@ -920,9 +944,15 @@ export const useC2 = create<S>((set, get) => {
       const r = onSettingsError(String(v.text ?? ""), s.accountInfo, s.settingsTab === "cloud" || s.settingsTab === "plugins");
       if (r.clearLink && s.accountInfo) set({ accountInfo: { ...s.accountInfo, login_url: null } });
       if (!r.handled) set({ error: serverText(String(v.text ?? "")) });
+      const back = !r.handled && onRefused("", String(v.text ?? ""));
+      if (back) giveBack(back, "");
       // 服务器拒绝了保存：不会再有 settings / instructions 回包，把控件放开（原版 app.js:3134）
       if (s.ccSaving || s.instSaving) set({ ccSaving: false, instSaving: false });
       return;
+    }
+    if (kind === "error") {
+      const back = onRefused(v.session, String(v.text ?? ""));
+      if (back) queueMicrotask(() => giveBack(back, "")); // 先让下面把原因写进对话
     }
     if (v.session === s.splitSession && splitTl) {
       if (kind === "delta" || kind === "thinking_delta") {
@@ -1335,7 +1365,7 @@ export const useC2 = create<S>((set, get) => {
         if (rw) {
           rewinding = true;
           set((st) => ({ planBy: { ...st.planBy, "": !!st.planBy[cur || ""] } })); // 新对话沿用计划模式
-          await control({ t: "chat_rewind", session: rw.session, at: rw.at || undefined, text, model: s.model || null, effort: s.effort || null, images, plan: !!s.planBy[cur || ""] });
+          await sendRewind({ t: "chat_rewind", session: rw.session, at: rw.at || undefined, text, model: s.model || null, effort: s.effort || null, images, plan: !!s.planBy[cur || ""] }, typed, s.prefs.active, rw);
           set({ rewind: null });
         } else {
           await chatSend({ session: cur, text, model: s.model || null, effort: s.effort || null, images,
@@ -1532,8 +1562,9 @@ export const useC2 = create<S>((set, get) => {
       if (going) return going;
       const job = (async () => {
         const fail = (why: string) => { get().localNoteFor(id, `没能送回云端，对话仍在这台电脑上：${why}`, "err"); return false; };
+        // 后台在搬别的对话：排在它后面，不叫人再发一次
+        while (get().convMove) await new Promise<void>((ok) => { const off = useC2.subscribe((st) => { if (!st.convMove) { off(); ok(); } }); });
         if (!isOnline()) return fail("没有连上服务器");
-        if (get().convMove) return fail("正在搬另一个对话，等它搬完再试");
         set({ convMove: { id, to: "back" } });
         try { await sendBack(account(), id, (done, size) => set({ convMove: { id, to: "back", done, size } })); } catch (e: any) { return fail(e?.message || String(e)); } finally { set({ convMove: null }); }
         localList = localList.filter((c) => c.id !== id);
@@ -1802,6 +1833,12 @@ export const useC2 = create<S>((set, get) => {
       await chatSend({ session: sessionId, text: t, model: s.model || null, effort: s.effort || null, images: [], plan: false }, t, "other");
       const target = s.sessions.find((c) => c.id === sessionId)?.title || sessionId;
       get().localNote(`已向对话「${target}」发送消息`);
+    },
+    takeBackSend(id) {
+      const u = takeBack(id);
+      if (!u) return;
+      if (!u.msg.session && echoText === u.msg.text) { wantNew = false; echoText = null; pendingSendSnap = null; }
+      set({ draftInsert: { text: u.typed, images: u.msg.images, seq: ++draftSeq } });
     },
     openSplit(sessionId) {
       const st = get();

@@ -7,6 +7,7 @@ import { useC2 } from "../store";
 import { useUiPrefs } from "../ui-prefs";
 import { draftBucketOf, useDrafts } from "../drafts";
 import { codeWrap, md } from "../markdown";
+import { Outbox } from "./Outbox";
 import { Steps } from "./Steps";
 import { Sweep } from "./Motion";
 import { CardView } from "./Cards";
@@ -186,6 +187,7 @@ export function SplitPane() {
       </div>
 
       <div className="split-dock">
+        <Outbox session={s.id} />
         <div className={"composer inline no-mascot" + (!text.trim() ? " draft-empty" : "")}>
           <div className="input-box">
             <textarea

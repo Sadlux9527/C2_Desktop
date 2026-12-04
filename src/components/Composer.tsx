@@ -8,11 +8,12 @@ import { CODE_REVIEW_PROMPT } from "../devflow";
 import { clearGoal, fmtSince, runGoal, useGoal } from "../goal";
 import { cloudOn, convCloud, folderOf, useC2 } from "../store";
 import { useUiPrefs } from "../ui-prefs";
-import { draftBucketOf, useDrafts, type DraftImg } from "../drafts";
+import { asDraftImg, draftBucketOf, useDrafts, type DraftImg } from "../drafts";
 import { addUpload, dropUpload, retryUpload, scopeUploads, uploadsState, useUploads, type Upload } from "../cloud/upload";
 import { FILES_MARK, sz } from "../cloud/steps";
 import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
 import { Mascot, useAttentionPrefs } from "./Mascot";
+import { Outbox } from "./Outbox";
 import { ask } from "./ui";
 import { armFlight, disarmFlight } from "../send-flight";
 import { attachCaret } from "../caret";
@@ -174,9 +175,12 @@ export function Composer({ home }: { home?: boolean }) {
   // C2 Cloud：云端对话的文件先传到容器，消息里写它在哪；传完才发
   const cloudAcct = useC2(cloudOn);
   const cloudConv = useC2(convCloud);
+  // 这个对话存在本机，要先送回云端，可后台正在搬别的
+  const queuedMove = useC2((st) => !!st.convMove && st.convMove.id !== st.current && !!st.sessions.find((c) => c.id === st.current)?.local);
   const ups = useUploads(useShallow((st) => scopeUploads(st.list, draftScope)));
   const upState = uploadsState(ups);
-  const holdFor = useRef<string | null>(null); // 点了发送但文件还没传完：传完自动发
+  const reading = atts.some((a) => a.status === "reading");
+  const holdFor = useRef<string | null>(null); // 点了发送但文件还没传完、附件还没提取完：好了自动发
   // 项目卡片：新对话带上约定和决定，打字时检索固定资料（阶段 3）
   const pc = useProjectCards(s.where, !s.current && !s.rewind, text);
   const projBlocks = pc.cards.map((c) => ({ text: c.raw }));
@@ -186,6 +190,7 @@ export function Composer({ home }: { home?: boolean }) {
   const [rwInterrupted, setRwInterrupted] = useState<RestoreJournal | null>(null);
   const [rwBusy, setRwBusy] = useState(false);
   // 发出去到清空之间：草稿已经交给飞行替身，输入框里那份字先藏起来
+  // 准备得久（存快照、送回云端）就放出来，不然像是字没了
   const [launching, setLaunching] = useState(false);
   const [pop, setPop] = useState<Pop | null>(null);
   const [restoreFiles, setRestoreFiles] = useState(false);
@@ -258,15 +263,17 @@ export function Composer({ home }: { home?: boolean }) {
   // 从右侧文件面板点「加到输入框（@路径）」时插入到光标处
   useEffect(() => {
     if (!s.draftInsert) return;
-    const { text: ins, lost, note, replace, select } = s.draftInsert;
+    const { text: ins, images, lost, note, replace, select } = s.draftInsert;
     useC2.setState({ draftInsert: null }); // 用过就清：之后新挂上的输入框不会再放一遍
     if (note) setTip({ scope: draftScope, text: note });
-    if (lost) {
+    if (lost !== undefined) {
       const busy = !!text.trim();
-      if (!busy) put(ins);
-      localNote(busy ? `${lost}，请再发一次：\n${ins}` : `${lost}，文字已放回输入框，请再发一次。`, "err");
+      if (!busy) { put(ins); if (images?.length) setImgs(images.map(asDraftImg)); }
+      if (busy) localNote(`${lost || "有一条消息没有发出"}，请再发一次：\n${ins}`, "err");
+      else if (lost) localNote(`${lost}，文字已放回输入框，请再发一次。`, "err");
       return;
     }
+    if (images?.length) setImgs((a) => [...a, ...images.map(asDraftImg)].slice(0, IMAGE_LIMIT));
     const el = ta.current;
     if (replace) {
       put(ins, select ?? ins.length);
@@ -429,7 +436,8 @@ export function Composer({ home }: { home?: boolean }) {
   const go = async () => {
     const sentRaw = text;
     const t = sentRaw.trim();
-    if ((!t && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready") return;
+    if ((!t && !imgs.length && !hasAtt && !ups.length) || sending) return;
+    if (s.conn !== "ready") { localNote("还没连上 C2，这条没有发。连上后再按一次发送。", "warn"); return; }
     setPop(null);
     if (ups.length && holdForUploads()) return;
     if (hasAtt) { await goWithFiles(t, sentRaw); return; }
@@ -500,7 +508,7 @@ export function Composer({ home }: { home?: boolean }) {
         curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
         return;
       }
-      if (!sentImgs.length && useUiPrefs.getState().messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".composer.hero-card") ?? ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); }
+      if (!sentImgs.length && useUiPrefs.getState().messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".composer.hero-card") ?? ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); setTimeout(() => setLaunching(false), 600); }
       if (projBlocks.length) {
         const full = joinMessage(out, projBlocks);
         if (full.length > SEND_LIMIT) { localNote(`加上项目卡片一共 ${fmtChars(full.length)}，超过一次 10 万字的上限。去掉几张卡片再发。`); disarmFlight(); return; }
@@ -597,7 +605,7 @@ export function Composer({ home }: { home?: boolean }) {
     const sentCarried = carried;
     const sentPicked = picked;
     const sentUpIds = ups.map((u) => u.id);
-    if (sentAtts.some((a) => a.status === "reading")) { localNote("还有附件在提取，等卡片显示完成再发。"); return; }
+    if (sentAtts.some((a) => a.status === "reading")) { holdFor.current = draftScope; localNote("附件还在提取，提取完会自动发送。"); return; }
     if (sentAtts.some((a) => a.ocrBusy)) { localNote("还在识别扫描件的文字，等识别完或点「停止」再发。"); return; }
     const built = sentAtts.map((a) => ({ a, b: buildBlock(a) }));
     const empty = built.filter((x) => !x.b.text);
@@ -663,13 +671,13 @@ export function Composer({ home }: { home?: boolean }) {
 
   // 等文件的那次发送：文件都到了就发；有没传上去的就不发，说怎么办（照原版 uploadsSettled）
   useEffect(() => {
-    if (!holdFor.current || upState === "busy") return;
+    if (!holdFor.current || upState === "busy" || reading) return;
     const mine = holdFor.current === draftScope;
     holdFor.current = null;
     if (!mine) return;
     if (upState === "error") { localNote(UP_HELD, "err"); return; }
     void go();
-  }, [upState, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [upState, reading, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -688,8 +696,10 @@ export function Composer({ home }: { home?: boolean }) {
         setPop({ ...pop, idx: (pop.idx + (e.key === "ArrowDown" ? 1 : n - 1)) % n }); return;
       }
       if (e.key === "Escape") { e.preventDefault(); if (pop.kind === "hist") put(histBefore.current); setPop(null); return; }
-      if (e.key === "Enter" && !e.shiftKey && pop.kind === "slash" && pop.items.some((it) => it.n.toLowerCase() === pop.word.toLowerCase())) {
-        // 命令已经打全了：Enter 直接发，不再补一遍
+      if (e.key === "Enter" && !e.shiftKey && (pop.items[pop.idx]?.v === null
+        || (pop.kind === "slash" && pop.items.some((it) => it.n.toLowerCase() === pop.word.toLowerCase()))
+        || (pop.kind === "at" && pop.idx === 0 && pop.items.some((it) => it.d === pop.word.slice(1))))) {
+        // 没有匹配的，或者命令、路径已经打全了：Enter 直接发，不再补一遍
         setPop(null);
       } else if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pick(pop.idx); return; }
     }
@@ -738,6 +748,7 @@ export function Composer({ home }: { home?: boolean }) {
           {s.shell.some((r) => !r.running && !r.never) && <p className="shellhint">命令和输出会附在你的下一条消息里，一起交给 Claude。</p>}
         </div>
       )}
+      <Outbox session={s.current} />
       <div className={"composer" + (home ? " hero-card" : " inline") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasAtt ? " has-imgs" : "") + (!text.trim() && !imgs.length && !hasAtt ? " draft-empty" : "") + (launching ? " launching" : "")}
         onDragOver={(e) => { e.preventDefault(); setDrop(true); }} onDragLeave={() => setDrop(false)}
         onDrop={(e) => { e.preventDefault(); setDrop(false); [...e.dataTransfer.files].forEach(addFile); }}>
@@ -911,7 +922,7 @@ export function Composer({ home }: { home?: boolean }) {
           <input ref={fileInput} type="file" accept={cloudConv ? undefined : ["image/png", "image/jpeg", "image/gif", "image/webp", ...ACCEPT_EXTS.map((e) => "." + e)].join(",")} multiple hidden
             onChange={(e) => { [...(e.target.files || [])].forEach(addFile); e.target.value = ""; }} />
         </div>
-        <div className="composer-send-status" role="status">{sending ? "正在准备发送…" : ""}</div>
+        <div className="composer-send-status" role="status">{!sending ? "" : queuedMove ? "正在搬另一个对话，搬完就发这条…" : "正在准备发送…"}</div>
         <div className={"bar" + (home ? "" : " inline-bar")}>
           <div className="bar-left">
             {/* DSH 的顺序：权限在前，+ 在后 */}
