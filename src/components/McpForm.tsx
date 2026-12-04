@@ -44,7 +44,6 @@ export function McpForm({ old, onDone }: { old?: McpServerCfg; onDone: (message?
     const same = useC2.getState().prefs.mcp.find((m) => sameMcp(m.name, n) && m.name !== old?.name);
     if (same) return { at: "name", text: `已经有一个「${same.name}」，换个名称。` };
     if (!r) return { at: "run", text: "请填写启动命令或本机网址。" };
-    if (/^https?:\/\//i.test(r) && !mcpUrlOk(r)) return { at: "run", text: `这里只能直接连本机的 http 地址。远程服务器可以填这条命令来接：npx -y mcp-remote ${r}` };
     const e = parseEnv(env);
     if (e.bad !== undefined) return { at: "env", text: `环境变量这一行看不懂：${e.bad}。每行写一个 KEY=VALUE。` };
     return null;
@@ -57,15 +56,18 @@ export function McpForm({ old, onDone }: { old?: McpServerCfg; onDone: (message?
     setErr(bad);
     if (bad) { form.current?.querySelector<HTMLElement>(`[name="${bad.at}"]`)?.focus(); return; }
     const n = name.trim(), r = run.trim(), vars = parseEnv(env).env;
+    // 内核只直连本机 http；远程地址交给 mcp-remote 转一道。双引号在 sh 和 cmd 里都能把 & ? 包住
+    const remote = /^https?:\/\//i.test(r) && !mcpUrlOk(r);
+    const command = remote ? `npx -y mcp-remote "${r.replace(/"/g, "%22")}"` : r;
     const { command: _c, url: _u, env: _e, ...rest } = old || { name: n };
     setBusy(true);
     const res = await useC2.getState().addMcpServer({
       ...rest, name: n,
-      ...(mcpUrlOk(r) ? { url: r } : { command: r }),
+      ...(mcpUrlOk(r) ? { url: r } : { command }),
       ...(Object.keys(vars).length ? { env: vars } : {}),
     }, old?.name);
     setBusy(false);
-    if (res.ok) onDone(res.message);
+    if (res.ok) onDone(remote ? `${res.message}。远程服务器通过 mcp-remote 接入，需要本机有 Node。` : res.message);
     else setErr({ text: res.message });
   };
 
@@ -84,7 +86,7 @@ export function McpForm({ old, onDone }: { old?: McpServerCfg; onDone: (message?
       <input {...props("name")} className="set-input" required placeholder="playwright" value={name} onChange={edit(setName)} />
       <label htmlFor="mcp-f-run">启动命令或本机网址</label>
       <input {...props("run", "mcp-f-run-d")} className="set-input code" required placeholder="npx -y @playwright/mcp@latest" value={run} onChange={edit(setRun)} />
-      <span className="set-d" id="mcp-f-run-d">命令和在终端里敲的一样，参数写在后面。已经在跑的服务填 http://localhost 开头的地址。</span>
+      <span className="set-d" id="mcp-f-run-d">命令和在终端里敲的一样，参数写在后面。已经在跑的服务填 http://localhost 开头的地址；远程的 https 地址会自动改用 mcp-remote 接入。</span>
       <label htmlFor="mcp-f-env">环境变量（可不填）</label>
       <textarea {...props("env", "mcp-f-env-d")} className="set-textarea" rows={3} placeholder="API_KEY=xxxx" value={env} onChange={edit(setEnv)} />
       <span className="set-d" id="mcp-f-env-d">每行一个。存在这台电脑上，只有你的系统账户能读。</span>
