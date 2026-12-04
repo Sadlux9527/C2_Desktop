@@ -8,6 +8,8 @@ export interface DraftImg {
   media_type: string;
   data: string;
   url: string;
+  /** 太大，缩小过才附上的 */
+  small?: boolean;
 }
 
 /** 发出去的图变回输入框里的缩略图 */

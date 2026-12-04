@@ -786,6 +786,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
 .thumb { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 0.5px var(--border-2); }
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.thumb-small { position: absolute; inset: auto 0 0; padding: 1px 0; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 10px; text-align: center; }
 .thumb button { display: grid; place-items: center; position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 12px; line-height: 18px; }
 
 /* 文件附件卡（计划 1a）：和图片缩略图同高、同圆角、同一圈细边，并排在输入框上方；

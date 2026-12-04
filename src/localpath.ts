@@ -3,6 +3,7 @@
 // 识别出来的路径渲染成 <a class="local-link" data-path data-line>，不放 href，DOMPurify 和「链接在浏览器里开」都不碰它；
 // 本机图片渲染成 <span class="local-img" data-path> 占位，渲染完由 hydrateLocalImages 用 fs.read 读字节填 blob URL。
 import * as native from "./native";
+import { IMAGE_MIME } from "./attach/image";
 import { esc } from "./highlight";
 import { FILE_MANAGER, IS_WIN, baseName, extOf, isAbs, relTo, trimSlash } from "./paths";
 import { folderOf, useC2 } from "./store";
@@ -29,10 +30,6 @@ const FILE_EXTS = new Set((
 // 没有斜杠的单个文件名，排除容易和代码撞的扩展名（console.log、obj.map…）
 const AMBIGUOUS_BARE = new Set(["m", "h", "c", "app", "key", "env", "lock", "command", "pages", "numbers", "cmd"]);
 export const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic", "bmp", "ico", "tif", "tiff"]);
-const MIME: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-  avif: "image/avif", heic: "image/heic", bmp: "image/bmp", ico: "image/x-icon", tif: "image/tiff", tiff: "image/tiff",
-};
 // 在右侧文件窗格能看的（文本）；图片、PDF、Office 之类交给默认程序
 const BINARY_EXTS = new Set([...IMAGE_EXTS, "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "epub",
   "mp3", "mp4", "mov", "wav", "m4a", "zip", "gz", "tar", "dmg", "pkg", "app", "exe", "msi"]);
@@ -230,7 +227,7 @@ async function loadImage(key: string): Promise<ImgState> {
   const ext = extOf(key);
   if (!IMAGE_EXTS.has(ext)) return { kind: "card", reason: "type", size: st.size, checkedAt: now };
   const bytes = await native.readFile(key, READ_CAP);
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[ext] || "application/octet-stream" }));
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: IMAGE_MIME[ext] || "application/octet-stream" }));
   return { kind: "img", url, mtimeMs: st.mtimeMs ?? 0, size: st.size ?? bytes.length, checkedAt: now };
 }
 

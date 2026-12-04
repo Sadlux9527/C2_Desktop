@@ -80,7 +80,7 @@ fn ops() -> Vec<&'static str> {
     let mut v = vec![
         "hello", "fs.stat", "fs.read", "fs.write", "fs.list", "fs.remove", "fs.saveAs", "dlg.open",
         "fs.usage", "fs.large", "fs.pruneDirs", "fs.copyFiles",
-        "ws.classify", "ws.open", "ws.reveal", "proc.run", "ocr.image",
+        "ws.classify", "ws.open", "ws.reveal", "proc.run", "ocr.image", "clip.files",
         "pty.open", "pty.write", "pty.resize", "pty.kill", "pty.attach", "pty.list",
         "win.open", "win.hello", "win.post", "win.close", "win.drag", "win.zoom",
     ];
@@ -138,6 +138,7 @@ fn blocking(app: &AppHandle, op: &str, a: &Value) -> R {
         "ws.classify" | "ws.open" | "ws.reveal" => fs::ws(app, op, a),
         "proc.run" => proc::run(a),
         "ocr.image" => ocr::handle(a),
+        "clip.files" => fs::clip_files(),
         _ => Err(format!("unknown op {op}")),
     }
 }

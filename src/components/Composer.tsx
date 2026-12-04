@@ -22,7 +22,8 @@ import { contextScale } from "../ctx-stats";
 import { ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
 import * as native from "../native";
 import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, parseSpec, renderPages, slideImages, unsupportedHint, type Att } from "../attach/extract";
-import { atPath, baseName, keys } from "../paths";
+import { IMAGE_BYTES, IMAGE_MIME, IMAGE_TYPES, shrinkToSend } from "../attach/image";
+import { atPath, baseName, extOf, keys } from "../paths";
 import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
 import { AttachCard, PickedCard, SentAttachments, fmtChars, pptxImageCount, stopOcr } from "./Attach";
 import { useProjectCards } from "../project/cards";
@@ -41,7 +42,6 @@ const imagesWanted = (x: Att) => {
 };
 const dropData = (id: string) => { books.delete(id); decks.delete(id); };
 
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const base = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 const HIST_KEY = "c2-refresh-history";
 const HIST_MAX = 300;
@@ -340,12 +340,16 @@ export function Composer({ home }: { home?: boolean }) {
     } catch {
       // 云端对话：读不了的图片（太大）当文件传上去
       if (convCloud(useC2.getState())) { void addUpload(scope, { path: filePath }); return; }
-      addRef(filePath, scope); // 太大，或者读不了
+      try { await addBigImage(await native.readFile(filePath), IMAGE_MIME[extOf(filePath)], scope); }
+      catch { addRef(filePath, scope); } // 缩不了，或者读不了
     }
   };
+  const addBigImage = async (bytes: Uint8Array, mime: string, scope: string) => {
+    const img = { ...asDraftImg(await shrinkToSend(bytes, mime)), small: true };
+    setImgsFor(scope, (arr) => (arr.length >= IMAGE_LIMIT ? arr : [...arr, img]));
+  };
   /** 拖进来或「+」选的本机路径：图片照旧做缩略图，文档和表格做成附件卡，其余写成 @路径。 */
-  const addPaths = async (paths: string[]) => {
-    const scope = draftScopeRef.current;
+  const addPaths = async (paths: string[], scope = draftScopeRef.current) => {
     const cloud = convCloud(useC2.getState());
     for (const p of paths) {
       const name = baseName(p), k = kindOf(name);
@@ -373,20 +377,55 @@ export function Composer({ home }: { home?: boolean }) {
     }
   };
 
-  const addFile = (f: File) => {
-    const scope = draftScopeRef.current;
+  const addFile = (f: File, scope = draftScopeRef.current) => {
     const k = kindOf(f.name);
     if (convCloud(useC2.getState())) {
-      const img = IMAGE_TYPES.includes(f.type) && f.size <= 5 * 1024 * 1024 && (useDrafts.getState().buckets[scope]?.imgs.length ?? 0) < IMAGE_LIMIT;
+      const img = IMAGE_TYPES.includes(f.type) && f.size <= IMAGE_BYTES && (useDrafts.getState().buckets[scope]?.imgs.length ?? 0) < IMAGE_LIMIT;
       if (!img) { void addUpload(scope, { file: f }); return; }
     }
     if (k && k !== "image") { startAtt({ id: newId(), name: f.name, kind: k, size: f.size, status: "reading", notes: [] }, { file: f }, scope); return; }
     if (!k && !IMAGE_TYPES.includes(f.type)) { localNote(unsupportedHint(f.name)); return; }
-    if (!IMAGE_TYPES.includes(f.type) || f.size > 5 * 1024 * 1024) return;
+    if (!IMAGE_TYPES.includes(f.type)) return;
+    if ((useDrafts.getState().buckets[scope]?.imgs.length ?? 0) >= IMAGE_LIMIT) { localNote(`一条消息最多带 ${IMAGE_LIMIT} 张图，${f.name} 没有附上。`, "warn"); return; }
+    if (f.size > IMAGE_BYTES) {
+      f.arrayBuffer().then((b) => addBigImage(new Uint8Array(b), f.type, scope))
+        .catch(() => localNote(`${f.name}：超过 ${IMAGE_BYTES >> 20} MB，又没能缩小，没有附上。`, "warn"));
+      return;
+    }
     const r = new FileReader();
-    r.onload = () => { const url = String(r.result); setImgsFor(scope, (a) => (a.length >= 6 ? a : [...a, { media_type: f.type, data: url.slice(url.indexOf(",") + 1), url }])); };
+    r.onload = () => { const url = String(r.result); setImgsFor(scope, (a) => (a.length >= IMAGE_LIMIT ? a : [...a, { media_type: f.type, data: url.slice(url.indexOf(",") + 1), url }])); };
     r.readAsDataURL(f);
   };
+  /** 粘贴事件里带的文件。访达里复制的找回原路径，和拖进来一样处理；截图这类没有路径的直接读内容。处理了返回 true。 */
+  const pasteFiles = (e: Pick<ClipboardEvent, "clipboardData" | "preventDefault">): boolean => {
+    const files = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter((f): f is File => !!f);
+    if (!files.length) return false;
+    e.preventDefault();
+    const scope = draftScopeRef.current;
+    void (async () => {
+      const copied = await native.call<{ files: { path: string; dir: boolean; size: number }[] }>("clip.files").then((r) => r.files ?? []).catch(() => []);
+      const paths: string[] = [], rest: File[] = [];
+      for (const f of files) {
+        // 访达给的名字可能是拆开的重音字符（NFD）
+        const i = copied.findIndex((c) => baseName(c.path).normalize() === f.name.normalize() && (c.dir || c.size === f.size));
+        if (i < 0) rest.push(f); else paths.push(...copied.splice(i, 1).map((c) => c.path));
+      }
+      rest.forEach((f) => addFile(f, scope));
+      await addPaths(paths, scope);
+    })();
+    return true;
+  };
+  // 没点输入框也能粘贴图片和文件。光标在别的输入框、终端里，或者开着弹窗时不管
+  useEffect(() => {
+    const ours = (e: Event) => !e.defaultPrevented && e.target instanceof Element
+      && !e.target.closest("input, textarea, select, [contenteditable], .xterm") && !document.querySelector('dialog[open], [aria-modal="true"]');
+    // 不拦 beforepaste 的话，焦点不在输入框里时 WebKit 的「粘贴」菜单是灰的
+    const before = (e: Event) => { if (ours(e)) e.preventDefault(); };
+    const paste = (e: ClipboardEvent) => { if (ours(e) && pasteFiles(e)) ta.current?.focus(); };
+    document.addEventListener("beforepaste", before);
+    document.addEventListener("paste", paste);
+    return () => { document.removeEventListener("beforepaste", before); document.removeEventListener("paste", paste); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remember = (t: string) => {
     if (!t) return;
@@ -787,7 +826,7 @@ export function Composer({ home }: { home?: boolean }) {
       )}
       <div className={"composer inline" + (home ? " is-home" : "") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasAtt ? " has-imgs" : "") + (!text.trim() && !imgs.length && !hasAtt ? " draft-empty" : "") + (launching ? " launching" : "")}
         onDragOver={(e) => { e.preventDefault(); setDrop(true); }} onDragLeave={() => setDrop(false)}
-        onDrop={(e) => { e.preventDefault(); setDrop(false); [...e.dataTransfer.files].forEach(addFile); }}>
+        onDrop={(e) => { e.preventDefault(); setDrop(false); [...e.dataTransfer.files].forEach((f) => addFile(f)); }}>
         <Mascot />
         {s.rewind && (() => {
           const rwChanges = changesSince(s.rewind.session, s.rewind.atMs);
@@ -883,7 +922,7 @@ export function Composer({ home }: { home?: boolean }) {
               {picked.map((p) => (
                 <PickedCard key={p.id} p={p} update={(patch) => updatePickedCard(p.id, patch, pickScope)} onRemove={() => removePickedCard(p.id, pickScope)} />
               ))}
-              {imgs.map((a, i) => <div key={i} className="thumb"><img src={a.url} alt="" /><button type="button" aria-label="去掉这张图" onClick={() => setImgs(imgs.filter((_, j) => j !== i))}><CloseIcon size={12} /></button></div>)}
+              {imgs.map((a, i) => <div key={i} className="thumb"><img src={a.url} alt="" />{a.small && <span className="thumb-small" title={`原图超过 ${IMAGE_BYTES >> 20} MB，缩小后附上（动图只留第一帧）`}>已缩小</span>}<button type="button" aria-label="去掉这张图" onClick={() => setImgs(imgs.filter((_, j) => j !== i))}><CloseIcon size={12} /></button></div>)}
             </div>
           )}
           {pop && (
@@ -928,7 +967,7 @@ export function Composer({ home }: { home?: boolean }) {
               }}
               onKeyDown={onKey}
               onBlur={() => setTimeout(() => setPop(null), 150)}
-              onPaste={(e) => { const fs = [...e.clipboardData.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean) as File[]; if (fs.length) { e.preventDefault(); fs.forEach(addFile); } }} />
+              onPaste={pasteFiles} />
             <div className="inline-actions">
               {s.running && !bang && (
                 <button type="button" className="inline-stop" onClick={stop} title="停止（Esc）" aria-label="停止" />
@@ -952,7 +991,7 @@ export function Composer({ home }: { home?: boolean }) {
             </div>
           </div>
           <input ref={fileInput} type="file" accept={cloudConv ? undefined : ["image/png", "image/jpeg", "image/gif", "image/webp", ...ACCEPT_EXTS.map((e) => "." + e)].join(",")} multiple hidden
-            onChange={(e) => { [...(e.target.files || [])].forEach(addFile); e.target.value = ""; }} />
+            onChange={(e) => { [...(e.target.files || [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
         </div>
         <div className="composer-send-status" role="status">{!sending ? "" : queuedMove ? "正在搬另一个对话，搬完就发这条…" : "正在准备发送…"}</div>
         <div className="bar inline-bar">

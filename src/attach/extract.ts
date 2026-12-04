@@ -1,6 +1,7 @@
 // 附件提取：按类型分派。PDF 走原生通道 doc.pdf / doc.ocr / doc.render；DOCX、XLSX、CSV 用 fs.read 读字节，
 // 交给懒加载的 office.ts（mammoth、SheetJS）；PPTX 也在 office.ts 里解；TXT、MD 直接解码。图片不在这里，照旧走 read_attachment。
 import * as native from "../native";
+import { IMAGE_MIME, shrink } from "./image";
 import type { BookResult, DocSection, PptxResult, SheetInfo, Slide } from "./office";
 
 export type AttachKind = "pdf" | "docx" | "pptx" | "sheet" | "csv" | "text";
@@ -260,14 +261,8 @@ export async function ocrPages(a: Att, pages: number[], onPage: (p: PdfPage) => 
 
 // ---- PPTX 里的图片 ----
 
-const IMG_MIME: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-  bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff",
-};
-/** 长边上限：再大 Claude 那边也会缩，先缩省流量。 */
-const IMG_MAX_SIDE = 1568;
-/** 小于这个边长的多半是图标、logo，不算。 */
-const IMG_MIN_SIDE = 48;
+/** 小于 48 像素的多半是图标、logo，不算。 */
+const SLIDE_IMAGE = { maxSide: 1568, maxBytes: 1_500_000, quality: 0.85, minSide: 48 };
 
 /** 选中页里的图片（去重、跳过小图标和 EMF/WMF 这类矢量图），按页顺序，最多 limit 张。 */
 export async function slideImages(a: Att, limit: number): Promise<{ images: { media_type: string; data: string }[]; skipped: number }> {
@@ -281,37 +276,17 @@ export async function slideImages(a: Att, limit: number): Promise<{ images: { me
     for (const img of a.slides[n - 1]?.images ?? []) {
       if (seen.has(img.path)) continue;
       seen.add(img.path);
-      const mime = IMG_MIME[img.ext];
+      const mime = IMAGE_MIME[img.ext];
       const bytes = files.get(img.path);
       if (!mime || !bytes) { skipped++; continue; }
       if (images.length >= limit) { skipped++; continue; }
       try {
-        const out = await shrink(bytes, mime);
+        const out = await shrink(bytes, mime, SLIDE_IMAGE);
         if (out) images.push(out); else skipped++;
       } catch { skipped++; }
     }
   }
   return { images, skipped };
-}
-
-async function shrink(bytes: Uint8Array, mime: string): Promise<{ media_type: string; data: string } | null> {
-  const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
-  try {
-    const { width: w, height: h } = bmp;
-    if (Math.max(w, h) < IMG_MIN_SIDE) return null;
-    const direct = ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime);
-    if (direct && Math.max(w, h) <= IMG_MAX_SIDE && bytes.length <= 1_500_000) return { media_type: mime, data: native.bytesToB64(bytes) };
-    const k = Math.min(1, IMG_MAX_SIDE / Math.max(w, h));
-    const c = document.createElement("canvas");
-    c.width = Math.round(w * k); c.height = Math.round(h * k);
-    const g = c.getContext("2d")!;
-    g.fillStyle = "#fff";
-    g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/jpeg", 0.85));
-    if (!blob) return null;
-    return { media_type: "image/jpeg", data: native.bytesToB64(new Uint8Array(await blob.arrayBuffer())) };
-  } finally { bmp.close(); }
 }
 
 /** 把选中页渲染成 PNG，作为图片随消息发送。 */

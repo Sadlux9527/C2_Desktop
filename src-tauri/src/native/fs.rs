@@ -171,6 +171,16 @@ fn dlg_open(app: &AppHandle, a: &Value) -> R {
     Ok(json!({ "paths": paths }))
 }
 
+/// 访达 / 资源管理器里复制的文件。网页的粘贴事件只给文件名和内容，路径要从系统剪贴板拿。没有文件就是空的。
+pub fn clip_files() -> R {
+    let list = arboard::Clipboard::new().and_then(|mut c| c.get().file_list()).unwrap_or_default();
+    let files: Vec<Value> = list.iter().filter_map(|p| {
+        let m = std::fs::metadata(p).ok()?;
+        Some(json!({ "path": shown(p), "dir": m.is_dir(), "size": m.len() }))
+    }).collect();
+    Ok(json!({ "files": files }))
+}
+
 pub fn handle(app: &AppHandle, op: &str, a: &Value) -> R {
     match op {
         "fs.stat" => stat(a),
