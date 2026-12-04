@@ -323,7 +323,9 @@ export function DialogHost() {
         <h2>{shown.title}</h2>
         {shown.body && <div className="dlg-body">{shown.body}</div>}
         {shown.input && <input className="dlg-input" value={text} placeholder={shown.input.placeholder}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault(); }} />}
+          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault();
+          }} />}
         <div className="dlg-actions">
           {shown.cancel !== false && <button type="button" className="ghost" onClick={cancel} data-autofocus={shown.danger || undefined}>{shown.cancel || "取消"}</button>}
           {shown.extra && <button type="button" className={shown.danger ? "danger" : "ghost"} onClick={() => finish("extra")}>{shown.extra}</button>}

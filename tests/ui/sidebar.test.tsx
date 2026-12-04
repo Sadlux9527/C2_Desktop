@@ -50,6 +50,24 @@ test("右键改名：名字发给服务器，服务器回来后列表跟着变�
   await expect.element(row("新名字")).toBeVisible();
 });
 
+test("重命名时选中文字的 Enter 不会提交，选完再按才保存", async () => {
+  await userEvent.click(row("家里的"), { button: "right" });
+  await userEvent.click(page.getByText("重命名…"));
+  const dialog = page.getByRole("dialog", { name: "重命名对话" });
+  const input = dialog.getByRole("textbox");
+  await userEvent.fill(input, "新名字");
+  // macOS 输入法选字时，WebKit 有时只保留 keyCode 229。阻止默认动作才能避免表单隐式提交。
+  const enter = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+  input.element().dispatchEvent(enter);
+  const blockedSubmit = enter.defaultPrevented;
+  const sentWhileComposing = got("chat_rename");
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => got("chat_rename")).toEqual([{ t: "chat_rename", session: "h", title: "新名字" }]);
+  expect(blockedSubmit).toBe(true);
+  expect(sentWhileComposing).toEqual([]);
+});
+
 test("删除要先确认，确认后才告诉服务器", async () => {
   const remove = async () => { await userEvent.click(row("家里的"), { button: "right" }); await userEvent.click(page.getByText("删除…")); };
   await remove();
