@@ -43,3 +43,9 @@ export function relTo(folder: string, p: string): string | null {
   const same = IS_WIN ? s.slice(0, f.length).toLowerCase() === f.toLowerCase() : s.startsWith(f);
   return same ? s.slice(f.length) : null;
 }
+/** 消息里指一个本机文件：在项目里用相对路径，别处用完整路径；有空格的加引号（Claude Code 的写法） */
+export function atPath(folder: string, p: string, dir = false): string {
+  const full = slash(trimSlash(p)), rel = folder ? relTo(folder, full) : null;
+  const v = folder && full === slash(trimSlash(folder)) ? "." : (rel ?? full) + (dir ? "/" : "");
+  return /\s/.test(v) ? `@"${v}"` : "@" + v;
+}

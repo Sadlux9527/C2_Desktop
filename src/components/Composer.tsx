@@ -21,7 +21,7 @@ import { contextScale } from "../ctx-stats";
 import { ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
 import * as native from "../native";
 import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, parseSpec, renderPages, slideImages, unsupportedHint, type Att } from "../attach/extract";
-import { baseName, keys } from "../paths";
+import { atPath, baseName, keys } from "../paths";
 import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
 import { AttachCard, PickedCard, SentAttachments, fmtChars, pptxImageCount, stopOcr } from "./Attach";
 import { useProjectCards } from "../project/cards";
@@ -304,13 +304,33 @@ export function Composer({ home }: { home?: boolean }) {
   // ---- 文件附件 ----
   const updateAtt = (id: string) => (fn: (a: Att) => Att) => setAtts((arr) => arr.map((x) => (x.id === id ? fn(x) : x)));
   const removeAtt = (id: string) => { stopOcr(id); dropData(id); setAtts((arr) => arr.filter((x) => x.id !== id)); };
+  /** 在电脑上运行的对话：读不了的文件和文件夹写成 @路径，Claude 自己去打开（照官方 app.js 的 takePath）。 */
+  const addRef = (p: string, scope: string, dir = false) => {
+    setTextFor(scope, (t) => {
+      const v = t + (t && !/\s$/.test(t) ? " " : "") + atPath(folderOf(useC2.getState()), p, dir) + " ";
+      if (scope === draftScopeRef.current) caret.current = v.length;
+      return v;
+    });
+    if (scope === draftScopeRef.current) ta.current?.focus();
+  };
   const startAtt = (a: Att, src: { path?: string; file?: File }, scope = draftScopeRef.current) => {
     const curAtts = useDrafts.getState().buckets[scope]?.atts ?? [];
     if (a.path && curAtts.some((x) => x.path === a.path)) return; // 同一个文件不重复加
     setAttsFor(scope, (arr) => [...arr, a]);
-    extract(a, src).then((done) => setAttsFor(scope, (arr) => arr.map((x) => (x.id === a.id ? { ...done, pageSpec: x.pageSpec ?? done.pageSpec } : x))));
+    extract(a, src).then((done) => {
+      // 读不出来（有密码、损坏、没有文字）：不留一张发不出去的卡片，改成路径
+      if (done.status === "failed" && a.path && useDrafts.getState().buckets[scope]?.atts.some((x) => x.id === a.id)) {
+        dropData(a.id);
+        setAttsFor(scope, (arr) => arr.filter((x) => x.id !== a.id));
+        addRef(a.path, scope);
+        localNote(`${a.name}：${done.error || "读不出来"}。已改成文件路径，让 Claude 自己打开。`);
+        return;
+      }
+      setAttsFor(scope, (arr) => arr.map((x) => (x.id === a.id ? { ...done, pageSpec: x.pageSpec ?? done.pageSpec } : x)));
+    });
   };
   const addImagePath = async (filePath: string, scope = draftScopeRef.current) => {
+    if ((useDrafts.getState().buckets[scope]?.imgs.length ?? 0) >= IMAGE_LIMIT) { addRef(filePath, scope); return; }
     try {
       const a = await transport.invoke<{ media_type: string; data: string }>("read_attachment", { path: filePath });
       if (a?.media_type && a?.data && IMAGE_TYPES.includes(a.media_type)) {
@@ -319,10 +339,10 @@ export function Composer({ home }: { home?: boolean }) {
     } catch {
       // 云端对话：读不了的图片（太大）当文件传上去
       if (convCloud(useC2.getState())) { void addUpload(scope, { path: filePath }); return; }
-      localNote(`${baseName(filePath)}：图片读不了（可能超过 5 MB）。`);
+      addRef(filePath, scope); // 太大，或者读不了
     }
   };
-  /** 拖进来或「+」选的本机路径：图片照旧做缩略图，文档和表格做成附件卡，其余说明原因。 */
+  /** 拖进来或「+」选的本机路径：图片照旧做缩略图，文档和表格做成附件卡，其余写成 @路径。 */
   const addPaths = async (paths: string[]) => {
     const scope = draftScopeRef.current;
     const cloud = convCloud(useC2.getState());
@@ -330,14 +350,14 @@ export function Composer({ home }: { home?: boolean }) {
       const name = baseName(p), k = kindOf(name);
       // 云端对话：图片满了以后和别的文件都传到容器（不在这里抽文字），消息里写它在哪
       if (cloud && (k !== "image" || (useDrafts.getState().buckets[scope]?.imgs.length ?? 0) >= IMAGE_LIMIT)) { void addUpload(scope, { path: p }); continue; }
-      if (k === "image") { void addImagePath(p, scope); continue; }
+      if (k === "image") { await addImagePath(p, scope); continue; }
       let size = 0;
       try {
         const st = await native.stat(p);
-        if (st.type === "dir") { localNote(`${name}：文件夹不能直接附上，请选里面的文件。`); continue; }
+        if (st.type === "dir") { addRef(p, scope, true); continue; }
         size = st.size ?? 0;
       } catch { /* 读不到信息交给 extract 报错 */ }
-      if (!k) { localNote(unsupportedHint(name)); continue; }
+      if (!k) { addRef(p, scope); continue; }
       startAtt({ id: newId(), name, path: p, kind: k, size, status: "reading", notes: [] }, { path: p }, scope);
     }
   };
