@@ -128,8 +128,19 @@ async fn loopback() {
     });
     for first in [true, false] {
         let tls = accept().await.unwrap();
-        let (tx, mut control, mut device) =
-            mux(tokio_tungstenite::accept_async(tls).await.unwrap());
+        // 这里是旧服务器：不理 early=1，收到 Hello 才出题。新内核要照样登得上。
+        let mut path = String::new();
+        let ws = tokio_tungstenite::accept_hdr_async(
+            tls,
+            |req: &tokio_tungstenite::tungstenite::handshake::server::Request, res| {
+                path = req.uri().to_string();
+                Ok(res)
+            },
+        )
+        .await
+        .unwrap();
+        assert!(path.contains("early=1"), "连接地址没带 early=1：{path}");
+        let (tx, mut control, mut device) = mux(ws);
         let ClientMsg::Hello {
             device_id,
             public_key,
@@ -169,6 +180,8 @@ async fn loopback() {
                 session_id: "s".into(),
                 member: None,
                 zip: false,
+                cert: None,
+                proof: None,
             },
         )
         .await
