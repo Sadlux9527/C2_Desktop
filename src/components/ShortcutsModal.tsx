@@ -1,4 +1,5 @@
 // Cmd+/ 快捷键总表弹窗（能力 C）。
+import { CloseIcon } from "./icons";
 import { useEffect } from "react";
 import { useC2 } from "../store";
 import { IS_WIN, keys } from "../paths";
@@ -54,7 +55,7 @@ export function ShortcutsModal() {
       <div className="keys-modal" role="dialog" aria-modal="true" aria-label="键盘快捷键">
         <div className="set-top">
           <h2>键盘快捷键</h2>
-          <button type="button" className="ghost icon" onClick={() => setShortcutsOpen(false)} aria-label="关闭">×</button>
+          <button type="button" className="ghost icon" onClick={() => setShortcutsOpen(false)} aria-label="关闭"><CloseIcon /></button>
         </div>
         <div className="keys-grid">
           {GROUPS.map((g) => (

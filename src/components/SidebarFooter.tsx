@@ -5,6 +5,7 @@ import { isCoreMode, isEmbedded } from "../bridge";
 import { askKey, disconnect, pairPhone, useConn } from "../core/conn";
 import { liveQuota, useC2 } from "../store";
 import { PALETTES, updateTheme, useTheme, type Appearance, type Motion } from "../theme";
+import { ChevronDownIcon, CloseIcon, CloudIcon, PaletteIcon, SettingsIcon } from "./icons";
 import { Popover, PopItem, Segments, menuKeys } from "./ui";
 import { LimitResets } from "./Cloud";
 import { unreadOf, useBilling } from "../cloud/billing";
@@ -14,9 +15,7 @@ import { keys } from "../paths";
 /** C2 Cloud 内核的账号标记 */
 function CloudMark() {
   return (
-    <svg className="acct-cloud" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" role="img" aria-label="Cloud">
-      <path d="M4.6 12.5h7a2.6 2.6 0 0 0 .3-5.2A3.9 3.9 0 0 0 4.4 6.6a3 3 0 0 0 .2 5.9z" />
-    </svg>
+    <span className="acct-cloud" role="img" aria-label="Cloud"><CloudIcon size={14} /></span>
   );
 }
 
@@ -53,9 +52,7 @@ function AccountMenu({ label, row }: { label: string; row: React.RefObject<HTMLD
         }}
         title={accounts.length > 1 ? "切换账号" : "账号"}>
         <span>{label}</span>
-        <svg className="acct-chev" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3.5 4.75 6 7.25l2.5-2.5" />
-        </svg>
+        <ChevronDownIcon size={12} className="acct-chev" />
       </button>
       <Popover open={open} onClose={close} anchor={btn} fit={row} side="above-left" className="acctpop" label="切换账号">
         <div ref={list} role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -105,7 +102,7 @@ function SwitchNote() {
   return (
     <div className={"switchnote" + (failed ? " bad" : "")} role="status">
       <span>{switchJob.ok === undefined ? `切换到 ${switchJob.name || "…"}：${switchJob.detail}…` : failed ? `没有切换：${switchJob.detail}` : switchJob.detail}</span>
-      {switchJob.ok !== undefined && <button type="button" onClick={dismissSwitch} aria-label="关闭">×</button>}
+      {switchJob.ok !== undefined && <button type="button" onClick={dismissSwitch} aria-label="关闭"><CloseIcon size={13} /></button>}
     </div>
   );
 }
@@ -178,16 +175,10 @@ export function SidebarFooter() {
         <button type="button" className="look" onClick={() => useC2.getState().openSettings("general")} aria-label="设置中心"
           title={keys(unread ? `设置中心（Cmd+,）：支持有 ${unread} 条新回复` : "设置中心（Cmd+,）")} aria-description={unread ? `支持有 ${unread} 条新回复` : undefined}>
           {unread > 0 && <i className="look-dot" aria-hidden="true" />}
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
+          <SettingsIcon />
         </button>
         <button ref={lookBtn} type="button" className="look" aria-expanded={openLook} onClick={() => setOpenLook(!openLook)} title="快速外观" aria-label="快速外观">
-          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.1" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.1" />
-            <path d="M8 1.9a6.1 6.1 0 0 1 0 12.2z" fill="currentColor" stroke="none" />
-          </svg>
+          <PaletteIcon />
         </button>
       </div>
       <Popover open={openLook} onClose={() => setOpenLook(false)} anchor={lookBtn} side="above" className="lookpop" label="外观">

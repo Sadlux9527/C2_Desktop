@@ -25,6 +25,7 @@ import {
 import {
   formatFailurePrompt, loadChecks, runSelfCheck, setSelfCheckEnabled, useSelfCheck, type CheckDef,
 } from "../selfcheck";
+import { CheckIcon, CloseIcon, ExternalIcon, PlusIcon, RefreshIcon } from "./icons";
 import { ask } from "./ui";
 
 type Notice =
@@ -236,18 +237,18 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
                     <span className="term-chip-label">{label}</span>
                     {subMeta && <span className="pv-chip-proj">{subMeta}</span>}
                   </button>
-                  <button type="button" className="term-chip-x" aria-label={`关闭 ${label}`} title="关闭" onClick={() => closePreview(t.id)}>×</button>
+                  <button type="button" className="term-chip-x" aria-label={`关闭 ${label}`} title="关闭" onClick={() => closePreview(t.id)}><CloseIcon size={12} /></button>
                 </div>
               );
             })}
             {adding && (
               <div className="term-chip" data-on>
                 <span className="term-chip-main"><span className="term-chip-label">新标签</span></span>
-                <button type="button" className="term-chip-x" aria-label="取消新标签" title="取消" onClick={() => setAdding(false)}>×</button>
+                <button type="button" className="term-chip-x" aria-label="取消新标签" title="取消" onClick={() => setAdding(false)}><CloseIcon size={12} /></button>
               </div>
             )}
           </div>
-          <button type="button" className="ghost icon term-add" title="新预览标签" aria-label="新预览标签" onClick={newTab}>+</button>
+          <button type="button" className="ghost icon term-add" title="新预览标签" aria-label="新预览标签" onClick={newTab}><PlusIcon size={14} /></button>
         </div>
       )}
 
@@ -270,8 +271,8 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
           onClick={() => setPicking((v) => !v)} title="点选页面元素加到输入框（带源码行号与截图，Esc 退出）" aria-pressed={picking}>
           {picking ? "点选中…" : "点选"}
         </button>
-        <button type="button" className="p-btn" disabled={!cur || adding} onClick={() => { if (cur) { resetPreviewBridge(cur.id); reloadPreview(cur.id); } }} title="刷新" aria-label="刷新">↻</button>
-        <button type="button" className="p-btn" disabled={!cur || adding} onClick={() => cur && openExternal(cur.url)} title="在系统浏览器打开" aria-label="在系统浏览器打开">↗</button>
+        <button type="button" className="p-btn" disabled={!cur || adding} onClick={() => { if (cur) { resetPreviewBridge(cur.id); reloadPreview(cur.id); } }} title="刷新" aria-label="刷新"><RefreshIcon size={13} /></button>
+        <button type="button" className="p-btn" disabled={!cur || adding} onClick={() => cur && openExternal(cur.url)} title="在系统浏览器打开" aria-label="在系统浏览器打开"><ExternalIcon size={13} /></button>
       </div>
 
       {(servers.length > 0 || idle.length > 0 || launch.error || (!popout && folder && checks.length > 0)) && (
@@ -286,7 +287,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
               {!popout && <button type="button" className="pv-srv-act" onClick={() => showLog(s)}>日志</button>}
               {!popout && (s.state === "running" || s.state === "starting") && <button type="button" className="pv-srv-act" onClick={() => void stop(s)}>停止</button>}
               {!popout && (s.state === "stopped" || s.state === "failed") && (
-                <button type="button" className="pv-srv-act" aria-label={`从列表去掉 ${s.name}`} title="从列表去掉" onClick={() => forgetServer(s.id)}>×</button>
+                <button type="button" className="pv-srv-act" aria-label={`从列表去掉 ${s.name}`} title="从列表去掉" onClick={() => forgetServer(s.id)}><CloseIcon size={13} /></button>
               )}
             </span>
           ))}
@@ -314,7 +315,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
       {!popout && scReport && (
         <div className={"pv-sc-report" + (scReport.ok ? " is-ok" : " is-fail")}>
           <div className="pv-sc-head">
-            <span>{scReport.ok ? "✓ 自检通过" : `✗ 自检失败（${scReport.steps.filter((x) => !x.ok).length}/${scReport.steps.length}）`}</span>
+            <span>{scReport.ok ? <><CheckIcon size={12} /> 自检通过</> : <><CloseIcon size={12} /> 自检失败（{scReport.steps.filter((x) => !x.ok).length}/{scReport.steps.length}）</>}</span>
             <span className="p-muted">{scReport.engineNote}</span>
             <span className="grow" />
             <button type="button" className="pv-srv-act" onClick={() => setScOpen((v) => !v)}>{scOpen ? "收起" : "详情"}</button>
@@ -326,7 +327,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
             <div className="pv-sc-steps">
               {scReport.steps.map((st, idx) => (
                 <div key={idx} className="pv-sc-step">
-                  <div>{st.ok ? "✓" : "✗"} <b>{st.name}</b> <span className="p-muted"><code>{st.command}</code> · 退出码 {st.code} · {st.ms} ms</span></div>
+                  <div>{st.ok ? <CheckIcon size={12} /> : <CloseIcon size={12} />} <b>{st.name}</b> <span className="p-muted"><code>{st.command}</code> · 退出码 {st.code} · {st.ms} ms</span></div>
                   {st.output && <pre className="pv-sc-out">{st.output.slice(-2000)}</pre>}
                 </div>
               ))}
@@ -351,7 +352,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
               <button type="button" className="p-btn" onClick={() => { openExternal(notice.url); setNotice(null); }}>在浏览器打开</button>
             </span>
           )}
-          <button type="button" className="pv-srv-act" aria-label="关掉提示" onClick={() => setNotice(null)}>×</button>
+          <button type="button" className="pv-srv-act" aria-label="关掉提示" onClick={() => setNotice(null)}><CloseIcon size={13} /></button>
         </div>
       )}
 

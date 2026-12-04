@@ -1,5 +1,6 @@
 // 一轮里的思考和工具调用（DSH 第 1 批：chat-fold 滑动门 + 1500ms 扫光 + chat-files 同文件合并 + 思考三种显示模式）。
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AgentIcon, ChevronRightIcon, FileEditIcon, FileIcon, GlobeIcon, McpIcon, PackageIcon, ScreenIcon, TerminalIcon, ThinkIcon, type Icon } from "./icons";
 import { RollCount, Sweep } from "./Motion";
 import type { Item, Step } from "../timeline";
 import { toolKind, toolLine } from "../timeline";
@@ -13,7 +14,8 @@ export type { ThinkMode };
 
 const secs = (ms: number) =>
   ms >= 60000 ? `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} 秒`;
-const ICON: Record<string, string> = { read: "◱", edit: "✎", run: "›_", web: "◎", screen: "▣", mcp: "⬡", other: "•", think: "✻", agent: "⧉" };
+const ICON: Record<string, Icon> = { read: FileIcon, edit: FileEditIcon, run: TerminalIcon, web: GlobeIcon, screen: ScreenIcon, mcp: McpIcon, other: PackageIcon, think: ThinkIcon, agent: AgentIcon };
+const KindIcon = ({ kind }: { kind: string }) => { const I = ICON[kind] || PackageIcon; return <I size={13} />; };
 
 type FileToolStep = Extract<Step, { k: "tool" }>;
 type MergedEntry =
@@ -98,7 +100,7 @@ export const Steps = memo(function Steps({ item }: { item: Extract<Item, { k: "s
   return (
     <div className={"steps" + (item.closed ? " closed" : " running") + (isOpen ? " open" : "") + (trace ? " is-trace" : "")}>
       <button type="button" className="steps-head" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-        <span className="chev">›</span>
+        <ChevronRightIcon size={12} className="chev" />
         <Sweep className="steps-sum" text={summary} on={!item.closed} />
       </button>
       <div className="steps-door" data-open={isOpen ? "1" : undefined}>
@@ -171,7 +173,7 @@ const MergedFileRow = memo(function MergedFileRow({ entry }: { entry: Extract<Me
   return (
     <div className={`step k-${kind} merged-file` + (entry.live ? " live" : "") + (entry.err ? " err" : "") + (open ? " open" : "")}>
       <button type="button" className="step-head" onClick={() => setOpen(!open)}>
-        <span className="ic">{ICON[kind]}</span>
+        <span className="ic"><KindIcon kind={kind} /></span>
         <span className="line">
           {verb}{" "}
           <span
@@ -222,7 +224,7 @@ const CloudRow = memo(function CloudRow({ s, forceOpen }: { s: CloudStep; forceO
     <div className={`step cc k-${kind}` + (s.running ? " live" : "") + (s.err ? " err" : "") + (isOpen && hasBody ? " open" : "")}>
       <div className="cc-row">
         <button type="button" className="step-head" aria-expanded={hasBody ? isOpen : undefined} onClick={() => hasBody && setOpen(!isOpen)}>
-          <span className="ic">{ICON[kind]}</span>
+          <span className="ic"><KindIcon kind={kind} /></span>
           <span className="line" title={s.title}><b className="cc-name">{name}</b>{args}</span>
           {(s.added || s.removed) && (
             <span className="cc-count">{s.added ? <i className="plus">+{s.added}</i> : null}{s.removed ? <i className="minus">−{s.removed}</i> : null}</span>
@@ -263,7 +265,7 @@ const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<
   return (
     <div className={`step k-${kind}` + (live ? " live" : "") + (err ? " err" : "") + (isOpen ? " open" : "")}>
       <button type="button" className="step-head" onClick={() => hasBody && setOpen(!isOpen)}>
-        <span className="ic">{ICON[kind]}</span>
+        <span className="ic"><KindIcon kind={kind} /></span>
         <span className="line">
           {fp ? (
             <>

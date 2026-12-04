@@ -1,0 +1,77 @@
+// 界面图标都从这里取：Lucide 的外形，一个粗细（不管多大，屏幕上都是 1.25 像素）。
+// 图标只是装饰，名字写在按钮的 aria-label 或文字上。缺哪个就在这里加一行，别处不直接画 <svg>。
+// 例外：Brand.tsx 的标识、天鹅、上下文圆环，和顶栏两个收起按钮（里面那条线自己会动）。
+import {
+  AppWindow, Archive, ArchiveRestore, ArrowUp, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle,
+  Cloud, Copy, CornerDownLeft, Ellipsis, ExternalLink, Eye, EyeOff, FilePen, FileText, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History,
+  Keyboard, Laptop, List, Loader, MessageCircle, MessageCirclePlus, MessageSquare, Monitor, NotebookText, Palette, PencilLine, Plug, Plus, RefreshCw, RotateCcw,
+  Search, Settings, Shield, SlidersHorizontal, Sparkles, Star, Target, Terminal, Trash2, ArrowLeftRight, X, Zap, type LucideIcon,
+} from "lucide-react";
+
+export interface IconProps { size?: number; className?: string }
+export type Icon = (p: IconProps) => React.JSX.Element;
+
+const icon = (Glyph: LucideIcon, base = 16, name = ""): Icon => ({ size = base, className = "" }) =>
+  <Glyph size={size} strokeWidth={1.25} absoluteStrokeWidth className={(name + " " + className).trim()} aria-hidden="true" />;
+
+export const AgentIcon = icon(Bot);
+export const AppWindowIcon = icon(AppWindow);
+export const ArchiveIcon = icon(Archive);
+export const ArrowUpIcon = icon(ArrowUp);
+export const BookmarkIcon = icon(Bookmark);
+export const CalendarIcon = icon(Calendar);
+export const CheckIcon = icon(Check);
+export const ChevronDownIcon = icon(ChevronDown);
+export const ChevronLeftIcon = icon(ChevronLeft);
+export const ChevronRightIcon = icon(ChevronRight);
+export const ChevronUpIcon = icon(ChevronUp);
+export const CloseIcon = icon(X);
+export const CloudIcon = icon(Cloud);
+export const CopyIcon = icon(Copy);
+export const DotIcon = icon(Circle);
+export const EnterIcon = icon(CornerDownLeft);
+export const ExternalIcon = icon(ExternalLink);
+export const EyeIcon = icon(Eye);
+export const EyeOffIcon = icon(EyeOff);
+export const FileEditIcon = icon(FilePen);
+export const FileIcon = icon(FileText);
+/** 项目文件夹名字前面的小图标，比文字淡一点 */
+export const FolderIcon = icon(Folder, 13, "folder-ico");
+export const FolderOpenIcon = icon(FolderOpen);
+export const FolderPlusIcon = icon(FolderPlus);
+export const FolderTreeIcon = icon(FolderTree);
+export const GlobeIcon = icon(Globe);
+export const HistoryIcon = icon(History);
+export const KeyboardIcon = icon(Keyboard);
+export const LaptopIcon = icon(Laptop);
+export const ListIcon = icon(List);
+export const ManualSortIcon = icon(ChevronsUpDown);
+export const McpIcon = icon(Plug);
+export const MessageIcon = icon(MessageCircle);
+export const MessagePlusIcon = icon(MessageCirclePlus);
+export const MoreIcon = icon(Ellipsis);
+export const NoteIcon = icon(MessageSquare);
+export const PackageIcon = icon(Box);
+export const PaletteIcon = icon(Palette);
+export const PencilIcon = icon(PencilLine);
+export const PendingIcon = icon(Loader);
+export const PlusIcon = icon(Plus);
+export const ProjectIcon = icon(NotebookText);
+export const RefreshIcon = icon(RefreshCw);
+export const RestoreIcon = icon(ArchiveRestore);
+export const RewindIcon = icon(RotateCcw);
+export const ScreenIcon = icon(Monitor);
+export const SearchIcon = icon(Search);
+export const SettingsIcon = icon(Settings);
+export const ShieldIcon = icon(Shield);
+export const SlidersIcon = icon(SlidersHorizontal);
+export const StarIcon = icon(Star);
+export const SwapIcon = icon(ArrowLeftRight);
+export const TargetIcon = icon(Target);
+export const TerminalIcon = icon(Terminal);
+export const ThinkIcon = icon(Sparkles);
+export const TrashIcon = icon(Trash2);
+export const ZapIcon = icon(Zap);
+
+/** 展开箭头：收着朝右，打开转到朝下 */
+export const Caret = ({ open, size = 12 }: { open: boolean; size?: number }) => <ChevronRightIcon size={size} className={open ? "caret is-open" : "caret"} />;

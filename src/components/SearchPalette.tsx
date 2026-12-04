@@ -5,6 +5,7 @@ import { customCommands, type Custom } from "../cli";
 import { baseName, keys } from "../paths";
 import { folderOf, useC2, type SearchTab } from "../store";
 import { useUiPrefs } from "../ui-prefs";
+import { CloseIcon, SearchIcon } from "./icons";
 import { Segments } from "./ui";
 
 interface PaletteItem {
@@ -178,10 +179,7 @@ export function SearchPalette() {
     <div className="spal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSearch(); }}>
       <div className="spal-dialog" role="dialog" aria-modal="true" aria-label="全局搜索">
         <div className="spal-head">
-          <svg className="spal-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-            <circle cx="7" cy="7" r="4.5" />
-            <path d="m10.5 10.5 3 3" />
-          </svg>
+          <SearchIcon className="spal-icon" />
           <input
             ref={inputRef}
             className="spal-input"
@@ -196,7 +194,7 @@ export function SearchPalette() {
               else if (e.key === "Enter" && items[safeIdx]) { e.preventDefault(); items[safeIdx].run(); }
             }}
           />
-          <button type="button" className="spal-close" onClick={closeSearch} aria-label="关闭搜索">×</button>
+          <button type="button" className="spal-close" onClick={closeSearch} aria-label="关闭搜索"><CloseIcon /></button>
         </div>
 
         <div className="spal-filters">

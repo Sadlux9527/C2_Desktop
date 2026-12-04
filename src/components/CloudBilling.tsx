@@ -7,6 +7,7 @@ import {
   useBilling, type Order, type Thread, type Ticket,
 } from "../cloud/billing";
 import { serverText } from "../cloud/settings";
+import { ChevronLeftIcon } from "./icons";
 import { Row, day, when } from "./CloudSettings";
 import { ask } from "./ui";
 import { WaitDots } from "./WaitDots";
@@ -133,7 +134,7 @@ function ThreadView({ v }: { v: Thread }) {
   return (
     <>
       <div className="set-actions">
-        <button type="button" className="p-btn" onClick={leaveThread} data-cloud="tk-back">‹ 返回</button>
+        <button type="button" className="p-btn" onClick={leaveThread} data-cloud="tk-back"><ChevronLeftIcon size={12} /> 返回</button>
         {more > 0 && <button type="button" className="p-btn" disabled={!!busy} onClick={() => openTicket(id)}>{more} 条新回复，点这里看</button>}
       </div>
       <h3>{v.ticket.subject}</h3>

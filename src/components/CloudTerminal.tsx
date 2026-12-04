@@ -6,6 +6,7 @@ import { useC2 } from "../store";
 import {
   askList, cloudTermLive, endCloudTerm, mountCloudTerm, openCloudTerm, reopenCloudTerm, select, useCloudTerms, type CloudTermView,
 } from "../cloud/term";
+import { CloseIcon, PlusIcon } from "./icons";
 import { ask } from "./ui";
 
 function Screen({ view }: { view: CloudTermView }) {
@@ -63,12 +64,12 @@ export function CloudTerminalTab() {
                 <i className="term-dot" aria-hidden="true" />
                 <span className="term-chip-label">{titleOf(t.session)}</span>
               </button>
-              <button type="button" className="term-chip-x" aria-label={`结束 ${titleOf(t.session)}`} title="结束" onClick={() => void end(t)}>×</button>
+              <button type="button" className="term-chip-x" aria-label={`结束 ${titleOf(t.session)}`} title="结束" onClick={() => void end(t)}><CloseIcon size={12} /></button>
             </div>
           ))}
         </div>
         <button type="button" className="ghost icon term-add" title={mine ? "新的 Claude Code" : "在终端里接着这个对话"} aria-label="打开终端"
-          onClick={() => (mine ? openCloudTerm("", false) : start())}>+</button>
+          onClick={() => (mine ? openCloudTerm("", false) : start())}><PlusIcon size={14} /></button>
       </div>
       {cur ? <Screen key={cur.key} view={cur} /> : (
         <div className="p-empty">

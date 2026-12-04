@@ -1,7 +1,8 @@
 // 输入框底栏的 DSH 风格弹层控件：权限单选卡、模型选择卡、推理等级滑块、上下文占用圆环、+ 快捷菜单。
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { onComputer, useC2, type ConsentMode } from "../store";
-import { FolderIcon, PopItem, Popover, menuKeys, tell, useHoverPopover } from "./ui";
+import { ChevronDownIcon, CloudIcon, FolderIcon, LaptopIcon, PlusIcon, ShieldIcon } from "./icons";
+import { PopItem, Popover, menuKeys, tell, useHoverPopover } from "./ui";
 import { SwapText } from "./Motion";
 import { contextScale, fixedTokens, timeRows, tok, tokenRows, type StatRow } from "../ctx-stats";
 import { createEffortSlider, effortTint } from "../effort";
@@ -30,11 +31,7 @@ const CONSENTS: { id: ConsentMode; name: string; short: string; desc: string }[]
   { id: "all", name: "命令和写文件都问", short: "全确认", desc: "运行命令与修改文件前都需要你批准" },
 ];
 
-const ChevronDown = () => (
-  <svg className="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 4.5 6 7.5 9 4.5" />
-  </svg>
-);
+const ChevronDown = () => <ChevronDownIcon size={12} className="caret-svg" />;
 
 /** 权限模式单选弹层（DSH permissions.css 风格） */
 export function PermPicker() {
@@ -55,9 +52,7 @@ export function PermPicker() {
         title="权限模式：控制 Claude 在本机执行命令或写文件前是否询问"
         onClick={() => setOpen(!open)}
       >
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M8 2 3 4v4c0 3 2.1 5.1 5 6 2.9-.9 5-3 5-6V4L8 2z" />
-        </svg>
+        <ShieldIcon size={14} />
         <span>{cur.short}</span>
         <ChevronDown />
       </button>
@@ -111,9 +106,7 @@ export function PlusMenu({
         title="添加附件、技能或工作树"
         onClick={() => setOpen(!open)}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-          <path d="M8 3v10M3 8h10" />
-        </svg>
+        <PlusIcon size={15} />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" label="添加">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -192,11 +185,9 @@ export function FolderPicker({
   );
 }
 
-const CLOUD_IC = "M4.7 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.7 1 2.6 2.6 0 0 1-.7 5z";
-const PC_IC = "M2.5 3.5h11v7h-11zM6 13.5h4M8 10.5v3";
 const PLACES = [
-  { v: "computer" as const, ic: PC_IC, name: "本机", tag: "更快", desc: "用你这台电脑的算力、项目文件和已装好的软件，编译、运行、测试都在本机完成，响应最快。电脑要一直开着。" },
-  { v: "cloud" as const, ic: CLOUD_IC, name: "云端", tag: "关机也继续", desc: "在你独享的云端工作间里运行：合上电脑、断网都不影响，长任务和夜里跑的活交给它，第二天来看结果。" },
+  { v: "computer" as const, Icon: LaptopIcon, name: "本机", tag: "更快", desc: "用你这台电脑的算力、项目文件和已装好的软件，编译、运行、测试都在本机完成，响应最快。电脑要一直开着。" },
+  { v: "cloud" as const, Icon: CloudIcon, name: "云端", tag: "关机也继续", desc: "在你独享的云端工作间里运行：合上电脑、断网都不影响，长任务和夜里跑的活交给它，第二天来看结果。" },
 ];
 const PLACE_TIP = {
   newCloud: "新对话在你的云端容器里运行，电脑关机也会继续。点一下选择运行位置。",
@@ -224,7 +215,7 @@ export function PlaceChip() {
         title={tip}
         onClick={() => { if (fixed) void tell({ title: "运行位置", body: tip }); else setOpen(!open); }}
       >
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={cur.ic} /></svg>
+        <cur.Icon size={14} />
         <span>{cur.name}</span>
         {!fixed && <ChevronDown />}
       </button>
@@ -232,7 +223,7 @@ export function PlaceChip() {
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
           <div className="pop-label">在哪里运行</div>
           {PLACES.map((p) => (
-            <PopItem key={p.v} tick={p === cur} desc={p.desc} icon={<path d={p.ic} />}
+            <PopItem key={p.v} tick={p === cur} desc={p.desc} icon={<p.Icon />}
               onClick={() => { setOpen(false); useC2.setState({ newPlace: p.v }); }}>
               {p.name}<span className="place-tag">{p.tag}</span>
             </PopItem>

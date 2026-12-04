@@ -3,6 +3,7 @@
 // 历史里：发出去的附件块认回来，显示成同样的卡，点开看发了什么。
 // 样子照 Claude Desktop 的附件块：和图片缩略图同高、并排，类型角标 + 文件名 + 一行说明，右上角 × 移除。
 import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { CloseIcon } from "./icons";
 import { Popover } from "./ui";
 import type { PickedElement } from "../pick";
 import { IMAGE_LIMIT, SCAN_PAGE_CHARS, extOf, ocrLow, ocrPages, officeNow, pageList, parseSpec, type Att, type PdfPage } from "../attach/extract";
@@ -32,7 +33,7 @@ export function AttTile({ name, badge, meta, tone, busy, onOpen, onRemove, btnRe
           <span className="att-meta">{meta}</span>
         </span>
       </button>
-      {onRemove && <button type="button" className="att-x" onClick={onRemove} aria-label={`移除 ${name}`} title="移除">×</button>}
+      {onRemove && <button type="button" className="att-x" onClick={onRemove} aria-label={`移除 ${name}`} title="移除"><CloseIcon size={12} /></button>}
     </div>
   );
 }
@@ -356,7 +357,7 @@ export function PickedCard({ p, update, onRemove }: {
             <span className="att-meta">{meta}</span>
           </span>
         </button>
-        <button type="button" className="att-x" onClick={onRemove} aria-label={`移除 ${title}`} title="移除">×</button>
+        <button type="button" className="att-x" onClick={onRemove} aria-label={`移除 ${title}`} title="移除"><CloseIcon size={12} /></button>
       </div>
       <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} side="above" className="att-pop">
         <div className="att-pop-head">

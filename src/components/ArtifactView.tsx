@@ -12,6 +12,7 @@ import * as A from "../artifacts/store";
 import * as S from "../artifacts/sheet";
 import * as I from "../artifacts/install";
 import * as P from "../project/store";
+import { ChevronDownIcon, CloseIcon, ExternalIcon, RefreshIcon } from "./icons";
 import { PopItem, Popover, ask, askText, choose, menuKeys } from "./ui";
 
 /** 这一版用的设计规范生成的 CSS；没记规范的版本返回 null。 */
@@ -257,10 +258,10 @@ export function ArtifactsTab() {
     <div className="p-preview p-surface-card">
       <div className="p-preview-bar">
         <button ref={pickBtn} type="button" className="p-btn art-pick" onClick={() => setPickOpen((o) => !o)} aria-haspopup="menu" aria-expanded={pickOpen} title="换一个成品">
-          <span className="art-pick-name">{meta.title}</span><span aria-hidden="true">▾</span>
+          <span className="art-pick-name">{meta.title}</span><ChevronDownIcon size={12} />
         </button>
         <button ref={verBtn} type="button" className="p-btn" onClick={() => setVerOpen((o) => !o)} aria-haspopup="menu" aria-expanded={verOpen} title="切换版本">
-          v{meta.current}{meta.versions.length > 1 ? ` / ${meta.versions.length}` : ""} ▾
+          v{meta.current}{meta.versions.length > 1 ? ` / ${meta.versions.length}` : ""} <ChevronDownIcon size={12} />
         </button>
         {(() => {
           const d = meta.versions.find((x) => x.n === meta.current)?.design;
@@ -276,8 +277,8 @@ export function ArtifactsTab() {
         {meta.app && (
           <button type="button" className="p-btn" onClick={openApp} title={`打开装好的 App（v${meta.app.n}）：${meta.app.path}`}>App</button>
         )}
-        <button type="button" className="p-btn" onClick={() => setRev((r) => r + 1)} title="重新载入" aria-label="重新载入">↻</button>
-        <button type="button" className="p-btn" onClick={openExternal} title="在浏览器打开（单文件页面）" aria-label="在浏览器打开">↗</button>
+        <button type="button" className="p-btn" onClick={() => setRev((r) => r + 1)} title="重新载入" aria-label="重新载入"><RefreshIcon size={13} /></button>
+        <button type="button" className="p-btn" onClick={openExternal} title="在浏览器打开（单文件页面）" aria-label="在浏览器打开"><ExternalIcon size={13} /></button>
       </div>
       <Popover open={pickOpen} onClose={() => setPickOpen(false)} anchor={pickBtn} side="below-left" label="成品列表" className="art-pop">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -311,7 +312,7 @@ export function ArtifactsTab() {
         <div className="art-note">
           <span>{notice.text}</span>
           {notice.undo && <button type="button" className="p-btn" onClick={split}>改存为新成品</button>}
-          <button type="button" className="p-btn" onClick={() => A.useArtifacts.getState().setNotice(null)} aria-label="关掉提示">×</button>
+          <button type="button" className="p-btn" onClick={() => A.useArtifacts.getState().setNotice(null)} aria-label="关掉提示"><CloseIcon size={13} /></button>
         </div>
       )}
       {(error || status) && <div className={error ? "p-err" : "p-muted art-status"}>{error || status}</div>}

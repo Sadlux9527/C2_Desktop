@@ -1,4 +1,5 @@
 // 设置中心（能力 B + 界面第 6 批）：通用与权限、外观与动效（含对比度检查）、Claude Code 设置、长期指令、MCP、提示片段、账号与用量。
+import { ChevronDownIcon, CloseIcon } from "./icons";
 import { WaitDots } from "./WaitDots";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -305,9 +306,7 @@ function TypefaceCard<T extends string>({
             <span className="tf-role">{roleLabel}</span>
             <span className="tf-name">{cur.label}</span>
           </div>
-          <svg className="tf-chev" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 4.5 6 7.5 9 4.5" />
-          </svg>
+          <ChevronDownIcon size={12} className="tf-chev" />
         </div>
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="below-left" label={roleLabel}>
@@ -1658,7 +1657,7 @@ export function SettingsModal() {
         <section className="set-main">
           <header className="set-top">
             <h2>{TABS.find((t) => t.id === tab)?.label}</h2>
-            <button type="button" className="ghost icon" onClick={closeSettings} aria-label="关闭设置">×</button>
+            <button type="button" className="ghost icon" onClick={closeSettings} aria-label="关闭设置"><CloseIcon /></button>
           </header>
           <div className="set-scroll">
             {tab === "general" && <GeneralTab />}

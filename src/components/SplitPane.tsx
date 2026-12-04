@@ -1,4 +1,5 @@
 // 顺序 10：右侧分屏对话窗格（独立时间线、独立实时流、会话切换弹层、互换左右、紧凑单行发送框）。
+import { ChevronDownIcon, CloseIcon, EnterIcon, FolderIcon, SwapIcon } from "./icons";
 import { WaitDots } from "./WaitDots";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -11,7 +12,7 @@ import { Outbox } from "./Outbox";
 import { Steps } from "./Steps";
 import { Sweep } from "./Motion";
 import { CardView } from "./Cards";
-import { FolderIcon, PopItem, Popover, menuKeys } from "./ui";
+import { PopItem, Popover, menuKeys } from "./ui";
 import { hydrateLocalImages } from "../localpath";
 import { useLocalLinks } from "./LocalLinks";
 import { splitMessage } from "../attach/format";
@@ -108,9 +109,7 @@ export function SplitPane() {
         >
           <span className="split-title">{session?.title || "（无标题）"}</span>
           {running && <span className="run" aria-label="运行中" />}
-          <svg className="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 4.5 6 7.5 9 4.5" />
-          </svg>
+          <ChevronDownIcon size={12} className="caret-svg" />
         </button>
         <Popover open={pickOpen} onClose={() => setPickOpen(false)} anchor={pickBtn} side="below-left" className="model-pop" label="选择分屏对话">
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -131,11 +130,11 @@ export function SplitPane() {
         <span className="grow" />
         {s.current && s.current !== s.id && (
           <button type="button" className="ghost icon" onClick={swapSplit} title="互换左右对话" aria-label="互换左右对话">
-            ⇄
+            <SwapIcon size={14} />
           </button>
         )}
         <button type="button" className="ghost icon" onClick={closeSplit} title={keys("关闭分屏（Cmd+\\）")} aria-label="关闭分屏">
-          ×
+          <CloseIcon />
         </button>
       </header>
 
@@ -213,9 +212,7 @@ export function SplitPane() {
                   title="发送到右侧对话（Enter）"
                   aria-label="发送"
                 >
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="miter" aria-hidden="true">
-                    <path d="M8 3.75h5.25v7H3M6 7.75l-3 3 3 3" />
-                  </svg>
+                  <EnterIcon />
                 </button>
               )}
             </div>

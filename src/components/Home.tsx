@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { liveQuota, useC2 } from "../store";
 import { expiryLeft, paceText } from "../cloud/resets";
+import { ChevronRightIcon } from "./icons";
 import { Composer } from "./Composer";
 import { Consents } from "./Consent";
 import { Segments } from "./ui";
@@ -259,7 +260,7 @@ function HomeUsagePanel() {
           ]}
         />
         <button type="button" className="home-panel-link" onClick={() => openSettings("account")}>
-          详细统计 ›
+          详细统计 <ChevronRightIcon size={12} />
         </button>
       </div>
 

@@ -6,6 +6,7 @@ import { baseName } from "../paths";
 import { folderOf, useC2 } from "../store";
 import * as P from "../project/store";
 import * as A from "../artifacts/store";
+import { CloseIcon, RefreshIcon } from "./icons";
 import { fmtChars } from "./Attach";
 import { PopItem, Popover, Segments, ask, menuKeys } from "./ui";
 
@@ -74,7 +75,7 @@ export function ProjectPage() {
         <section className="set-main">
           <header className="set-top">
             <h2>{TABS.find((t) => t.id === page.tab)?.label}</h2>
-            <button type="button" className="ghost icon" onClick={closePage} aria-label="关闭项目资料">×</button>
+            <button type="button" className="ghost icon" onClick={closePage} aria-label="关闭项目资料"><CloseIcon /></button>
           </header>
           <div className="set-scroll">
             {ok === false ? <div className="set-pane"><p className="p-empty">项目资料存在本机，要用打过 1.0 以上补丁的 C2。</p></div>
@@ -159,7 +160,7 @@ function SourcesTab({ folder, pid }: { folder: string; pid: string }) {
       <div className="set-head-row">
         <div className="set-d">发消息时按你打的字检索最相关的几段（最多 {P.HITS_MAX} 段），作为卡片放在输入框上方，可以去掉。原文件改了会自动重建。支持 PDF、Word、PPT、表格、文本。</div>
         <div className="set-actions">
-          <button type="button" className="p-btn" disabled={!!busy} onClick={check}>↻ 核对更新</button>
+          <button type="button" className="p-btn" disabled={!!busy} onClick={check}><RefreshIcon size={12} /> 核对更新</button>
           <button type="button" className="p-btn primary" disabled={!!busy} onClick={add}>添加文件…</button>
         </div>
       </div>

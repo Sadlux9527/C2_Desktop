@@ -2,6 +2,7 @@
 // 不做语法高亮编辑：要高亮得换成 CodeMirror 一类，改小东西用不着；大改动按「用编辑器打开」。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SaveConflict, getDraft, saveFile, setDraft } from "../file-save";
+import { ChevronLeftIcon } from "./icons";
 import { ask } from "./ui";
 import { keys } from "../paths";
 
@@ -96,7 +97,7 @@ export function FileEditor({ root, rel, base, onBack, onSaved, onDone }: {
   return (
     <div className="p-fileview">
       <div className="p-toolbar">
-        <button type="button" className="p-btn" onClick={onBack} title={dirty ? "改动会留作草稿" : undefined}>‹ 返回</button>
+        <button type="button" className="p-btn" onClick={onBack} title={dirty ? "改动会留作草稿" : undefined}><ChevronLeftIcon size={12} /> 返回</button>
         <span className="p-path" title={rel}>{rel}</span>
         <span className="grow" />
         <span className={"p-edit-state" + (dirty ? " is-dirty" : "")} aria-live="polite">

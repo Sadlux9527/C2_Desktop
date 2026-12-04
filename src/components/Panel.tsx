@@ -4,6 +4,7 @@ import { usePresence } from "../motion";
 import { useShallow } from "zustand/react/shallow";
 import { transport } from "../bridge";
 import { cloudOn, convCloud, folderOf, useC2, type PanelTab } from "../store";
+import { Caret, CheckIcon, ChevronLeftIcon, CloseIcon, ExternalIcon, FolderIcon, NoteIcon, RefreshIcon } from "./icons";
 import { CloudChangesTab, CloudFilesTab, CloudOutputTab, useCloudRecords } from "./CloudPanel";
 import {
   buildDiffRows, changedLine, diffLines, isChangeRecord, splitLines,
@@ -15,7 +16,7 @@ import { draftRels, getDraft } from "../file-save";
 import * as native from "../native";
 import { FILE_MANAGER, IS_WIN, baseName, keys } from "../paths";
 import { PANEL_TITLES, POPPABLE, closeSelf, dock, popOut, popoutSupported, usePopouts } from "../popout";
-import { FolderIcon, PopItem, Popover, Segments, ask, menuKeys } from "./ui";
+import { PopItem, Popover, Segments, ask, menuKeys } from "./ui";
 
 const FileEditor = lazy(() => import("./FileEditor").then((m) => ({ default: m.FileEditor })));
 const ArtifactsTab = lazy(() => import("./ArtifactView").then((m) => ({ default: m.ArtifactsTab })));
@@ -106,7 +107,7 @@ function ChangesTab({ items, root }: { items: ActivityRecord[]; root: string }) 
         return (
           <div key={a.id} className={"p-card" + (!a.ok ? " is-err" : "") + (a.undone ? " is-undone" : "")}>
             <div className="p-card-head" onClick={() => setOpened((m) => ({ ...m, [a.id]: !isOpen }))}>
-              <span className="p-caret">{isOpen ? "▾" : "▸"}</span>
+              <span className="p-caret"><Caret open={isOpen} /></span>
               <button type="button" className="p-path" title="在文件标签中查看"
                 onClick={(e) => { e.stopPropagation(); if (filePath) openPanelFile(filePath); }}>
                 {filePath || "（未知文件）"}
@@ -191,11 +192,11 @@ function ChangesTab({ items, root }: { items: ActivityRecord[]; root: string }) 
                           )}
                           {!editing && existing?.text && (
                             <div className="p-cmt-pill" onClick={() => openEditorFor(cKey, filePath, lineNo)}>
-                              <span>💬 {existing.text}</span>
+                              <span><NoteIcon size={12} /> {existing.text}</span>
                               <button type="button" aria-label="删除评论" onClick={(e) => {
                                 e.stopPropagation();
                                 setComments((m) => { const n = { ...m }; delete n[cKey]; return n; });
-                              }}>×</button>
+                              }}><CloseIcon size={12} /></button>
                             </div>
                           )}
                         </div>
@@ -311,7 +312,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
     return (
       <div className="p-fileview">
         <div className="p-toolbar">
-          <button type="button" className="p-btn" onClick={closePanelFile}>‹ 返回</button>
+          <button type="button" className="p-btn" onClick={closePanelFile}><ChevronLeftIcon size={12} /> 返回</button>
           <span className="p-path" title={viewing}>{viewing}</span>
           <span className="grow" />
           <button type="button" className="p-btn" disabled={fileText?.text == null} onClick={() => setEditing(viewing)}>编辑</button>
@@ -358,7 +359,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
             onClick={() => (isDir ? toggleDir(full) : openPanelFile(full))}
             onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ rel: full, isDir, x: e.clientX, y: e.clientY, open: true }); }}
           >
-            <span className="p-caret">{isDir ? (expanded ? "▾" : "▸") : ""}</span>
+            <span className="p-caret">{isDir && <Caret open={expanded} />}</span>
             <span className="p-tname">{name}</span>
             {hasDraft && <span className="p-draft-tag" title="有没保存的修改">未保存</span>}
             {isTouched && <i className="p-dot" title="本次有改动" />}
@@ -375,7 +376,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
         {head}
         <span className="p-path folder-tag" title={root}><FolderIcon />{baseName(root)}</span>
         <span className="grow" />
-        <button type="button" className="p-btn" onClick={() => { for (const d of openDirs) loadDir(d); }} title="刷新目录">↻ 刷新</button>
+        <button type="button" className="p-btn" onClick={() => { for (const d of openDirs) loadDir(d); }} title="刷新目录"><RefreshIcon size={12} /> 刷新</button>
       </div>
       <div className="p-tree">{renderDir("", 0)}</div>
       <Popover open={!!ctxMenu?.open} onClose={() => setCtxMenu((m) => m && { ...m, open: false })}
@@ -415,18 +416,18 @@ function OutputTab({ items, root }: { items: ActivityRecord[]; root: string }) {
           <div className="p-empty">还没有命令执行记录。可以在下方直接运行一条命令。</div>
         ) : items.map((a, idx) => {
           const isOpen = opened[a.id] ?? idx === 0;
-          let badge = "", cls = "good";
+          let badge: React.ReactNode = "", cls = "good";
           if (!a.ok) { badge = "失败"; cls = "bad"; }
           else if (a.timed_out) { badge = "超时"; cls = "bad"; }
           else if (a.tool === "exec" && a.job != null) { badge = `后台 #${a.job}`; cls = "run"; }
           else if (a.running) { badge = "运行中"; cls = "run"; }
-          else { badge = a.code === 0 ? "✓ 0" : `✗ ${a.code}`; cls = a.code === 0 ? "good" : "bad"; }
+          else { badge = <>{a.code === 0 ? <CheckIcon size={12} /> : <CloseIcon size={12} />} {a.code}</>; cls = a.code === 0 ? "good" : "bad"; }
           const label = (a.tool === "job_output" ? `[#${a.job}] ` : a.tool === "local_shell" ? "$ " : "") + (a.command || a.tool);
 
           return (
             <div key={a.id} className={"p-card" + (!a.ok ? " is-err" : "")}>
               <div className="p-card-head" onClick={() => setOpened((m) => ({ ...m, [a.id]: !isOpen }))}>
-                <span className="p-caret">{isOpen ? "▾" : "▸"}</span>
+                <span className="p-caret"><Caret open={isOpen} /></span>
                 <code className="p-cmd" title={a.command || ""}>{label}</code>
                 <span className={"p-badge " + cls}>{badge}</span>
                 <span className="p-time">{clock(a.at)}</span>
@@ -545,7 +546,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
       {/* 会话统计（默认折叠） */}
       <section className="sp-sec">
         <button type="button" className="sp-head clickable" onClick={() => setFoldStats(!foldStats)}>
-          <h2>会话统计 <span className="sp-chev">{foldStats ? "▸" : "▾"}</span></h2>
+          <h2>会话统计 <span className="sp-chev"><Caret open={!foldStats} /></span></h2>
           {foldStats && <span className="sp-reading">{stats.turns} 回合 · {stats.steps} 步</span>}
         </button>
         {!foldStats && (
@@ -563,7 +564,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
       {/* Token 用量（默认折叠） */}
       <section className="sp-sec">
         <button type="button" className="sp-head clickable" onClick={() => setFoldUsage(!foldUsage)}>
-          <h2>Token 用量 <span className="sp-chev">{foldUsage ? "▸" : "▾"}</span></h2>
+          <h2>Token 用量 <span className="sp-chev"><Caret open={!foldUsage} /></span></h2>
           {foldUsage && <span className="sp-reading">{usd(stats.costUsd)} · 命中 {cacheHit}</span>}
         </button>
         {!foldUsage && (
@@ -749,12 +750,6 @@ function TabBody({ tab, d }: { tab: PanelTab; d: ReturnType<typeof usePanelData>
   }
 }
 
-const PopIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M9.5 2.5h4v4" /><path d="M13.5 2.5 8 8" /><path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" />
-  </svg>
-);
-
 /** 弹出窗口里的整页：只放一个面板，标题条上有「收回到侧栏」。数据全部来自主窗口推送（popout.ts）。 */
 export function PopoutPanel({ tab }: { tab: PanelTab }) {
   const d = usePanelData();
@@ -853,9 +848,9 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
         <span className="rpanel-acts">
           {canPop && POPPABLE.has(s.tab) && !away && !(d.cloudTerm && s.tab === "terminal") && (
             <button type="button" className="ghost icon" onClick={() => void popOut(s.tab)}
-              title={`把「${PANEL_TITLES[s.tab]}」弹出成独立窗口`} aria-label={`弹出${PANEL_TITLES[s.tab]}`}><PopIcon /></button>
+              title={`把「${PANEL_TITLES[s.tab]}」弹出成独立窗口`} aria-label={`弹出${PANEL_TITLES[s.tab]}`}><ExternalIcon size={14} /></button>
           )}
-          <button type="button" className="ghost icon" onClick={() => setPanel(false)} title={keys("收起侧栏（Cmd+J）")} aria-label="收起侧栏">×</button>
+          <button type="button" className="ghost icon" onClick={() => setPanel(false)} title={keys("收起侧栏（Cmd+J）")} aria-label="收起侧栏"><CloseIcon /></button>
         </span>
       </header>
       <div className="rpanel-body">

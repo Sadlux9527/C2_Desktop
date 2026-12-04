@@ -1,6 +1,7 @@
 // 共用控件：弹层、分段控件、开关、提示气泡、对话框。
 // 尺寸和动效照 DSH 的 shared/（popover、segment-control、sliding-pill、pointer-hint、modal-host、motion）和
 // settings 里的开关；样式在 styles.css「共用控件」一节，数值都读 tokens.css。
+import { CheckIcon } from "./icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 // ---------- 弹层 ----------
@@ -8,15 +9,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 const openPopovers = new Map<string, () => void>();
 const popoverListeners = new Set<() => void>();
 const notifyPopovers = () => { popoverListeners.forEach((fn) => fn()); };
-/** 文件夹小图标（和侧栏「项目资料」同一个外形），用在项目文件夹标签前面；颜色跟随文字 */
-export function FolderIcon({ size = 13 }: { size?: number }) {
-  return (
-    <svg className="folder-ico" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z" />
-    </svg>
-  );
-}
-
 export function closeAllPopovers(except?: string) { for (const [k, close] of openPopovers) if (k !== except) close(); }
 /** 当前是否有任何打开的弹层（供侧栏悬停预览判断是否暂缓收起） */
 export function hasOpenPopovers(): boolean { return openPopovers.size > 0; }
@@ -152,16 +144,16 @@ export function useHoverPopover() {
 /** 弹层里的一行。tick 为真时右边画强调色的勾（单选列表）。 */
 export function PopItem({ onClick, children, desc, danger, tick, disabled, icon, title }: {
   onClick: () => void; children: ReactNode; desc?: ReactNode; danger?: boolean; tick?: boolean; disabled?: boolean;
-  /** 行首小图标（DSH 项目菜单那样），传 svg 路径内容，16×16 画布 */
+  /** 行首小图标（icons.tsx 里的） */
   icon?: ReactNode;
   title?: string;
 }) {
   return (
     <button type="button" className={"pop-item" + (danger ? " is-danger" : "")} onClick={onClick} disabled={disabled} title={title}
       role={tick === undefined ? "menuitem" : "menuitemradio"} aria-checked={tick}>
-      {icon && <svg className="pop-ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icon}</svg>}
+      {icon && <span className="pop-ico">{icon}</span>}
       {desc ? <span className="pop-col"><span className="pop-text">{children}</span><span className="pop-desc">{desc}</span></span> : <span className="pop-text">{children}</span>}
-      {tick && <svg className="pop-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5" /></svg>}
+      {tick && <CheckIcon size={14} className="pop-check" />}
     </button>
   );
 }

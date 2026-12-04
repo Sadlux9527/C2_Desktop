@@ -1,4 +1,5 @@
 // 对话流（DSH 第 1 批：chat-send 回弹、chat-reveal 渐显、chat-wait 三态波浪等待行+超时、message-actions、turn-nav 当前态+落点标记、row-skip）。
+import { BookmarkIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, PencilIcon, RewindIcon } from "./icons";
 import { WaitDots } from "./WaitDots";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -32,38 +33,7 @@ const when = (s: number) => {
 const fmtTok = (n: number) => (n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n));
 const fmtSec = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
 
-const IconCopy = () => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" />
-    <path d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" />
-  </svg>
-);
-const IconCheck = () => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3.25 8.5 6.5 11.75 12.75 4.5" />
-  </svg>
-);
-const IconEdit = () => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4l-3 .8.8-3 7.7-7.5Z" />
-  </svg>
-);
-const IconRewind = () => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 6.5h4.5M3 6.5V2M3.3 6.5A5.5 5.5 0 1 1 2.7 10" />
-  </svg>
-);
-const IconFold = ({ folded }: { folded: boolean }) => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {folded ? <path d="M4 6l4 4 4-4" /> : <path d="M4 10l4-4 4 4" />}
-  </svg>
-);
-
-const IconPin = () => (
-  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M4 2.5h8v11L8 10.8 4 13.5Z" />
-  </svg>
-);
+const IconFold = ({ folded }: { folded: boolean }) => (folded ? <ChevronDownIcon size={15} /> : <ChevronUpIcon size={15} />);
 
 /** 记到项目：先出草稿弹窗，用户改完点「记下」才写进项目的 memory/。选中了消息里的字就用选中的。 */
 function RememberBtn({ get, box }: { get: () => string; box: RefObject<HTMLElement | null> }) {
@@ -85,7 +55,7 @@ function RememberBtn({ get, box }: { get: () => string; box: RefObject<HTMLEleme
         });
       }}
     >
-      <IconPin />
+      <BookmarkIcon size={15} />
     </button>
   );
 }
@@ -100,7 +70,7 @@ function CopyBtn({ get }: { get: () => string }) {
       aria-label={ok ? "已复制" : "复制"}
       onClick={() => navigator.clipboard.writeText(get()).then(() => { setOk(true); setTimeout(() => setOk(false), 1500); })}
     >
-      {ok ? <IconCheck /> : <IconCopy />}
+      {ok ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
     </button>
   );
 }
@@ -220,7 +190,7 @@ const UserMsg = memo(function UserMsg({
                   aria-label="编辑"
                   onClick={() => { setDraft(shown); setEditing(true); }}
                 >
-                  <IconEdit />
+                  <PencilIcon size={15} />
                 </button>
                 <button
                   type="button"
@@ -230,7 +200,7 @@ const UserMsg = memo(function UserMsg({
                   aria-label="从这里重来"
                   onClick={confirmRewind}
                 >
-                  <IconRewind />
+                  <RewindIcon size={15} />
                 </button>
               </>
             )}
@@ -355,7 +325,7 @@ const AiMsg = memo(function AiMsg({
               aria-label="重跑这一轮"
               onClick={rerun}
             >
-              <IconRewind />
+              <RewindIcon size={15} />
             </button>
           )}
           {item.at > 0 && <time>{when(item.at)}</time>}

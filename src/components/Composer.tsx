@@ -12,6 +12,7 @@ import { asDraftImg, draftBucketOf, useDrafts, type DraftImg } from "../drafts";
 import { addUpload, dropUpload, retryUpload, scopeUploads, uploadsState, useUploads, type Upload } from "../cloud/upload";
 import { FILES_MARK, sz } from "../cloud/steps";
 import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
+import { ArrowUpIcon, CheckIcon, CloseIcon, EnterIcon, FileIcon, TargetIcon } from "./icons";
 import { Mascot, useAttentionPrefs } from "./Mascot";
 import { Outbox } from "./Outbox";
 import { ask } from "./ui";
@@ -53,14 +54,14 @@ function UploadChip({ u }: { u: Upload }) {
   return (
     <div className={"upchip" + (u.state === "error" ? " is-err" : u.state === "done" ? " is-done" : "")} data-up={u.state}
       title={u.state === "error" ? u.error : u.state === "done" ? u.remote : u.path || u.name}>
-      <svg className="upchip-ic" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true"><path d="M9.5 2H4.5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5z M9.5 2v3h3" /></svg>
+      <FileIcon size={14} className="upchip-ic" />
       <span className="upchip-name">{u.name}</span>
       <span className="upchip-st" role="status">
-        {u.state === "done" ? `${sz(u.size)} ✓` : u.state === "error" ? "没传上去" : u.state === "waiting" ? "等待中" : `${pct}% · ${sz(u.size)}`}
+        {u.state === "done" ? <>{sz(u.size)} <CheckIcon size={12} /></> : u.state === "error" ? "没传上去" : u.state === "waiting" ? "等待中" : `${pct}% · ${sz(u.size)}`}
       </span>
       {u.state === "sending" && <progress className="upchip-bar" max={100} value={pct} aria-label={`${u.name} 上传进度`} />}
       {u.state === "error" && <button type="button" className="upchip-retry" onClick={() => retryUpload(u.id)}>重试</button>}
-      <button type="button" className="upchip-x" aria-label={`去掉 ${u.name}`} onClick={() => dropUpload(u.id)}>×</button>
+      <button type="button" className="upchip-x" aria-label={`去掉 ${u.name}`} onClick={() => dropUpload(u.id)}><CloseIcon size={12} /></button>
     </div>
   );
 }
@@ -746,7 +747,7 @@ export function Composer({ home }: { home?: boolean }) {
     <div className={"composer-wrap" + (home ? " is-home" : "")}>
       {goalHere && (
         <div className={"goalbar" + (s.running ? " live" : "")} title={goalHere.cond}>
-          <span className="goal-mark" aria-hidden="true">◎</span>
+          <span className="goal-mark"><TargetIcon size={14} /></span>
           <span className="goal-state">/goal {s.running ? "进行中" : "已停下"} · {fmtSince(clock - goalHere.since)}</span>
           <span className="goal-cond">{goalHere.cond}</span>
           {!s.running && s.current && <button type="button" className="act" onClick={() => runGoal("")} title="问 Claude Code 目标现在的状态（达成、还在等、还是被清掉了）">看状态</button>}
@@ -867,7 +868,7 @@ export function Composer({ home }: { home?: boolean }) {
               {picked.map((p) => (
                 <PickedCard key={p.id} p={p} update={(patch) => updatePickedCard(p.id, patch, pickScope)} onRemove={() => removePickedCard(p.id, pickScope)} />
               ))}
-              {imgs.map((a, i) => <div key={i} className="thumb"><img src={a.url} alt="" /><button type="button" onClick={() => setImgs(imgs.filter((_, j) => j !== i))}>×</button></div>)}
+              {imgs.map((a, i) => <div key={i} className="thumb"><img src={a.url} alt="" /><button type="button" aria-label="去掉这张图" onClick={() => setImgs(imgs.filter((_, j) => j !== i))}><CloseIcon size={12} /></button></div>)}
             </div>
           )}
           {pop && (
@@ -930,9 +931,7 @@ export function Composer({ home }: { home?: boolean }) {
                     {bang ? (
                       <span className="bang-glyph">!</span>
                     ) : (
-                      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="miter" aria-hidden="true">
-                        <path d="M8 3.75h5.25v7H3M6 7.75l-3 3 3 3" />
-                      </svg>
+                      <EnterIcon />
                     )}
                   </button>
                 )}
@@ -974,7 +973,7 @@ export function Composer({ home }: { home?: boolean }) {
               />
             )}
             {plan && (
-              <button type="button" className="chip planchip on" onClick={togglePlan} title="点击退出计划模式（Shift+Tab）">计划模式 ×</button>
+              <button type="button" className="chip planchip on" onClick={togglePlan} title="点击退出计划模式（Shift+Tab）">计划模式 <CloseIcon size={12} /></button>
             )}
           </div>
           <div className="bar-right">
@@ -990,7 +989,7 @@ export function Composer({ home }: { home?: boolean }) {
             {home && (
               s.running && !bang
                 ? <button type="button" className="sendbtn stop" onClick={stop} title="停止（Esc）"><i /></button>
-                : <button type="button" className={"sendbtn" + (bang ? " run" : "")} disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"} onClick={go} title={bang ? "运行（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}>{bang ? "!" : "↑"}</button>
+                : <button type="button" className={"sendbtn" + (bang ? " run" : "")} disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"} onClick={go} title={bang ? "运行（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}>{bang ? "!" : <ArrowUpIcon size={17} />}</button>
             )}
           </div>
         </div>

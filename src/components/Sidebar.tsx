@@ -1,5 +1,6 @@
 // 侧栏（照 DSH：顶部快捷入口、工作区视图下拉 + 日期切换铃铛 + 分组/排序/筛选菜单 + 添加工作区、按工作区/工作区树/单列表/按日期展示、跨平台指针拖拽排序、行尾相对时间与状态点）。
 // 树/排序纯逻辑在 src/sidebar/tree.ts，底栏在 SidebarFooter.tsx，窄轨在 SidebarRail.tsx，UI 偏好在 src/ui-prefs.ts。
+import { ArchiveIcon, CalendarIcon, ChevronDownIcon, CopyIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderTreeIcon, HistoryIcon, KeyboardIcon, ListIcon, ManualSortIcon, MessageIcon, MessagePlusIcon, MoreIcon, PencilIcon, PlusIcon, ProjectIcon, RestoreIcon, SearchIcon, SlidersIcon, StarIcon, TrashIcon, ZapIcon } from "./icons";
 import { UrdLogo, UrdMark } from "./Brand";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -9,7 +10,7 @@ import { cloudOn, folderOf, useC2, type Session } from "../store";
 import { useUiPrefs, type SidebarFilter } from "../ui-prefs";
 import { useTheme } from "../theme";
 import { Popover, PopItem, ask, askText, menuKeys, tell } from "./ui";
-import { LocalIcon, MoveItem, ShareItem, askRemove } from "./Cloud";
+import { MoveItem, ShareItem, askRemove } from "./Cloud";
 import { SidebarFooter } from "./SidebarFooter";
 import { copyLocalPath, revealLocal } from "../localpath";
 import { FILE_MANAGER, folderLabels, baseName as lastName, keys } from "../paths";
@@ -398,7 +399,7 @@ export function Sidebar({
         {sidebarStatusSide === "left" && statusMark && <span className="conv-lead">{statusMark}</span>}
         <span className="t">{fullTitle}</span>
         <span className="conv-tail">
-          {moving === c.id ? <span className="run-ring" aria-label="正在搬运" /> : c.local && <LocalIcon />}
+          {moving === c.id ? <span className="run-ring" aria-label="正在搬运" /> : null}
           {sidebarStatusSide === "right" && statusMark}
           {wsChip ? <span className="conv-ws">{wsChip}</span> : timeLabel && <span className="conv-time">{timeLabel}</span>}
         </span>
@@ -406,17 +407,12 @@ export function Sidebar({
           <span className="conv-acts" onClick={(e) => e.stopPropagation()}>
             {c.archived && !c.local && (
               <button type="button" className="conv-act" title="取消归档" aria-label="取消归档" onClick={() => archive(c.id, false)}>
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="2" y="3" width="12" height="3" rx="1" />
-                  <path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M8 11.5V8M6.5 9.5 8 8l1.5 1.5" />
-                </svg>
+                <RestoreIcon size={14} />
               </button>
             )}
             {c.archived && (
               <button type="button" className="conv-act is-danger" title="删除对话" aria-label="删除对话" onClick={() => void doRemove(c)}>
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M2.5 4.5h11M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4 4.5l.6 8.6a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8.6" />
-                </svg>
+                <TrashIcon size={14} />
               </button>
             )}
             <button
@@ -426,9 +422,7 @@ export function Sidebar({
               title="更多操作"
               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ c, x: r.left, y: r.bottom + 2, open: true }); }}
             >
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-                <circle cx="3.5" cy="8" r="1.15" /><circle cx="8" cy="8" r="1.15" /><circle cx="12.5" cy="8" r="1.15" />
-              </svg>
+              <MoreIcon size={14} />
             </button>
           </span>
         )}
@@ -519,9 +513,7 @@ export function Sidebar({
             <span className="day-name">{ws.name}</span>
             {ws.hint && <span className="day-hint">{ws.hint}</span>}
             {(ws.list.length > 0 || hasChildren) && (
-              <svg className="day-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M4.5 6.25 8 9.75l3.5-3.5" />
-              </svg>
+              <ChevronDownIcon size={12} className="day-chev" />
             )}
             {isFolded && ws.list.length > 0 && <span className="day-count">{ws.list.length}</span>}
             {wsFoldStatus && <span className="day-status">{renderStatus(wsFoldStatus)}</span>}
@@ -540,9 +532,7 @@ export function Sidebar({
                   setPmenu(menuOn ? null : { g: ws.key, path: ws.path!, x: r.left, y: r.bottom + 4, open: true });
                 }}
               >
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-                  <circle cx="3.5" cy="8" r="1.15" /><circle cx="8" cy="8" r="1.15" /><circle cx="12.5" cy="8" r="1.15" />
-                </svg>
+                <MoreIcon size={14} />
               </button>
               <button
                 type="button"
@@ -551,10 +541,7 @@ export function Sidebar({
                 title={`在「${ws.name}」里新建对话`}
                 aria-label={`在 ${ws.name} 里新建对话`}
               >
-                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M8 2.25a5.75 5.75 0 1 1-2.9 10.72l-2.6.78.78-2.6A5.75 5.75 0 0 1 8 2.25Z" />
-                  <path d="M8 5.75v4.5M5.75 8h4.5" />
-                </svg>
+                <MessagePlusIcon size={15} />
               </button>
             </div>
           )}
@@ -586,13 +573,9 @@ export function Sidebar({
             onClick={() => toggleFoldedGroup(node.key)}
             title={subInfo.cur ? `${node.name}（包含当前对话）` : node.name}
           >
-            <svg className="tree-dir-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M2.25 4.5a1 1 0 0 1 1-1h2.8l1.35 1.4h5.35a1 1 0 0 1 1 1v5.85a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1Z" />
-            </svg>
+            <FolderIcon className="tree-dir-ico" />
             <span className="day-name">{node.name}</span>
-            <svg className="day-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4.5 6.25 8 9.75l3.5-3.5" />
-            </svg>
+            <ChevronDownIcon size={12} className="day-chev" />
             {subInfo.st && <span className="day-status">{renderStatus(subInfo.st)}</span>}
           </button>
         </div>
@@ -640,9 +623,7 @@ export function Sidebar({
         )}
         <button type="button" className="newchat" onClick={newChat} title={keys("新对话（Cmd+N）")}>
           <span className="nav-ic plus">
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-              <path d="M8 3v10M3 8h10" />
-            </svg>
+            <PlusIcon />
           </span>
           <span className="nav-label">新对话</span>
           <kbd className="nav-kbd">{keys("⌘N")}</kbd>
@@ -651,9 +632,7 @@ export function Sidebar({
         {entries.search && (
           <button type="button" className="side-nav" onClick={() => openSearch("all")} title={keys("全局搜索对话、文件夹与技能（Cmd+K）")}>
             <span className="nav-ic">
-              <svg className="ni ni-search" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-                <circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" />
-              </svg>
+              <SearchIcon className="ni ni-search" />
             </span>
             <span className="nav-label">搜索</span>
             <kbd className="nav-kbd">{keys("⌘K")}</kbd>
@@ -663,9 +642,7 @@ export function Sidebar({
         {entries.skills && (
           <button type="button" className="side-nav" onClick={() => openSearch("skills")} title="浏览命令、技能与常用片段">
             <span className="nav-ic">
-              <svg className="ni ni-bolt" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M9 2 4 9h4l-1 5 5-7H8l1-5Z" />
-              </svg>
+              <ZapIcon className="ni ni-bolt" />
             </span>
             <span className="nav-label">技能与命令</span>
           </button>
@@ -674,10 +651,7 @@ export function Sidebar({
         {entries.shortcuts && (
           <button type="button" className="side-nav" onClick={() => setShortcutsOpen(true)} title={keys("查看全部键盘快捷键（Cmd+/）")}>
             <span className="nav-ic">
-              <svg className="ni ni-keys" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="1.75" y="3.5" width="12.5" height="9" rx="1.75" />
-                <path d="M4.5 6.5h1M7.5 6.5h1M10.5 6.5h1M5 9.5h6" />
-              </svg>
+              <KeyboardIcon className="ni ni-keys" />
             </span>
             <span className="nav-label">快捷键</span>
             <kbd className="nav-kbd">{keys("⌘/")}</kbd>
@@ -687,10 +661,7 @@ export function Sidebar({
         {entries.project && curFolder && (
           <button type="button" className="side-nav" onClick={() => useProject.getState().openPage(curFolder)} title={`「${folderBaseName(curFolder)}」的固定资料、约定、记住的决定和设计规范`}>
             <span className="nav-ic">
-              <svg className="ni ni-folder" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z" />
-                <path d="M5.5 9h5M5.5 11h3" />
-              </svg>
+              <ProjectIcon className="ni ni-folder" />
             </span>
             <span className="nav-label">项目资料</span>
           </button>
@@ -710,9 +681,7 @@ export function Sidebar({
           title="切换工作区、已归档或全部会话视图"
         >
           <span>{VIEW_LABELS[sidebarFilter]}</span>
-          <svg className="ws-view-caret" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4.5 6.25 8 9.75l3.5-3.5" />
-          </svg>
+          <ChevronDownIcon size={12} className="ws-view-caret" />
         </button>
 
         <div className="side-sec-acts">
@@ -724,10 +693,7 @@ export function Sidebar({
             title={sidebarDateView ? "切换回工作区视图" : "按日期排列"}
             onClick={() => setSidebarDateView(!sidebarDateView)}
           >
-            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M8 2.6a3.6 3.6 0 0 0-3.6 3.6v2.2c0 1.4-.5 2.5-1.4 3.4h10c-.9-.9-1.4-2-1.4-3.4V6.2A3.6 3.6 0 0 0 8 2.6Z" />
-              <path d="M6.6 12.2a1.4 1.4 0 0 0 2.8 0" />
-            </svg>
+            <CalendarIcon />
           </button>
 
           <button
@@ -740,12 +706,7 @@ export function Sidebar({
             title="分组、排序与筛选"
             onClick={() => setOptsOpen(!optsOpen)}
           >
-            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M2.5 5.2h6.2M11.7 5.2h1.8" />
-              <circle cx="10.2" cy="5.2" r="1.5" />
-              <path d="M2.5 10.8h1.8M7.3 10.8h6.2" />
-              <circle cx="5.8" cy="10.8" r="1.5" />
-            </svg>
+            <SlidersIcon />
           </button>
 
           <button
@@ -755,10 +716,7 @@ export function Sidebar({
             title="添加工作区…"
             onClick={() => void pickWorkspace()}
           >
-            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M13.5 7.4V12a1.1 1.1 0 0 1-1.1 1.1H3.6A1.1 1.1 0 0 1 2.5 12V4.1A1.1 1.1 0 0 1 3.6 3h2.7l1.35 1.4h1.6" />
-              <path d="M12.2 2.4v3.6M10.4 4.2h3.6" />
-            </svg>
+            <FolderPlusIcon />
           </button>
         </div>
 
@@ -779,17 +737,17 @@ export function Sidebar({
             <div className="pop-label">分组方式</div>
             <PopItem
               tick={!sidebarDateView && sidebarGroup === "workspace"}
-              icon={<path d="M2.25 4.5a1 1 0 0 1 1-1h2.8l1.35 1.4h5.35a1 1 0 0 1 1 1v5.85a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1Z" />}
+              icon={<FolderIcon size={16} />}
               onClick={() => setSidebarGroup("workspace")}
             >按工作区</PopItem>
             <PopItem
               tick={!sidebarDateView && sidebarGroup === "tree"}
-              icon={<><path d="M2.25 4.5a1 1 0 0 1 1-1h2.8l1.35 1.4h5.35a1 1 0 0 1 1 1v5.85a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1Z" /><path d="M6.4 8.2v2.4M9.6 8.2v2.4" /></>}
+              icon={<FolderTreeIcon />}
               onClick={() => setSidebarGroup("tree")}
             >按工作区树</PopItem>
             <PopItem
               tick={!sidebarDateView && sidebarGroup === "flat"}
-              icon={<><path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8" /><circle cx="2.75" cy="4.5" r=".6" fill="currentColor" /><circle cx="2.75" cy="8" r=".6" fill="currentColor" /><circle cx="2.75" cy="11.5" r=".6" fill="currentColor" /></>}
+              icon={<ListIcon />}
               onClick={() => setSidebarGroup("flat")}
             >单列表</PopItem>
 
@@ -797,12 +755,12 @@ export function Sidebar({
             <div className="pop-label">排序方式</div>
             <PopItem
               tick={sidebarSort === "manual"}
-              icon={<><path d="m5.5 6 2.5-2.5L10.5 6" /><path d="m5.5 10 2.5 2.5L10.5 10" /></>}
+              icon={<ManualSortIcon />}
               onClick={() => setSidebarSort("manual")}
             >手动排序</PopItem>
             <PopItem
               tick={sidebarSort === "recent"}
-              icon={<><circle cx="8" cy="8" r="5.6" /><path d="M8 5v3.2l2.1 1.3" /></>}
+              icon={<HistoryIcon />}
               onClick={() => setSidebarSort("recent")}
             >最近更新</PopItem>
 
@@ -810,17 +768,17 @@ export function Sidebar({
             <div className="pop-label">筛选会话</div>
             <PopItem
               tick={sidebarFilter === "active"}
-              icon={<><path d="M2.5 2.5 13.5 13.5" /><path d="M5.2 3.5h7.3a1 1 0 0 1 1 1V6H8.8M13 8.8V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6h-.5a1 1 0 0 1-1-1V4.5" /></>}
+              icon={<EyeOffIcon />}
               onClick={() => setSidebarFilter("active")}
             >隐藏已归档</PopItem>
             <PopItem
               tick={sidebarFilter === "all"}
-              icon={<><path d="M8 2.4a5.6 5.6 0 1 1-2.85 10.42L2.6 13.6l.78-2.55A5.6 5.6 0 0 1 8 2.4Z" /><path d="M5.75 7.25h4.5M5.75 9.5h2.75" /></>}
+              icon={<MessageIcon />}
               onClick={() => setSidebarFilter("all")}
             >全部对话（显示已归档）</PopItem>
             <PopItem
               tick={sidebarFilter === "archived"}
-              icon={<><rect x="2.25" y="3" width="11.5" height="3" rx=".9" /><path d="M3.25 6v6a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V6" /><path d="m6.4 9.5 1.3 1.3 2.2-2.4" /></>}
+              icon={<ArchiveIcon />}
               onClick={() => setSidebarFilter("archived")}
             >仅显示已归档</PopItem>
           </div>
@@ -862,7 +820,7 @@ export function Sidebar({
 
         {[...projects].map(([p, list]) => (
           <section key={p} className="grp-date">
-            <div className="day">★ {p}</div>
+            <div className="day"><StarIcon size={12} /> {p}</div>
             {limited("p:" + p, list)}
           </section>
         ))}
@@ -901,26 +859,26 @@ export function Sidebar({
           const live = all.filter((c) => !c.archived).length;
           return (
             <div role="menu" className="pop-body" onKeyDown={menuKeys}>
-              <PopItem icon={<><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z" /><path d="M5.5 9h5M5.5 11h3" /></>}
+              <PopItem icon={<ProjectIcon />}
                 onClick={() => { closePmenu(); useProject.getState().openPage(path); }}>项目资料</PopItem>
-              <PopItem icon={<><path d="M13 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1H7" /><path d="m11.5 2.5 2 2L8 10H6V8Z" /></>}
+              <PopItem icon={<PencilIcon />}
                 onClick={() => renameProject(path, shown)}>重命名</PopItem>
-              <PopItem icon={<><path d="M2 12.5V4a1 1 0 0 1 1-1h3l1.5 1.5H12a1 1 0 0 1 1 1V7" /><path d="M2 12.5 3.8 8a1 1 0 0 1 .93-.63H14l-1.9 4.9a1 1 0 0 1-.93.63H2Z" /></>}
+              <PopItem icon={<FolderOpenIcon />}
                 onClick={() => { closePmenu(); void revealLocal(path); }}>在 {FILE_MANAGER} 中显示</PopItem>
-              <PopItem icon={<><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" /><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" /></>}
+              <PopItem icon={<CopyIcon />}
                 desc={path} onClick={() => { closePmenu(); copyLocalPath(path); }}>复制路径</PopItem>
               {all.length > 0 && (
                 <>
                   <div className="pop-sep" role="separator" />
                   {live > 0 ? (
-                    <PopItem icon={<><rect x="2" y="3" width="12" height="3" rx="1" /><path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 9h3" /></>}
+                    <PopItem icon={<ArchiveIcon />}
                       onClick={() => archiveProject(path, true)}>归档全部对话（{live}）</PopItem>
                   ) : (
-                    <PopItem icon={<><rect x="2" y="3" width="12" height="3" rx="1" /><path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M8 12V8.5M6.5 10 8 8.5 9.5 10" /></>}
+                    <PopItem icon={<RestoreIcon />}
                       onClick={() => archiveProject(path, false)}>全部移出归档</PopItem>
                   )}
                   <div className="pop-sep" role="separator" />
-                  <PopItem danger icon={<><path d="M2.5 4.5h11M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4 4.5l.6 8.6a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8.6" /><path d="M6.75 7v4.5M9.25 7v4.5" /></>}
+                  <PopItem danger icon={<TrashIcon />}
                     onClick={() => deleteProject(path, shown)}>删除工作区对话</PopItem>
                 </>
               )}

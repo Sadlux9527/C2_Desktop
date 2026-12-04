@@ -13,6 +13,7 @@ import { cloudList, cloudPart, cloudRemove, newId, type CloudEntry } from "../cl
 import { addUpload, dropUpload, retryUpload, useUploads } from "../cloud/upload";
 import { cloudRecords, cloudSignature, isCloudChange, laterChanges, undoable, type CloudRecord } from "../cloud/panel";
 import { sz } from "../cloud/steps";
+import { Caret, CheckIcon, ChevronLeftIcon, CloseIcon, RefreshIcon } from "./icons";
 import { DownloadButton } from "./Cloud";
 import { ask, askText } from "./ui";
 
@@ -82,7 +83,7 @@ export function CloudChangesTab({ all }: { all: CloudRecord[] }) {
         return (
           <div key={a.id} className={"p-card" + (!a.ok ? " is-err" : "") + (a.undone ? " is-undone" : "")} data-step={a.id}>
             <div className="p-card-head" onClick={() => setOpened((m) => ({ ...m, [a.id]: !isOpen }))}>
-              <span className="p-caret">{isOpen ? "▾" : "▸"}</span>
+              <span className="p-caret"><Caret open={isOpen} /></span>
               <span className="p-path" title={a.path}>{a.path}</span>
               <span className="p-kind">{kind}</span>
               {a.ok && (
@@ -176,7 +177,7 @@ function CloudGitBox() {
   return (
     <div className="p-card p-git" data-cloud="git">
       <div className="p-card-head" onClick={() => setOpen(!open)}>
-        <span className="p-caret">{open ? "▾" : "▸"}</span>
+        <span className="p-caret"><Caret open={open} /></span>
         <b className="p-path">Git</b>
         <span className="grow" />
         {g.at > 0 && <span className="p-time">{clock(g.at)}</span>}
@@ -223,11 +224,11 @@ export function CloudOutputTab({ all }: { all: CloudRecord[] }) {
     <div className="p-stack" data-cloud="output">
       {items.map((a, idx) => {
         const isOpen = opened[a.id] ?? idx === 0;
-        const [badge, cls] = a.running ? ["仍在运行", "run"] : a.halted ? ["已中断", "bad"] : a.bad ? ["失败", "bad"] : ["✓", "good"];
+        const [badge, cls] = a.running ? ["仍在运行", "run"] : a.halted ? ["已中断", "bad"] : a.bad ? ["失败", "bad"] : [<CheckIcon size={12} />, "good"];
         return (
           <div key={a.id} className={"p-card" + (a.bad ? " is-err" : "")} data-step={a.id}>
             <div className="p-card-head" onClick={() => setOpened((m) => ({ ...m, [a.id]: !isOpen }))}>
-              <span className="p-caret">{isOpen ? "▾" : "▸"}</span>
+              <span className="p-caret"><Caret open={isOpen} /></span>
               <code className="p-cmd" title={a.command || ""}>{a.command || "Bash"}</code>
               <span className={"p-badge " + cls}>{badge}</span>
               <span className="p-time">{clock(a.at)}</span>
@@ -276,7 +277,7 @@ function CloudFileView({ path, onBack, onRemove }: { path: string; onBack: () =>
   return (
     <div className="p-fileview" data-cloud="file">
       <div className="p-toolbar">
-        <button type="button" className="p-btn" onClick={onBack}>‹ 返回</button>
+        <button type="button" className="p-btn" onClick={onBack}><ChevronLeftIcon size={12} /> 返回</button>
         <span className="p-path" title={path}>{path}</span>
         <span className="grow" />
         <DownloadButton path={path} small />
@@ -376,13 +377,13 @@ export function CloudFilesTab({ head }: { head: React.ReactNode }) {
             <div key={full}>
               <div className={"p-trow p-cloud-row" + (e.dir ? " is-dir" : "")} style={pad} title={full} data-path={full}
                 onClick={() => (e.dir ? toggle(full) : setViewing(full))}>
-                <span className="p-caret">{e.dir ? (expanded ? "▾" : "▸") : ""}</span>
+                <span className="p-caret">{e.dir && <Caret open={expanded} />}</span>
                 <span className="p-tname">{e.name}</span>
                 <span className="grow" />
                 {!e.dir && <span className="p-cloud-sz">{sz(e.size || 0)}</span>}
                 <span className="p-cloud-acts" onClick={(ev) => ev.stopPropagation()}>
                   {!e.dir && <DownloadButton path={full} small />}
-                  <button type="button" className="p-cloud-rm" title="删除" aria-label={`删除 ${full}`} onClick={() => void remove(full, e.dir)}>×</button>
+                  <button type="button" className="p-cloud-rm" title="删除" aria-label={`删除 ${full}`} onClick={() => void remove(full, e.dir)}><CloseIcon size={13} /></button>
                 </span>
               </div>
               {expanded && renderDir(full, depth + 1)}
@@ -400,7 +401,7 @@ export function CloudFilesTab({ head }: { head: React.ReactNode }) {
         {head}
         <span className="grow" />
         <button type="button" className="p-btn" onClick={() => void upload()} title="把这台电脑上的文件发到云端工作文件夹（不会附在下一条消息里）">上传…</button>
-        <button type="button" className="p-btn" onClick={reloadAll} title="刷新">↻ 刷新</button>
+        <button type="button" className="p-btn" onClick={reloadAll} title="刷新"><RefreshIcon size={12} /> 刷新</button>
         <input ref={picker} type="file" multiple hidden className="p-cloud-pick"
           onChange={(e) => { for (const f of [...(e.target.files || [])]) void addUpload("panel", { file: f }, true); e.target.value = ""; }} />
       </div>
@@ -412,7 +413,7 @@ export function CloudFilesTab({ head }: { head: React.ReactNode }) {
               {u.state === "error" ? <span className="p-err-inline" title={u.error}>{u.error}</span>
                 : <progress max={u.size || 1} value={u.sent} aria-label={`${u.name} 上传进度`} />}
               {u.state === "error" && <button type="button" className="p-btn" onClick={() => retryUpload(u.id)}>重试</button>}
-              <button type="button" className="p-cloud-rm" aria-label={`取消 ${u.name}`} onClick={() => dropUpload(u.id)}>×</button>
+              <button type="button" className="p-cloud-rm" aria-label={`取消 ${u.name}`} onClick={() => dropUpload(u.id)}><CloseIcon size={13} /></button>
             </div>
           ))}
         </div>

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useC2 } from "../store";
 import { baseName } from "../paths";
+import { CloseIcon } from "./icons";
 import { Segments } from "./ui";
 
 export function BtwReturnBar() {
@@ -44,7 +45,7 @@ export function BtwModal() {
       <div className="df-modal" role="dialog" aria-modal="true" aria-label="旁路提问 /btw">
         <div className="set-top">
           <h2>旁路提问（/btw）</h2>
-          <button type="button" className="ghost icon" onClick={() => setBtwOpen(false)} aria-label="关闭">×</button>
+          <button type="button" className="ghost icon" onClick={() => setBtwOpen(false)} aria-label="关闭"><CloseIcon /></button>
         </div>
         <div className="df-body">
           <div className="df-warn">
@@ -136,7 +137,7 @@ export function CrossSessionModal() {
       <div className="df-modal" role="dialog" aria-modal="true" aria-label="跨会话协作">
         <div className="set-top">
           <h2>跨会话协作</h2>
-          <button type="button" className="ghost icon" onClick={() => setCrossOpen(null)} aria-label="关闭">×</button>
+          <button type="button" className="ghost icon" onClick={() => setCrossOpen(null)} aria-label="关闭"><CloseIcon /></button>
         </div>
         <div className="df-body">
           <Segments<"ref" | "send">

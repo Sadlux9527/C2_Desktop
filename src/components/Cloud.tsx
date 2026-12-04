@@ -4,6 +4,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isCoreMode, readParentPrefs, transport, writeParentPrefs } from "../bridge";
 import { cloudOn, useC2, type Session } from "../store";
+import { CheckIcon } from "./icons";
 import { PopItem, ask, choose, tell } from "./ui";
 import type { Item } from "../timeline";
 import { requestShare, setShareUi } from "../cloud/share";
@@ -21,7 +22,7 @@ export function DownloadButton({ path, small }: { path: string; small?: boolean 
   const cls = small ? "cloud-dl small" : "cloud-dl";
   if (!d) return <button type="button" className={cls} title={`把 ${nameOf(path)} 下载到这台电脑`} onClick={() => downloadCloudFile(path)}>下载</button>;
   if (d.state === "busy") return <button type="button" className={cls} disabled aria-live="polite">{d.size ? Math.min(100, Math.floor((d.got / d.size) * 100)) + "%" : "…"}</button>;
-  if (d.state === "done") return <button type="button" className={cls + " ok"} title={d.local} onClick={() => showDownload(path)}>✓ 在文件夹中显示</button>;
+  if (d.state === "done") return <button type="button" className={cls + " ok"} title={d.local} onClick={() => showDownload(path)}><CheckIcon size={12} /> 在文件夹中显示</button>;
   return <button type="button" className={cls + " bad"} title={d.error} onClick={() => downloadCloudFile(path)}>重试</button>;
 }
 
@@ -95,13 +96,6 @@ export function NoteRow({ item, session }: { item: Extract<Item, { k: "note" }>;
     </div>
   );
 }
-
-/** 标记：这个对话只存在这台电脑上（侧栏那一行、顶栏标题旁） */
-export const LocalIcon = ({ size = 13 }: { size?: number }) => (
-  <svg className="local-ic" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="保存在这台电脑上">
-    <rect x="3" y="3.5" width="10" height="7" rx="1.2" /><path d="M1.5 12.5h13" />
-  </svg>
-);
 
 /** 「12 / 68 MB」。不到 1 MB 的一两块就搬完，不显示；已搬的往下取，没搬完不会显示成满的 */
 function moved(done = 0, size = 0) {

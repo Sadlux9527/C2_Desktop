@@ -4,6 +4,7 @@ import {
   closeTerminal, initTerminals, isLive, mountTerminal, newTerminal, reopenTerminal, selectTerminal, terminalSnapshot, useTerminals,
   type TermView,
 } from "../terminal";
+import { CloseIcon, PlusIcon } from "./icons";
 import { ask } from "./ui";
 
 const autoOpened = new Set<string>();
@@ -77,11 +78,11 @@ export function TerminalTab({ root }: { root: string }) {
                 <i className="term-dot" aria-hidden="true" />
                 <span className="term-chip-label">{t.label}</span>
               </button>
-              <button type="button" className="term-chip-x" aria-label={`关闭 ${t.label}`} title="关闭" onClick={() => void close(t)}>×</button>
+              <button type="button" className="term-chip-x" aria-label={`关闭 ${t.label}`} title="关闭" onClick={() => void close(t)}><CloseIcon size={12} /></button>
             </div>
           ))}
         </div>
-        <button type="button" className="ghost icon term-add" title="新终端" aria-label="新终端" onClick={add}>+</button>
+        <button type="button" className="ghost icon term-add" title="新终端" aria-label="新终端" onClick={add}><PlusIcon size={14} /></button>
       </div>
       {cur ? <TermScreen key={cur.key} view={cur} /> : (
         <div className="p-empty">

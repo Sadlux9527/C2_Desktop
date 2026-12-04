@@ -8,8 +8,9 @@ import { fetchPrInfo, type PrInfo } from "../devflow";
 import { baseName, keys } from "../paths";
 import { useC2 } from "../store";
 import { useUiPrefs, type ViewMode } from "../ui-prefs";
-import { FolderIcon, PopItem, Popover, ask, menuKeys, tell } from "./ui";
-import { LocalIcon, MoveItem, ShareItem, askRemove } from "./Cloud";
+import { CheckIcon, ChevronDownIcon, CloseIcon, DotIcon, FolderIcon, LaptopIcon, MoreIcon, PendingIcon, RefreshIcon } from "./icons";
+import { PopItem, Popover, ask, menuKeys, tell } from "./ui";
+import { MoveItem, ShareItem, askRemove } from "./Cloud";
 
 const VIEW_TABS: { value: ViewMode; label: string; title: string }[] = [
   { value: "chat", label: "对话", title: "精简阅读视图（Ctrl+O）" },
@@ -74,7 +75,7 @@ function PrBadge({ folder }: { folder: string }) {
 
   if (!pr) return null;
 
-  const icon = pr.summary === "pass" ? "✓" : pr.summary === "fail" ? "✗" : pr.summary === "pending" ? "◌" : "•";
+  const icon = pr.summary === "pass" ? <CheckIcon size={12} /> : pr.summary === "fail" ? <CloseIcon size={12} /> : pr.summary === "pending" ? <PendingIcon size={12} /> : <DotIcon size={8} />;
   const tone = pr.summary === "pass" ? " ok" : pr.summary === "fail" ? " bad" : pr.summary === "pending" ? " warn" : "";
 
   const openExternal = () => {
@@ -124,7 +125,7 @@ function PrBadge({ folder }: { folder: string }) {
             <button type="button" className="p-btn" disabled={refreshing} onClick={async () => {
               setRefreshing(true);
               try { setPr(await fetchPrInfo(folder, true)); } finally { setRefreshing(false); }
-            }}>{refreshing ? "刷新中…" : "↻ 刷新"}</button>
+            }}>{refreshing ? "刷新中…" : <><RefreshIcon size={12} /> 刷新</>}</button>
             {pr.url && <button type="button" className="p-btn" onClick={() => { setOpen(false); openExternal(); }}>浏览器打开</button>}
             {pr.summary === "fail" && (
               <button type="button" className="p-btn primary" onClick={() => {
@@ -256,9 +257,7 @@ export function Header({
             aria-label="会话操作"
             onClick={() => setMenuOpen(!menuOpen)}
           >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 6l4 4 4-4" />
-            </svg>
+            <ChevronDownIcon size={14} />
           </button>
           <Popover open={menuOpen} onClose={() => setMenuOpen(false)} anchor={moreBtn} side="below-left" label="会话操作">
             <div role="menu" className="pop-body" onKeyDown={menuKeys}>
@@ -284,7 +283,7 @@ export function Header({
               )}
             </div>
           </Popover>
-          {s.session?.local && <span className="meta folder-tag" title="保存在这台电脑上，发消息时会自动送回云端"><LocalIcon size={12} />本机</span>}
+          {s.session?.local && <span className="meta folder-tag" title="保存在这台电脑上，发消息时会自动送回云端"><LaptopIcon size={12} />本机</span>}
           {folder && <span className="meta folder-tag" title={folder}><FolderIcon size={12} />{baseName(folder)}</span>}
           {folder && <PrBadge folder={folder} />}
           {CONSENT_SHORT[s.consent] && (
@@ -316,9 +315,7 @@ export function Header({
           aria-label="视图选项"
           onClick={() => setViewOpen(!viewOpen)}
         >
-          <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
-            <circle cx="3.5" cy="8" r="1.15" /><circle cx="8" cy="8" r="1.15" /><circle cx="12.5" cy="8" r="1.15" />
-          </svg>
+          <MoreIcon />
         </button>
         <Popover open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewBtn} side="below-right" label="视图选项">
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>

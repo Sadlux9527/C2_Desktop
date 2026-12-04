@@ -157,7 +157,8 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .pop-col .pop-text { font-weight: 500; line-height: 16px; }
 .pop-desc { font-size: 11px; line-height: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .pop-check { flex: none; color: var(--accent); }
-.pop-ico { flex: none; color: var(--ink-2); }
+.pop-ico { flex: none; display: flex; color: var(--ink-2); }
+.pop-ico .folder-ico { opacity: 1; }
 .pop-item.is-danger .pop-ico { color: currentColor; }
 .pop-sep { height: 0; margin: 3px 2px; border-top: 0.5px solid var(--divider); }
 .pop-note { padding: 4px 8px; font-size: 12px; line-height: 18px; color: var(--ink-3); }
@@ -228,6 +229,10 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .top { height: 46px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; }
 .top .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top .meta { color: var(--ink-3); font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--surface); white-space: nowrap; }
+/* 图标（icons.tsx）：和文字排在一行时对齐字的中线；在弹性布局里不被压扁 */
+.lucide { flex: none; vertical-align: -0.15em; }
+.caret { transition: rotate var(--dsh-claude-timing-feedback); }
+.caret.is-open { rotate: 90deg; }
 .ghost.icon { width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; color: var(--ink-3); }
 .ghost.icon:hover { background: var(--hover); color: var(--ink); }
 .ghost.icon { transition: background-color var(--dsh-claude-timing-feedback), color var(--dsh-claude-timing-feedback), scale var(--dsh-claude-duration-instant) var(--dsh-claude-ease-standard); }
@@ -383,7 +388,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .steps { font-size: 13.5px; color: var(--ink-3); }
 .steps-head { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 2px; border-radius: 6px; max-width: 100%; text-align: left; color: var(--ink-3); transition: color var(--dur-feedback); }
 .steps-head:hover { color: var(--ink); }
-.steps .chev { display: inline-block; width: 12px; transition: transform var(--dsh-claude-timing-feedback, 120ms ease-out); }
+.steps .chev { transition: transform var(--dsh-claude-timing-feedback, 120ms ease-out); }
 .steps.open .chev { transform: rotate(90deg); }
 .steps-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -200% 0; } }
@@ -396,7 +401,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .steps-list { margin: 4px 0 2px 7px; padding-left: 14px; border-left: 0.5px solid var(--border-2); display: flex; flex-direction: column; gap: 1px; }
 .step-head { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; padding: 3px 6px; border-radius: 6px; color: var(--ink-3); }
 .step-head:hover { background: var(--surface); color: var(--ink-2); }
-.step .ic { width: 16px; flex: none; text-align: center; font-family: var(--font-code); font-size: 11px; color: var(--ink-4); }
+.step .ic { width: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-4); }
 .step .line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step.open .line { white-space: normal; word-break: break-all; }
 .step.live .line { color: var(--ink); }
@@ -785,7 +790,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
 .thumb { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 0.5px var(--border-2); }
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
-.thumb button { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 12px; line-height: 18px; }
+.thumb button { display: grid; place-items: center; position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 12px; line-height: 18px; }
 
 /* 文件附件卡（计划 1a）：和图片缩略图同高、同圆角、同一圈细边，并排在输入框上方；
    左边类型角标，右边文件名（扩展名总是看得见）+ 一行状态。点开是范围选择弹层。 */
@@ -804,7 +809,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .att-tile.is-busy .att-meta { animation: att-busy 1.4s var(--ease) infinite; }
 @keyframes att-busy { 50% { opacity: 0.45; } }
 :root[data-motion="reduced"] .att-tile.is-busy .att-meta { animation: none; }
-.att-x { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); font-size: 13px; line-height: 18px; transition: background-color var(--dur-feedback), color var(--dur-feedback); }
+.att-x { display: grid; place-items: center; position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); font-size: 13px; line-height: 18px; transition: background-color var(--dur-feedback), color var(--dur-feedback); }
 .att-x:hover { background: var(--hover); color: var(--ink); }
 
 /* 范围选择弹层 */
@@ -881,7 +886,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 .upchip-bar::-webkit-progress-value, .p-cloud-up progress::-webkit-progress-value { background: var(--accent); }
 .upchip-retry { flex: none; height: 22px; padding: 0 6px; border-radius: var(--r-row); font-size: 11.5px; color: var(--ink-2); }
 .upchip-retry:hover { background: var(--hover); color: var(--ink); }
-.upchip-x { flex: none; width: 20px; height: 20px; border-radius: 50%; color: var(--ink-3); font-size: 13px; line-height: 20px; }
+.upchip-x { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; color: var(--ink-3); font-size: 13px; line-height: 20px; }
 .upchip-x:hover { background: var(--hover); color: var(--ink); }
 /* 新对话首页：开了云端时说一句 Claude 在哪里动手 */
 .home-place-hint { margin: 0; text-align: center; font-size: 13.5px; line-height: 20px; color: var(--ink-3); }
@@ -1168,7 +1173,7 @@ button.p-path:hover { color: var(--accent); text-decoration: underline; }
 .p-card.is-undone { opacity: 0.72; }
 .p-card-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; cursor: pointer; user-select: none; min-width: 0; }
 .p-card-head:hover { background: var(--hover); }
-.p-caret { flex: none; width: 12px; font-size: 11px; color: var(--ink-3); text-align: center; }
+.p-caret { flex: none; display: inline-flex; width: 12px; color: var(--ink-3); }
 .p-kind { flex: none; font-size: 11px; padding: 1px 6px; border-radius: var(--r-xs); background: var(--surface); color: var(--ink-2); }
 .p-delta { flex: none; display: inline-flex; gap: 4px; font: 500 11.5px/1 var(--font-code); font-variant-numeric: tabular-nums; }
 .p-delta .plus { color: var(--ok); }
@@ -1273,7 +1278,7 @@ button.p-path:hover { color: var(--accent); text-decoration: underline; }
 .sp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; }
 .sp-head.clickable { cursor: pointer; border-radius: var(--r-xs); }
 .sp-head h2 { margin: 0; font: 500 12px/18px var(--font-ui); color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; }
-.sp-chev { font-size: 11px; color: var(--ink-3); }
+.sp-chev { display: inline-flex; color: var(--ink-3); }
 .sp-reading { font: 400 12px/18px var(--font-ui); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-rows { display: flex; flex-direction: column; gap: 4px; }
 .sp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; line-height: 20px; }
@@ -1453,7 +1458,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .top-title-btn .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-title-input { height: 28px; width: min(300px, 34vw); padding: 0 8px; border-radius: 7px; border: 1px solid var(--accent); background: var(--card); color: var(--ink); font-size: 13.5px; font-weight: 500; outline: none; }
 .top-more { width: 22px !important; height: 22px !important; margin-left: -4px; border-radius: 6px !important; }
-.top-more svg { width: 14px !important; height: 14px !important; transition: rotate var(--dsh-claude-duration-slide) var(--dsh-claude-ease-standard); }
+.top-more svg { transition: rotate var(--dsh-claude-duration-slide) var(--dsh-claude-ease-standard); }
 .top-more.is-open { background: var(--hover); color: var(--ink); }
 .top-more.is-open svg { rotate: 180deg; }
 .top-view-btn.is-open { background: var(--hover); color: var(--ink); }
@@ -1657,7 +1662,6 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 /* ---- 顶栏按钮（12-01，12-02 整理）：照 DSH header-band，右上角只留「对话 / 轨迹」、⋯ 视图菜单、工作区图标；
    28px 无底板图标、悬停才出底板。工作区打开时不加底板，只把图标转成正文色，靠图里那条线的位置看开合 ---- */
 .top .ghost.icon { width: 28px; height: 28px; }
-.top .ghost.icon svg { width: 16px; height: 16px; }
 .rpanel-toggle.on { color: var(--ink); }
 /* 图标里那条分隔线：悬停时往「点了会变成的样子」挪一点。收起态线贴边，展开态在原位 */
 .pane-line { transition: transform var(--dsh-claude-duration-slide) var(--dsh-claude-ease-settle); }
@@ -1709,7 +1713,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 :is(.term-chip, .pv-srv)[data-status="live"] .term-dot { background: var(--ok); opacity: 1; }
 :is(.term-chip, .pv-srv)[data-status="starting"] .term-dot { background: var(--ok); opacity: .5; }
 :is(.term-chip, .pv-srv)[data-status="failed"] .term-dot { background: var(--bad); opacity: 1; }
-.term-chip-x { flex: none; width: 20px; height: 20px; margin-right: 3px; border-radius: var(--r-xs); color: var(--ink-3); font-size: 14px; line-height: 1; opacity: 0; transition: opacity var(--dur-feedback), background var(--dur-feedback); }
+.term-chip-x { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 3px; border-radius: var(--r-xs); color: var(--ink-3); font-size: 14px; line-height: 1; opacity: 0; transition: opacity var(--dur-feedback), background var(--dur-feedback); }
 .term-chip:hover .term-chip-x, .term-chip[data-on] .term-chip-x, .term-chip-x:focus-visible { opacity: 1; }
 .term-chip-x:hover { background: var(--hover); color: var(--ink); }
 .term-add { width: 26px; height: 26px; font-size: 17px; flex: none; }
@@ -1803,8 +1807,6 @@ html.popout, html.popout body { background: var(--canvas); }
 .proj-dlg-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-2); }
 .proj-dlg-row .set-sel { flex: 1; min-width: 0; }
 .proj-dlg-pre { max-height: 160px; }
-.local-ic { flex: none; color: var(--ink-3); }
-.folder-tag .local-ic { margin-right: 4px; vertical-align: -2px; }
 
 /* C2 Cloud 设置：「云端」「插件」两页（CloudSettings.tsx） */
 .set-pane[data-cloud] > section { display: flex; flex-direction: column; gap: 10px; }
