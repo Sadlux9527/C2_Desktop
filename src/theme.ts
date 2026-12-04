@@ -279,6 +279,11 @@ export function resolveCssHex(varName: string, fallback = "#d97757"): string {
   return `#${hex(p[0])}${hex(p[1])}${hex(p[2])}`;
 }
 
+// 被遮挡的 WKWebView 暂停绘制，但仍会收到回答并装卸对话行。
+const syncVisibility = () => document.documentElement.toggleAttribute("data-page-hidden", document.hidden);
+syncVisibility();
+document.addEventListener("visibilitychange", syncVisibility);
+
 // 系统外观或减弱动效变化时只按最新落盘主题重绘样式，不写回 localStorage（避免多窗口旧副本覆盖主窗口新配色）
 const follow = () => applyTheme(loadTheme(), true, false);
 darkMedia.addEventListener("change", follow);

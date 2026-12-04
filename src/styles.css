@@ -94,6 +94,13 @@ input, textarea, select { font: inherit; color: inherit; }
 ::-webkit-scrollbar-thumb { background: var(--dsh-claude-scrollbar); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--dsh-claude-scrollbar-hover); background-clip: content-box; }
 
+/* 遮挡期间直接显示对话、轮次导航和侧栏状态，避免 WebKit 为已移除的行保留动画和过渡。 */
+:root[data-page-hidden] :is(.chat-wrap, .chat-wrap *, .conv, .conv *),
+:root[data-page-hidden] :is(.chat-wrap, .chat-wrap *, .conv, .conv *)::before,
+:root[data-page-hidden] :is(.chat-wrap, .chat-wrap *, .conv, .conv *)::after {
+  animation: none !important;
+  transition: none !important;
+}
 /* 动效档位「减弱」：所有过渡和动画 0.01ms，循环只跑一遍停在最后一帧。分段控件的滑动高亮照样滑（.seg 那里另说） */
 :root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after {
   animation-duration: var(--dsh-claude-duration-reduced) !important;
@@ -254,6 +261,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .col { max-width: 776px; margin: 0 auto; padding: 12px 28px 40px; display: flex; flex-direction: column; gap: 14px; }
 /* 流式上移时列被往下放回原位：只在滑动期间裁掉下方溢出，免得位移撑大 scrollHeight、打乱跟随判断 */
 .col-clip.sliding { overflow-y: clip; overflow-x: visible; }
+.col-clip.sliding > .col, .col-clip.sliding > .col > .working { position: relative; }
 .more { align-self: center; padding: 6px 14px; border-radius: 8px; color: var(--ink-3); font-size: 13px; }
 .more:hover { background: var(--surface-2); color: var(--ink); }
 
@@ -349,19 +357,15 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .tk-del { color: var(--bad); background: color-mix(in oklch, var(--bad) 10%, transparent); }
 .table-wrap { overflow-x: auto; margin: 0 0 1em; border: 0.5px solid var(--border-2); border-radius: 10px; }
 .prose table { border-collapse: collapse; font-family: var(--font-ui); font-size: 14px; min-width: 100%; }
-/* 表格横向放不下时，哪边还有内容哪边就出一道阴影（滚动驱动动画；不支持的浏览器就没有阴影） */
-@supports (animation-timeline: scroll()) {
-  .table-wrap { display: flex; }
-  .table-wrap > table { flex: 1 0 auto; }
-  .table-wrap::before, .table-wrap::after {
-    content: ""; position: sticky; z-index: 1; flex: none; width: 14px; pointer-events: none; opacity: 0;
-    animation: linear both; animation-timeline: scroll(nearest inline);
-  }
-  .table-wrap::before { left: 0; margin-right: -14px; background: linear-gradient(to right, color-mix(in srgb, #000 12%, transparent), transparent); animation-name: shade-start; }
-  .table-wrap::after { right: 0; margin-left: -14px; background: linear-gradient(to left, color-mix(in srgb, #000 12%, transparent), transparent); animation-name: shade-end; }
+/* 两端的遮盖随内容滚动，露出固定在边缘的阴影。表格换页时无需创建滚动时间线。 */
+.table-wrap {
+  background:
+    linear-gradient(to right, var(--canvas) 40%, transparent) left center / 24px 100% local,
+    linear-gradient(to left, var(--canvas) 40%, transparent) right center / 24px 100% local,
+    linear-gradient(to right, rgb(0 0 0 / 12%), transparent) left center / 14px 100% scroll,
+    linear-gradient(to left, rgb(0 0 0 / 12%), transparent) right center / 14px 100% scroll;
+  background-repeat: no-repeat;
 }
-@keyframes shade-start { from { opacity: 0; } 4%, to { opacity: 1; } }
-@keyframes shade-end { from, 96% { opacity: 1; } to { opacity: 0; } }
 .prose th, .prose td { padding: 7px 12px; border-bottom: 0.5px solid var(--border-1); text-align: left; vertical-align: top; }
 .prose th { background: var(--table-head); font-weight: 600; }
 .prose tr:last-child td { border-bottom: 0; }

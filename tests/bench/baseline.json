@@ -1,85 +1,85 @@
 {
   "Mac17,3，Apple M5，macOS 26.7.3，窗口在前台": {
-    "at": "2026-12-04T01:05:50.190Z",
-    "commit": "1bb87e9",
+    "at": "2026-12-04T05:00:38.031Z",
+    "commit": "33d545c",
     "results": {
       "启动到第一帧": {
-        "value": 382,
+        "value": 411,
         "unit": "毫秒",
         "base": true
       },
       "启动到对话列表出来": {
-        "value": 374,
+        "value": 403,
         "unit": "毫秒",
         "base": true
       },
       "点开 300 条的对话，没有缓存": {
-        "value": 100,
+        "value": 102,
         "unit": "毫秒",
         "base": true
       },
       "点开 1200 条的对话，没有缓存": {
-        "value": 252,
+        "value": 268,
         "unit": "毫秒",
         "base": true
       },
       "点开 4800 条的对话，没有缓存": {
-        "value": 1223,
+        "value": 1012,
         "unit": "毫秒",
         "base": true
       },
       "点开 300 条的对话，有缓存": {
-        "value": 111.5,
+        "value": 110,
         "unit": "毫秒",
         "base": true
       },
       "点开 1200 条的对话，有缓存": {
-        "value": 218,
+        "value": 216.5,
         "unit": "毫秒",
         "base": true
       },
       "点开 4800 条的对话，有缓存": {
-        "value": 854.5,
+        "value": 827.5,
         "unit": "毫秒",
         "base": true
       },
       "输入框打一个字，到下一帧": {
-        "value": 14.5,
+        "value": 11,
         "unit": "毫秒",
         "base": true
       },
       "打开设置，到下一帧": {
-        "value": 43,
+        "value": 47,
         "unit": "毫秒",
         "base": true
       },
       "关闭设置，到下一帧": {
-        "value": 28,
+        "value": 29,
         "unit": "毫秒",
         "base": true
       },
       "打开搜索，到下一帧": {
-        "value": 41,
+        "value": 43,
         "unit": "毫秒",
         "base": true
       },
       "关闭搜索，到下一帧": {
-        "value": 32,
+        "value": 33,
         "unit": "毫秒",
         "base": true
       },
       "流式，300 条，每次刷新占主线程": {
-        "value": 6.17,
+        "value": 5.97,
         "unit": "毫秒",
         "base": true
       },
       "流式，1200 条，每次刷新占主线程": {
-        "value": 7.16,
+        "value": 6.94,
         "unit": "毫秒",
         "base": true
       },
       "流式，4800 条，每次刷新占主线程": {
-        "value": 13,
+        "value": 11.63,
         "unit": "毫秒",
         "base": true
       },
@@ -109,12 +109,12 @@
         "base": true
       },
       "流式，4800 条，掉帧的比例": {
-        "value": 1.49,
+        "value": 0.9,
         "unit": "%",
         "base": false
       },
       "来回切 10 轮之后的内存": {
-        "value": 254.64,
+        "value": 234.49,
         "unit": "MB",
         "base": true
       }

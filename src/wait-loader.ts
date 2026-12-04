@@ -1,3 +1,4 @@
+import { easeValueAt } from "./easing";
 import { motionMs, motionReduced } from "./motion";
 
 /*
@@ -38,49 +39,9 @@ const EASE_FALLBACK: Record<string, string> = {
   "--dsh-claude-ease-dot-swirl": "cubic-bezier(0.28, 0, 0.2, 1)",
   "--dsh-claude-ease-damped-out": "cubic-bezier(0.33, 1, 0.68, 1)",
 };
-const KEYWORD_CURVES: Record<string, readonly [number, number, number, number]> = {
-  linear: [0, 0, 1, 1],
-  ease: [0.25, 0.1, 0.25, 1],
-  "ease-in": [0.42, 0, 1, 1],
-  "ease-out": [0, 0, 0.58, 1],
-  "ease-in-out": [0.42, 0, 0.58, 1],
-};
-const CURVES = new Map<string, readonly [number, number, number, number]>();
-
 function motionEase(token: string): string {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
   return raw || EASE_FALLBACK[token] || "linear";
-}
-
-function parseCurve(easing: string): readonly [number, number, number, number] {
-  const value = easing.trim();
-  const held = CURVES.get(value) ?? KEYWORD_CURVES[value];
-  if (held) return held;
-  const m = /^cubic-bezier\(([^)]+)\)$/.exec(value);
-  const parts = m ? m[1].split(",").map((p) => Number(p.trim())) : [];
-  const points = (parts.length === 4 && parts.every(Number.isFinite) ? parts : [0, 0, 1, 1]) as unknown as readonly [number, number, number, number];
-  CURVES.set(value, points);
-  return points;
-}
-
-function bezierAt(t: number, a: number, b: number) {
-  const r = 1 - t;
-  return 3 * r * r * t * a + 3 * r * t * t * b + t * t * t;
-}
-
-function easeValueAt(easing: string, p: number): number {
-  if (p <= 0) return 0;
-  if (p >= 1) return 1;
-  if (easing.trim() === "linear") return p;
-  const [x1, y1, x2, y2] = parseCurve(easing);
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 24; i += 1) {
-    const mid = (lo + hi) / 2;
-    if (bezierAt(mid, x1, x2) < p) lo = mid;
-    else hi = mid;
-  }
-  return bezierAt((lo + hi) / 2, y1, y2);
 }
 
 const motionEaseAt = (token: string, p: number) => easeValueAt(motionEase(token), p);
@@ -115,7 +76,7 @@ function shareAt(turn: number, alternate: boolean, time: number): number {
 }
 
 /** 距离动画下一次走到这些进度点还有多久（毫秒，最多一整圈）。 */
-function waitFor(clock: MotionClock, shares: number[]): number {
+function waitFor(clock: Pick<MotionClock, "turn" | "alternate" | "active">, shares: number[]): number {
   const cycle = clock.turn * (clock.alternate ? 2 : 1);
   for (let waited = 0; waited <= cycle; waited += 1) {
     const share = shareAt(clock.turn, clock.alternate, clock.active + waited);
@@ -318,14 +279,23 @@ function anchor(dots: HTMLElement[], start: number, targetRel?: number, landShar
   });
 }
 
+// 节点卸载后，getAnimations() 在部分引擎中已经查不到仍在播放的交接动画。
+const openingFades = new WeakMap<HTMLElement, () => void>();
+const dotAnimations = new WeakMap<Element, Animation[]>();
+
 function dropHandOver(loader: HTMLElement) {
+  openingFades.get(loader)?.();
   for (const dot of loader.querySelectorAll(`.${DOT}`)) {
-    for (const a of dot.getAnimations()) if (a.id === HAND_OVER) a.cancel();
+    for (const a of dotAnimations.get(dot) ?? []) a.cancel();
+    dotAnimations.delete(dot);
   }
 }
 
 function handOverAnimation(dot: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions, start: number): Animation {
   const a = dot.animate(keyframes, { ...options, id: HAND_OVER });
+  const animations = dotAnimations.get(dot);
+  if (animations) animations.push(a);
+  else dotAnimations.set(dot, [a]);
   a.startTime = start;
   return a;
 }
@@ -339,17 +309,34 @@ function open(loader: HTMLElement, to: WaitLoaderMotion) {
   place(loader, to, null);
   const lane = timingOf(laneOf(loader, to));
   const start = timelineNow();
-  const dots = dotsOf(loader, to);
-  const clocks = anchor(dots, start);
-  for (const [at, dot] of dots.entries()) {
-    const clock = clocks[at];
-    handOverAnimation(dot, [{ opacity: 0 }, { opacity: 1 }], {
-      duration: clock.turn * lane.fade,
-      delay: lane.arrives.length === 0 ? 0 : waitFor(clock, lane.arrives),
-      easing: motionEase("--dsh-claude-ease-damped-out"),
-      fill: "both",
-    }, start);
-  }
+  const ease = motionEase("--dsh-claude-ease-damped-out");
+  // 开场时这条道刚出现，CSS 时钟从零开始。只给透明度做淡入，不接管点本身的循环动画。
+  const fades = dotsOf(loader, to).map((dot) => {
+    const style = getComputedStyle(dot);
+    const turn = parseFloat(style.animationDuration) * 1000;
+    const active = -parseFloat(style.animationDelay) * 1000;
+    const clock = { turn, active, alternate: style.animationDirection === "alternate" };
+    const delay = lane.arrives.length ? waitFor(clock, lane.arrives) : 0;
+    return { dot, delay, duration: Math.max(1, turn * lane.fade) };
+  });
+  let raf = 0;
+  const finish = () => {
+    cancelAnimationFrame(raf);
+    for (const { dot } of fades) dot.style.removeProperty("opacity");
+    openingFades.delete(loader);
+  };
+  const paint = (now: number) => {
+    let pending = false;
+    for (const { dot, delay, duration } of fades) {
+      const p = (now - start - delay) / duration;
+      dot.style.opacity = String(easeValueAt(ease, p));
+      if (p < 1) pending = true;
+    }
+    if (pending && loader.isConnected) raf = requestAnimationFrame(paint);
+    else finish();
+  };
+  openingFades.set(loader, finish);
+  paint(start);
 }
 
 function arrivingSwirlKeyframes(sample: DotSampler, fromPos: Pose, toPos: Pose, c: { x: number; y: number }, wait: number, swirlEnd: number, landEnd: number): Keyframe[] {
@@ -494,7 +481,7 @@ function handOver(loader: HTMLElement, state: LoaderState, from: WaitLoaderMotio
   dropHandOver(loader);
   state.motion = to;
   const n = ++state.handOvers;
-  if (motionReduced() || !rendered(loader)) {
+  if (document.hidden || motionReduced() || !rendered(loader)) {
     place(loader, to, null);
     return;
   }
@@ -528,7 +515,7 @@ export function buildWaitLoader(loader: HTMLElement) {
   loader.replaceChildren();
   for (const { lane, dots } of LANES) {
     const box = document.createElement("span");
-    box.className = `wl-lane ${lane}`;
+    box.className = `wl-lane ${lane} ${RESTING}`;
     for (let i = 0; i < dots; i += 1) {
       const dot = document.createElement("i");
       dot.className = DOT;
@@ -578,5 +565,6 @@ export function resyncWaitLoader(loader: HTMLElement) {
 export function releaseWaitLoader(loader: HTMLElement) {
   const state = loaders.get(loader);
   if (state?.pending != null) cancelAnimationFrame(state.pending);
+  dropHandOver(loader);
   loaders.delete(loader);
 }
