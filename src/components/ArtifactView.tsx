@@ -255,7 +255,7 @@ export function ArtifactsTab() {
   );
 
   return (
-    <div className="p-preview p-surface-card">
+    <div className="p-preview">
       <div className="p-preview-bar">
         <button ref={pickBtn} type="button" className="p-btn art-pick" onClick={() => setPickOpen((o) => !o)} aria-haspopup="menu" aria-expanded={pickOpen} title="换一个成品">
           <span className="art-pick-name">{meta.title}</span><ChevronDownIcon size={12} />

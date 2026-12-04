@@ -13,7 +13,7 @@ import { cloudList, cloudPart, cloudRemove, newId, type CloudEntry } from "../cl
 import { addUpload, dropUpload, retryUpload, useUploads } from "../cloud/upload";
 import { cloudRecords, cloudSignature, isCloudChange, laterChanges, undoable, type CloudRecord } from "../cloud/panel";
 import { sz } from "../cloud/steps";
-import { Caret, CheckIcon, ChevronLeftIcon, CloseIcon, RefreshIcon } from "./icons";
+import { Caret, CheckIcon, ChevronLeftIcon, CloseIcon, FileKindIcon, RefreshIcon } from "./icons";
 import { DownloadButton } from "./Cloud";
 import { ask, askText } from "./ui";
 
@@ -378,6 +378,7 @@ export function CloudFilesTab({ head }: { head: React.ReactNode }) {
               <div className={"p-trow p-cloud-row" + (e.dir ? " is-dir" : "")} style={pad} title={full} data-path={full}
                 onClick={() => (e.dir ? toggle(full) : setViewing(full))}>
                 <span className="p-caret">{e.dir && <Caret open={expanded} />}</span>
+                <FileKindIcon name={e.name} dir={e.dir} />
                 <span className="p-tname">{e.name}</span>
                 <span className="grow" />
                 {!e.dir && <span className="p-cloud-sz">{sz(e.size || 0)}</span>}
@@ -396,12 +397,12 @@ export function CloudFilesTab({ head }: { head: React.ReactNode }) {
   };
 
   return (
-    <div className="p-files p-surface-card" data-cloud="files">
+    <div className="p-files" data-cloud="files">
       <div className="p-toolbar">
         {head}
         <span className="grow" />
         <button type="button" className="p-btn" onClick={() => void upload()} title="把这台电脑上的文件发到云端工作文件夹（不会附在下一条消息里）">上传…</button>
-        <button type="button" className="p-btn" onClick={reloadAll} title="刷新"><RefreshIcon size={12} /> 刷新</button>
+        <button type="button" className="ghost icon" onClick={reloadAll} title="刷新" aria-label="刷新"><RefreshIcon size={14} /></button>
         <input ref={picker} type="file" multiple hidden className="p-cloud-pick"
           onChange={(e) => { for (const f of [...(e.target.files || [])]) void addUpload("panel", { file: f }, true); e.target.value = ""; }} />
       </div>

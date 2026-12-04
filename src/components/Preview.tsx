@@ -220,7 +220,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
   const idle = launch.configs.filter((c) => !runningCmds.has(c.command));
 
   return (
-    <div className="p-preview p-surface-card" hidden={!shown}>
+    <div className="p-preview" hidden={!shown}>
       {(tabs.length > 0 || adding) && (
         <div className="term-bar">
           <div className="term-tabs" role="tablist" aria-label="预览">

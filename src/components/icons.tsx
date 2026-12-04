@@ -3,9 +3,9 @@
 // 例外：Brand.tsx 的标识、天鹅、上下文圆环，和顶栏两个收起按钮（里面那条线自己会动）。
 import {
   AppWindow, Archive, ArchiveRestore, ArrowUp, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, Clock,
-  Cloud, Copy, CornerDownLeft, Ellipsis, ExternalLink, Eye, EyeOff, FilePen, FileText, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History,
+  Cloud, Copy, CornerDownLeft, Ellipsis, ExternalLink, Eye, EyeOff, File, FileArchive, FileCode, FileImage, FilePen, FileSpreadsheet, FileText, FileDiff, Files, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History, Info,
   Keyboard, Laptop, List, Loader, MessageCircle, MessageCirclePlus, MessageSquare, Monitor, NotebookText, Palette, PencilLine, Plug, Plus, RefreshCw, RotateCcw,
-  Search, Settings, Shield, SlidersHorizontal, Sparkles, Star, Target, Terminal, Trash2, ArrowLeftRight, X, Zap, type LucideIcon,
+  Search, Settings, Shield, SlidersHorizontal, Sparkles, SquareTerminal, Star, Target, Terminal, Trash2, ArrowLeftRight, X, Zap, type LucideIcon,
 } from "lucide-react";
 
 export interface IconProps { size?: number; className?: string }
@@ -29,6 +29,7 @@ export const ClockIcon = icon(Clock);
 export const CloseIcon = icon(X);
 export const CloudIcon = icon(Cloud);
 export const CopyIcon = icon(Copy);
+export const DiffIcon = icon(FileDiff);
 export const DotIcon = icon(Circle);
 export const EnterIcon = icon(CornerDownLeft);
 export const ExternalIcon = icon(ExternalLink);
@@ -36,6 +37,7 @@ export const EyeIcon = icon(Eye);
 export const EyeOffIcon = icon(EyeOff);
 export const FileEditIcon = icon(FilePen);
 export const FileIcon = icon(FileText);
+export const FilesIcon = icon(Files);
 /** 项目文件夹名字前面的小图标，比文字淡一点 */
 export const FolderIcon = icon(Folder, 13, "folder-ico");
 export const FolderOpenIcon = icon(FolderOpen);
@@ -43,6 +45,7 @@ export const FolderPlusIcon = icon(FolderPlus);
 export const FolderTreeIcon = icon(FolderTree);
 export const GlobeIcon = icon(Globe);
 export const HistoryIcon = icon(History);
+export const InfoIcon = icon(Info);
 export const KeyboardIcon = icon(Keyboard);
 export const LaptopIcon = icon(Laptop);
 export const ListIcon = icon(List);
@@ -52,6 +55,7 @@ export const MessageIcon = icon(MessageCircle);
 export const MessagePlusIcon = icon(MessageCirclePlus);
 export const MoreIcon = icon(Ellipsis);
 export const NoteIcon = icon(MessageSquare);
+export const OutputIcon = icon(SquareTerminal);
 export const PackageIcon = icon(Box);
 export const PaletteIcon = icon(Palette);
 export const PencilIcon = icon(PencilLine);
@@ -73,6 +77,20 @@ export const TerminalIcon = icon(Terminal);
 export const ThinkIcon = icon(Sparkles);
 export const TrashIcon = icon(Trash2);
 export const ZapIcon = icon(Zap);
+
+const KINDS: [RegExp, Icon][] = [
+  [/\.(png|jpe?g|gif|webp|svg|ico|icns|heic|avif|bmp|tiff?)$/i, icon(FileImage)],
+  [/\.(xlsx?|csv|tsv|numbers)$/i, icon(FileSpreadsheet)],
+  [/\.(zip|t?gz|tar|7z|rar|xz|bz2|dmg)$/i, icon(FileArchive)],
+  [/\.(md|mdx|txt|pdf|docx?|pptx?|pages|key|rtf|log)$/i, FileIcon],
+  [/\.(tsx?|jsx?|mjs|cjs|rs|py|go|java|kt|swift|c|cc|cpp|h|hpp|cs|rb|php|sh|zsh|ps1|sql|html?|css|scss|less|vue|svelte|json|jsonc|ya?ml|toml|xml|lua|dart)$/i, icon(FileCode)],
+];
+const PlainFile = icon(File), PlainDir = icon(Folder);
+/** 文件列表行首：按扩展名分几类 */
+export const FileKindIcon = ({ name, dir, size = 14 }: { name: string; dir?: boolean; size?: number }) => {
+  const I = dir ? PlainDir : KINDS.find(([re]) => re.test(name))?.[1] ?? PlainFile;
+  return <I size={size} className="p-fico" />;
+};
 
 /** 展开箭头：收着朝右，打开转到朝下 */
 export const Caret = ({ open, size = 12 }: { open: boolean; size?: number }) => <ChevronRightIcon size={size} className={open ? "caret is-open" : "caret"} />;

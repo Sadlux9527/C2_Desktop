@@ -3,8 +3,9 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { usePresence } from "../motion";
 import { useShallow } from "zustand/react/shallow";
 import { transport } from "../bridge";
-import { cloudOn, convCloud, folderOf, useC2, type PanelTab } from "../store";
-import { Caret, CheckIcon, ChevronLeftIcon, CloseIcon, ExternalIcon, FolderIcon, NoteIcon, RefreshIcon } from "./icons";
+import { PANEL_TABS, cloudOn, convCloud, folderOf, useC2, type PanelTab } from "../store";
+import { crawl, forgetFiles, matchFiles } from "../cli";
+import { AgentIcon, Caret, CheckIcon, ChevronLeftIcon, CloseIcon, DiffIcon, ExternalIcon, FileKindIcon, FilesIcon, FolderOpenIcon, GlobeIcon, InfoIcon, NoteIcon, OutputIcon, PackageIcon, PlusIcon, RefreshIcon, TerminalIcon, type Icon } from "./icons";
 import { CloudChangesTab, CloudFilesTab, CloudOutputTab, useCloudRecords } from "./CloudPanel";
 import {
   buildDiffRows, changedLine, diffLines, isChangeRecord, splitLines,
@@ -35,7 +36,7 @@ interface DiffComment { key: string; file: string; line: number; text: string }
 
 function ChangesTab({ items, root }: { items: ActivityRecord[]; root: string }) {
   const editor = useC2((s) => s.prefs.editor || "vscode");
-  const { undoChange, undoAllChanges, openInEditor, openPanelFile, send } = useC2.getState();
+  const { undoChange, undoAllChanges, openInEditor, openPanelFile, send, setPanelTab } = useC2.getState();
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [comments, setComments] = useState<Record<string, DiffComment>>({});
   const [draftKey, setDraftKey] = useState<string | null>(null);
@@ -79,7 +80,15 @@ function ChangesTab({ items, root }: { items: ActivityRecord[]; root: string }) 
   };
 
   if (!root) return <div className="p-empty">当前对话没有关联项目文件夹。</div>;
-  if (!items.length) return <div className="p-empty">这个项目文件夹还没有文件改动记录。</div>;
+  if (!items.length) return (
+    <div className="p-empty">
+      Claude 改过的文件会列在这里。
+      <div className="p-empty-acts">
+        <button type="button" className="p-btn" onClick={() => setPanelTab("files")}>看文件</button>
+        <button type="button" className="p-btn" onClick={() => setPanelTab("terminal")}>开终端</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="p-stack">
@@ -274,6 +283,18 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
     row?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [focusLine, fileText?.text]);
 
+  // 按名字找：在整个项目里找，不只是展开的这几层
+  const [find, setFind] = useState("");
+  const [found, setFound] = useState<string[] | null>(null);
+  useEffect(() => { setFind(""); }, [root]);
+  useEffect(() => {
+    const q = find.trim();
+    if (!root || !q) { setFound(null); return; }
+    let dead = false;
+    void crawl(root).then((all) => { if (!dead) setFound(matchFiles(all, q, 200)); });
+    return () => { dead = true; };
+  }, [root, find]);
+
   const toggleDir = (rel: string) => {
     setOpenDirs((prev) => {
       const next = new Set(prev);
@@ -360,6 +381,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
             onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ rel: full, isDir, x: e.clientX, y: e.clientY, open: true }); }}
           >
             <span className="p-caret">{isDir && <Caret open={expanded} />}</span>
+            <FileKindIcon name={name} dir={isDir} />
             <span className="p-tname">{name}</span>
             {hasDraft && <span className="p-draft-tag" title="有没保存的修改">未保存</span>}
             {isTouched && <i className="p-dot" title="本次有改动" />}
@@ -371,14 +393,30 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
   };
 
   return (
-    <div className="p-files p-surface-card">
+    <div className="p-files">
       <div className="p-toolbar">
         {head}
-        <span className="p-path folder-tag" title={root}><FolderIcon />{baseName(root)}</span>
-        <span className="grow" />
-        <button type="button" className="p-btn" onClick={() => { for (const d of openDirs) loadDir(d); }} title="刷新目录"><RefreshIcon size={12} /> 刷新</button>
+        <input type="search" className="p-find" value={find} placeholder="按文件名找" aria-label="按文件名找" spellCheck={false}
+          onFocus={() => { if (!find) forgetFiles(root); }}
+          onChange={(e) => setFind(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape" && find) { e.preventDefault(); e.stopPropagation(); setFind(""); } }} />
+        <button type="button" className="ghost icon" onClick={() => { for (const d of openDirs) loadDir(d); }} title="刷新目录" aria-label="刷新目录"><RefreshIcon size={14} /></button>
+        <button type="button" className="ghost icon" onClick={() => void revealInFinder("")} title={`在 ${FILE_MANAGER} 中显示`} aria-label={`在 ${FILE_MANAGER} 中显示`}><FolderOpenIcon size={14} /></button>
       </div>
-      <div className="p-tree">{renderDir("", 0)}</div>
+      <div className="p-where" title={root}>{root}</div>
+      <div className="p-tree">
+        {!find.trim() ? renderDir("", 0) : !found ? <div className="p-muted p-where">正在找…</div> : !found.length ? <div className="p-empty">没有名字带「{find.trim()}」的文件。</div> : found.map((p) => {
+          const name = baseName(p);
+          return (
+            <div key={p} className={"p-trow" + (touched.has(p) ? " is-touched" : "")} style={{ paddingLeft: 8 }} title={p} onClick={() => openPanelFile(p)}
+              onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ rel: p, isDir: false, x: e.clientX, y: e.clientY, open: true }); }}>
+              <FileKindIcon name={name} />
+              <span className="p-tname">{name}</span>
+              <span className="p-tdir">{p.slice(0, -name.length - 1)}</span>
+            </div>
+          );
+        })}
+      </div>
       <Popover open={!!ctxMenu?.open} onClose={() => setCtxMenu((m) => m && { ...m, open: false })}
         at={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : undefined} label="文件操作">
         {ctxMenu && (
@@ -778,6 +816,82 @@ export function PopoutPanel({ tab }: { tab: PanelTab }) {
   );
 }
 
+// ---- 标签条 ----
+const TAB_ICON: Record<PanelTab, Icon> = {
+  changes: DiffIcon, files: FilesIcon, output: OutputIcon, terminal: TerminalIcon, preview: GlobeIcon, artifacts: PackageIcon, tasks: AgentIcon, details: InfoIcon,
+};
+const TAB_DESC: Record<PanelTab, string> = {
+  changes: "Claude 改过的文件，能看差别和撤销", files: "项目文件夹里的文件", output: "Claude 跑过的命令", terminal: "在项目文件夹里开终端",
+  preview: "打开本机的网页应用", artifacts: "Claude 做好的页面和图", tasks: "子任务和后台命令", details: "用量、用时和产出",
+};
+const count = (n: number) => (n > 0 ? <em className="p-tab-n">{n > 99 ? "99+" : n}</em> : null);
+
+/** 开着的标签，右边「+」里是没开的。放不下时横着滚，选中的总在看得见的地方。 */
+function PanelTabs({ cur, tabs, fresh }: { cur: PanelTab | null; tabs: PanelTab[]; fresh: Partial<Record<PanelTab, number>> }) {
+  const { setPanelTab, closePanelTab } = useC2.getState();
+  const box = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const rest = PANEL_TABS.filter((t) => !tabs.includes(t));
+  const focusCur = () => requestAnimationFrame(() => (box.current?.querySelector<HTMLElement>('[aria-selected="true"]') ?? more.current)?.focus());
+  useEffect(() => {
+    box.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [cur, tabs]);
+  const onKey = (e: React.KeyboardEvent) => {
+    const i = tabs.indexOf(cur!), n = tabs.length;
+    const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); setPanelTab(tabs[to]); focusCur(); }
+    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); closePanelTab(cur!); focusCur(); }
+  };
+  return (
+    <div className="ptabs">
+      <div ref={box} className="term-tabs" role="tablist" aria-label="面板标签">
+        {tabs.map((t) => (
+          <div key={t} className="term-chip" role="presentation" data-on={t === cur || undefined}>
+            <button type="button" role="tab" aria-selected={t === cur} tabIndex={t === cur ? 0 : -1} className="term-chip-main"
+              onClick={() => setPanelTab(t)} onKeyDown={onKey}
+              onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+              onAuxClick={(e) => { if (e.button === 1) closePanelTab(t); }}>
+              <span className="term-chip-label">{PANEL_TITLES[t]}</span>{count(fresh[t] ?? 0)}
+            </button>
+            <button type="button" tabIndex={-1} className="term-chip-x" aria-label={`关闭${PANEL_TITLES[t]}`} title="关闭" onClick={() => closePanelTab(t)}><CloseIcon size={12} /></button>
+          </div>
+        ))}
+      </div>
+      {rest.length > 0 && (
+        <>
+          <button ref={more} type="button" className="ghost icon term-add" title="打开其他标签" aria-label="打开其他标签" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <PlusIcon size={14} />{count(rest.reduce((n, t) => n + (fresh[t] ?? 0), 0))}
+          </button>
+          <Popover open={open} onClose={() => setOpen(false)} anchor={more} side="below-left" label="打开其他标签">
+            <div role="menu" className="pop-body" onKeyDown={menuKeys}>
+              {rest.map((t) => {
+                const I = TAB_ICON[t];
+                return <PopItem key={t} icon={<I />} title={TAB_DESC[t]} onClick={() => { setOpen(false); setPanelTab(t); }}>{PANEL_TITLES[t]}{count(fresh[t] ?? 0)}</PopItem>;
+              })}
+            </div>
+          </Popover>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 标签全关掉以后 */
+function PanelStart() {
+  return (
+    <div className="p-start">
+      {(["files", "terminal", "preview", "artifacts"] as const).map((t) => {
+        const I = TAB_ICON[t];
+        return (
+          <button key={t} type="button" onClick={() => useC2.getState().setPanelTab(t)}>
+            <I /><b>{PANEL_TITLES[t]}</b><span>{TAB_DESC[t]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // ---- 右侧面板主组件 ----
 export function RightPanel() {
   const open = useC2((st) => st.panelOpen);
@@ -788,22 +902,21 @@ export function RightPanel() {
 
 function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean; closing: boolean }) {
   const s = useC2(useShallow((st) => ({
-    tab: st.panelTab, width: st.panelWidth, unseen: st.unseen,
+    tab: st.panelTabs.includes(st.panelTab) ? st.panelTab : null, tabs: st.panelTabs, width: st.panelWidth, unseen: st.unseen,
   })));
-  const { setPanel, setPanelTab, setPanelWidth } = useC2.getState();
+  const { setPanel, setPanelWidth } = useC2.getState();
   const drag = useRef<[number, number] | null>(null);
   const d = usePanelData();
   const popped = usePopouts();
   const [canPop, setCanPop] = useState(false);
   useEffect(() => { void popoutSupported().then(setCanPop); }, []);
   // 预览第一次打开以后就一直挂着，切到别的标签只是隐藏：iframe 一卸载页面状态就没了。
-  // 收起整个侧栏时还是会卸载（标签和地址记着，展开后重新加载）。
+  // 关掉「预览」标签或者收起整个侧栏才会卸载（里面开着的页面和地址记着，再打开时重新加载）。
   const [pvSeen, setPvSeen] = useState(false);
+  const pvOpen = s.tabs.includes("preview");
   useEffect(() => { if (open && s.tab === "preview") setPvSeen(true); }, [open, s.tab]);
 
-  const badge = (n: number) => (n > 0 ? <em className="p-tab-n">{n > 99 ? "99+" : n}</em> : null);
-  const away = popped[s.tab] != null;
-  const liveTasks = d.liveTasks;
+  const away = s.tab && popped[s.tab] != null;
 
   return (
     <aside
@@ -829,38 +942,23 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
         }}
       />
       <header className="rpanel-head">
-        <Segments<PanelTab>
-          small
-          label="侧栏标签"
-          value={s.tab}
-          onChange={setPanelTab}
-          options={[
-            { value: "changes", label: <>改动{badge(s.unseen.changes)}</> },
-            { value: "files", label: "文件" },
-            { value: "output", label: <>输出{badge(s.unseen.output)}</> },
-            { value: "terminal", label: "终端" },
-            { value: "preview", label: "预览" },
-            { value: "artifacts", label: "成品" },
-            { value: "tasks", label: <>任务{badge(liveTasks)}</> },
-            { value: "details", label: "详情" },
-          ]}
-        />
+        <PanelTabs cur={s.tab} tabs={s.tabs} fresh={{ ...s.unseen, tasks: d.liveTasks }} />
         <span className="rpanel-acts">
-          {canPop && POPPABLE.has(s.tab) && !away && !(d.cloudTerm && s.tab === "terminal") && (
-            <button type="button" className="ghost icon" onClick={() => void popOut(s.tab)}
+          {canPop && s.tab && POPPABLE.has(s.tab) && !away && !(d.cloudTerm && s.tab === "terminal") && (
+            <button type="button" className="ghost icon" onClick={() => void popOut(s.tab!)}
               title={`把「${PANEL_TITLES[s.tab]}」弹出成独立窗口`} aria-label={`弹出${PANEL_TITLES[s.tab]}`}><ExternalIcon size={14} /></button>
           )}
           <button type="button" className="ghost icon" onClick={() => setPanel(false)} title={keys("收起侧栏（Cmd+J）")} aria-label="收起侧栏"><CloseIcon /></button>
         </span>
       </header>
       <div className="rpanel-body">
-        {away ? (
+        {!s.tab ? <PanelStart /> : away ? (
           <div className="p-empty">
             「{PANEL_TITLES[s.tab]}」已在独立窗口中打开。<br />
-            <button type="button" className="p-btn popout-dock" onClick={() => dock(s.tab)}>收回到侧栏</button>
+            <button type="button" className="p-btn popout-dock" onClick={() => dock(s.tab!)}>收回到侧栏</button>
           </div>
         ) : s.tab !== "preview" ? <TabBody tab={s.tab} d={d} /> : null}
-        {(pvSeen || s.tab === "preview") && popped.preview == null && (
+        {((pvSeen && pvOpen) || s.tab === "preview") && popped.preview == null && (
           <Suspense fallback={s.tab === "preview" ? <div className="p-empty">加载预览…</div> : null}>
             <PreviewTab root={d.root} outputs={d.outputs} shown={s.tab === "preview"} />
           </Suspense>

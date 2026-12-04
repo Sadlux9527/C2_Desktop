@@ -192,7 +192,7 @@ export async function popOut(tab: PanelTab): Promise<void> {
   // 弹出的标签不留在侧栏里占位：侧栏切到别的标签
   const st = useC2.getState();
   if (st.panelTab === tab) {
-    const next = (["changes", "files", "output", "terminal", "preview", "artifacts", "tasks", "details"] as PanelTab[])
+    const next = st.panelTabs
       .find((t) => t !== tab && ![...pops.values()].some((p) => p.tab === t));
     if (next) st.setPanelTab(next);
   }

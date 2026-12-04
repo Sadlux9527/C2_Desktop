@@ -46,7 +46,13 @@ import { displayTitle } from "./title";
 let rewindModP: Promise<typeof import("./rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("./rewind"));
 
-export type PanelTab = "changes" | "files" | "output" | "terminal" | "preview" | "artifacts" | "tasks" | "details";
+export const PANEL_TABS = ["changes", "files", "output", "terminal", "preview", "artifacts", "tasks", "details"] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
+/** 启动时面板上开着哪些标签。没存过的（新装、从老版本升上来）是改动、文件，加上上次停着的那个 */
+export function openTabs(o: { panelTabs?: unknown; panelTab?: unknown }): PanelTab[] {
+  const want = Array.isArray(o.panelTabs) ? o.panelTabs : ["changes", "files", o.panelTab];
+  return [...new Set(want)].filter((t) => PANEL_TABS.includes(t as PanelTab)) as PanelTab[];
+}
 export type SettingsTab = "general" | "appearance" | "claude" | "instructions" | "mcp" | "snippets" | "schedules" | "cloud" | "plugins" | "subscription" | "support" | "account";
 export type ExportFormat = "md" | "html" | "full" | "raw" | "copy";
 export type SearchTab = "all" | "sessions" | "folders" | "skills" | "actions";
@@ -129,7 +135,7 @@ interface S {
   rewind: Rewind | null; shell: ShellRun[];
   // 右侧面板与持久化活动记录
   activities: ActivityRecord[];
-  panelOpen: boolean; panelTab: PanelTab; panelWidth: number; panelFile: string | null; panelFileLine: number | null;
+  panelOpen: boolean; panelTab: PanelTab; /** 开着的标签，按顺序；panelTab 不在里面就是全关掉了 */ panelTabs: PanelTab[]; panelWidth: number; panelFile: string | null; panelFileLine: number | null;
   unseen: { changes: number; output: number };
   draftInsert: { text: string; seq: number; /** 没送到的消息还回来，这里写原因（已经说过就空着）：输入框空着才放，否则写成提示 */ lost?: string; images?: { media_type: string; data: string }[]; /** 在输入框上方说一句，改完或发出就没了 */ note?: string; /** 替换整框草稿（空白页模板） */ replace?: boolean; /** 替换后选中的字符范围（如【…】） */ select?: [number, number] } | null;
   /** C2 Cloud 接力：正在哪个对话里写交接摘要（一次一个） */
@@ -204,7 +210,7 @@ interface S {
   c2Action(act: "open" | "window" | "restart" | "pair"): Promise<void>; trustVersion(): Promise<void>;
   startRewind(session: string, at: string | null, text: string, atMs?: number): void; cancelRewind(): void;
   runShell(command: string): Promise<void>; dropShell(id: number): void;
-  setPanel(open: boolean): void; togglePanel(): void; setPanelTab(tab: PanelTab): void; setPanelWidth(w: number): void;
+  setPanel(open: boolean): void; togglePanel(): void; setPanelTab(tab: PanelTab): void; closePanelTab(tab: PanelTab): void; setPanelWidth(w: number): void;
   openPanelFile(rel: string, line?: number | null): Promise<void>; closePanelFile(): void;
   setBtwOpen(on: boolean): void;
   startBtw(question: string): Promise<void>;
@@ -227,7 +233,7 @@ interface S {
   restoreSince(session: string, atMs: number): Promise<boolean>;
   runPanelShell(command: string): Promise<void>;
   openInEditor(rel: string, line?: number | null): Promise<void>;
-  revealInFinder(rel: string): Promise<void>;
+  /** rel 为空就是项目文件夹自己 */ revealInFinder(rel: string): Promise<void>;
   insertDraft(text: string, opts?: { replace?: boolean; select?: [number, number] }): void;
   /** 只在新界面里显示的一行提示（不发给 Claude）。 */
   localNote(text: string, tone?: "err" | "warn"): void;
@@ -416,8 +422,9 @@ export const useC2 = create<S>((set, get) => {
     const isCh = isChangeRecord(rec);
     const unseen = { ...s.unseen };
     if (isSame) {
-      if (isCh && !(s.panelOpen && s.panelTab === "changes")) unseen.changes++;
-      if (!isCh && !(s.panelOpen && s.panelTab === "output")) unseen.output++;
+      const shown = s.panelOpen && s.panelTabs.includes(s.panelTab) ? s.panelTab : "";
+      if (isCh && shown !== "changes") unseen.changes++;
+      if (!isCh && shown !== "output") unseen.output++;
     }
     set({ activities: kept, unseen });
     putActivity(rec, droppedIds).catch(() => {});
@@ -1089,6 +1096,7 @@ export const useC2 = create<S>((set, get) => {
     activities: [],
     panelOpen: !!saved.panelOpen,
     panelTab: (saved.panelTab as PanelTab) || "changes",
+    panelTabs: openTabs(saved),
     panelWidth: Number(saved.panelWidth) || 400,
     panelFile: null,
     panelFileLine: null,
@@ -1736,20 +1744,28 @@ export const useC2 = create<S>((set, get) => {
       save({ panelOpen: open });
       set((s) => {
         const unseen = { ...s.unseen };
-        if (open && s.panelTab === "changes") unseen.changes = 0;
-        if (open && s.panelTab === "output") unseen.output = 0;
+        const shown = open && s.panelTabs.includes(s.panelTab) ? s.panelTab : "";
+        if (shown === "changes" || shown === "output") unseen[shown] = 0;
         return { panelOpen: open, unseen };
       });
     },
     togglePanel() { get().setPanel(!get().panelOpen); },
     setPanelTab(tab) {
-      save({ panelTab: tab });
+      const panelTabs = openTabs({ panelTabs: [...get().panelTabs, tab] });
+      save({ panelTab: tab, panelTabs });
       set((s) => {
         const unseen = { ...s.unseen };
         if (s.panelOpen && tab === "changes") unseen.changes = 0;
         if (s.panelOpen && tab === "output") unseen.output = 0;
-        return { panelTab: tab, unseen };
+        return { panelTab: tab, panelTabs, unseen };
       });
+    },
+    closePanelTab(tab) {
+      const { panelTabs: was, panelTab, setPanelTab } = get();
+      const i = was.indexOf(tab), panelTabs = was.filter((t) => t !== tab);
+      save({ panelTabs });
+      set({ panelTabs });
+      if (tab === panelTab && panelTabs.length) setPanelTab(panelTabs[Math.min(i, panelTabs.length - 1)]);
     },
     setPanelWidth(w) {
       const clamped = Math.round(Math.max(300, Math.min(window.innerWidth * 0.65, w)));
@@ -1764,8 +1780,9 @@ export const useC2 = create<S>((set, get) => {
         const hits = await invoke<string[]>("find_file", { root, rel: clean });
         if (Array.isArray(hits) && hits.length === 1) clean = hits[0];
       } catch { /* */ }
-      save({ panelOpen: true, panelTab: "files" });
-      set({ panelOpen: true, panelTab: "files", panelFile: clean, panelFileLine: line ?? null });
+      get().setPanelTab("files");
+      save({ panelOpen: true });
+      set({ panelOpen: true, panelFile: clean, panelFileLine: line ?? null });
     },
     closePanelFile() { set({ panelFile: null, panelFileLine: null }); },
     setBtwOpen(on) { set({ btwOpen: on }); },
@@ -2001,9 +2018,9 @@ export const useC2 = create<S>((set, get) => {
     },
     async revealInFinder(rel) {
       const root = folderOf(get());
-      if (!root || !rel) return;
+      if (!root) return;
       try {
-        await native.call("ws.reveal", { path: joinPath(root, rel) });
+        await native.call("ws.reveal", { path: rel ? joinPath(root, rel) : root });
       } catch (e: any) {
         get().localNote(`在 ${FILE_MANAGER} 中显示失败：${e?.message || String(e)}`, "err");
       }

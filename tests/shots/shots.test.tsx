@@ -55,6 +55,9 @@ const shots: Record<string, () => unknown> = {
   rail: () => page.getByRole("button", { name: "收起侧栏" }).first().click(),
   narrow: async () => { await page.viewport(820, 820); await panel("files")(); },
   split: async () => { await talking(); st().openSplit("d"); await history("d", talk); },
+  "panel-none": async () => { await panel("files")(); useC2.setState({ panelTabs: [] }); },
+  "panel-plus": async () => { await panel("files")(); await page.getByRole("button", { name: "打开其他标签" }).click(); },
+  "panel-find": async () => { await panel("files")(); await page.getByRole("searchbox", { name: "按文件名找" }).fill("a"); },
   ...Object.fromEntries(["changes", "files", "output", "terminal", "preview", "artifacts", "tasks", "details"].map((t) => [`panel-${t}`, panel(t)])),
   ...Object.fromEntries(["general", "appearance", "claude", "instructions", "mcp", "snippets", "schedules", "cloud", "plugins", "subscription", "account"].map((t) => [`set-${t}`, settings(t)])),
 };
@@ -82,6 +85,7 @@ test("拍图", { timeout: 300_000 }, async () => {
       closeAllPopovers();
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
+      useC2.setState({ panelTabs: ["changes", "files"] });
       await usage(11, 7);
       await go();
       await wait(900); // 等动画停下来

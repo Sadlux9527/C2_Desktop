@@ -7,6 +7,8 @@ type Entry = [string, boolean];
 
 // ---- @ 文件：每个文件夹爬一次（广度优先，最多 3000 个文件、400 个目录、5 层）----
 const fileLists = new Map<string, Promise<string[]>>();
+/** 文件可能变了，下次重新爬 */
+export const forgetFiles = (root: string) => { fileLists.delete(root); };
 export function crawl(root: string): Promise<string[]> {
   let p = fileLists.get(root);
   if (!p) {
