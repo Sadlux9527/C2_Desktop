@@ -160,6 +160,9 @@ export async function open(home) {
   await until('页面连上', () => page, 30_000);
 }
 let logs = '';
+export const pid = () => child.pid;
+export const alive = () => child.exitCode === null && child.signalCode === null;
+export const output = () => child.out;
 export async function shut(signal = 'SIGTERM') { child.kill(signal); await child.gone; await until('页面断开', () => !page); }
 /** 临时 HOME 里每个文件都翻一遍 */
 export function leaks(home, secrets) {
@@ -247,12 +250,12 @@ export function chats(s, { pageSize = 60 } = {}) {
   return c;
 }
 
-/** 依次跑。chain：后面的场景接着前面的状态，一个失败就停；否则各跑各的。only：chain 时跑到名字含这个词的为止，否则只跑含这个词的。 */
-export async function run(name, tests, { chain = false, only = process.argv[3] ?? '' } = {}) {
+/** 依次跑。chain：后面的场景接着前面的状态，一个失败就停；否则各跑各的。only：chain 时跑到名字含这个词的为止，否则只跑含这个词的。always：不管 only 都跑的那一个。 */
+export async function run(name, tests, { chain = false, only = process.argv[3] ?? '', always = '' } = {}) {
   const failed = [];
   try {
     if (only && !tests.some(([t]) => t.includes(only))) throw new Error(`没有场景匹配「${only}」`);
-    for (const [title, fn] of chain ? tests : tests.filter(([t]) => t.includes(only))) {
+    for (const [title, fn] of chain ? tests : tests.filter(([t]) => t.includes(only) || t === always)) {
       const t0 = Date.now();
       try { await fn(); console.log(`✔ ${title}（${((Date.now() - t0) / 1000).toFixed(1)} 秒）`); if (chain && only && title.includes(only)) break; }
       catch (e) {

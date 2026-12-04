@@ -23,6 +23,15 @@ export default defineConfig({
           browser: { enabled: true, provider: playwright(), headless: true, screenshotFailures: false, instances: [{ browser: "webkit" }] },
         },
       },
+      // 界面在两种引擎里各跑一遍：macOS 上是 WebKit，Windows 上是 Chromium（WebView2）
+      {
+        extends: true,
+        test: {
+          name: "ui",
+          include: ["tests/ui/**/*.test.tsx"],
+          browser: { enabled: true, provider: playwright(), headless: true, screenshotFailures: false, viewport: { width: 1200, height: 800 }, instances: [{ browser: "webkit" }, { browser: "chromium" }] },
+        },
+      },
     ],
   },
 });

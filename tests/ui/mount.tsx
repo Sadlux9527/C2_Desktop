@@ -1,0 +1,43 @@
+// 界面测试共用：真组件、真样式、真 store，只有 Tauri 那一侧是假的（tests/unit/fake-tauri.ts）。
+// 要写在第一个 import，理由和 fake-tauri 一样。
+import { chat, fake, push } from "../unit/fake-tauri";
+import type { ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, expect, vi } from "vitest";
+import { useC2 } from "../../src/store";
+import type { ChatEvent } from "../../src/timeline";
+import { DialogHost } from "../../src/components/ui";
+import "katex/dist/katex.min.css";
+import "../../src/tokens.css";
+import "../../src/styles/palette-urd.css";
+import "../../src/styles.css";
+import "../../src/styles/sidebar.css";
+
+export { chat, fake, push };
+export const history = (session: string, events: ChatEvent[]) => chat({ t: "history", session, events, more: false });
+export const conv = (id: string, title = id, more: object = {}) => ({ id, title, running: false, updated_at: 1, ...more });
+export const list = (...sessions: object[]) => chat({ t: "sessions", sessions });
+/** 服务器收到的某一种消息 */
+export const got = (t: string) => fake.sent.filter((m) => m.t === t);
+
+let root: Root | null = null;
+/** 画出来，等第一次提交完。外层和 App 一样占满窗口 */
+export async function show(ui: ReactNode) {
+  const host = document.createElement("div");
+  host.id = "root"; host.style.cssText = "display:flex;flex-direction:column;height:100vh;position:relative";
+  document.body.append(host);
+  root = createRoot(host);
+  root.render(<>{ui}<DialogHost /></>);
+  await vi.waitFor(() => expect(host.childElementCount).toBeGreaterThan(0));
+  return host;
+}
+beforeAll(async () => {
+  await vi.waitFor(() => expect(useC2.getState().prefs.active).toBe("c1"));
+  await push("c2ly-status", "online");
+});
+afterEach(() => {
+  root?.unmount(); root = null;
+  document.getElementById("root")?.remove();
+  useC2.getState().newChat();
+  fake.sent.length = 0;
+});

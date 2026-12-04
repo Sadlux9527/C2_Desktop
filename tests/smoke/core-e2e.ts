@@ -9,6 +9,7 @@ import * as auto from "../../src/core/auto";
 import * as backup from "../../src/core/local-backup";
 import { readParentPrefs, writeParentPrefs } from "../../src/bridge";
 import { listSnapshots, takeSnapshot } from "../../src/rewind";
+import { bench } from "../bench/page";
 
 // 锁屏或窗口被盖住时 WebKit 不再给动画帧，流式回答就停在那里。测试要在没人看着的机器上跑，这时改用计时器。
 const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window);
@@ -77,7 +78,7 @@ const chat = {
   /** 从外面按快捷键 */
   key: (key: string, more: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more })),
 };
-Object.assign(app, { chat });
+Object.assign(app, { chat, bench });
 const port = new URLSearchParams(location.search).get("port");
 if (native.hello && port) void native.hello().then((h) => {
   if (h?.bundleId !== "io.urd.desktop.coretest") return;

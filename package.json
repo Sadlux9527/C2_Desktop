@@ -10,6 +10,9 @@
     "typecheck": "tsc -b",
     "test": "pnpm typecheck && node --experimental-strip-types --test tests/smoke/core-events.test.mjs tests/smoke/core-conn.test.mjs && vitest run",
     "verify": "node scripts/verify.mjs",
+    "bench": "node scripts/bench.mjs",
+    "faults": "node scripts/faults.mjs",
+    "soak": "node scripts/soak.mjs",
     "tauri": "tauri",
     "build:artifact-react": "vite build --config vite.artifact-react.config.ts"
   },
