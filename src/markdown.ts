@@ -1,6 +1,7 @@
 // Markdown → 安全的 HTML（含 KaTeX 数学公式、代码块轻量高亮/复制/换行、可横向滚动表格与本机路径链接）。
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
+import remend from "remend";
 import katex from "katex";
 import { esc, highlight } from "./highlight";
 import { kindOfLang } from "./artifacts/kind";
@@ -129,10 +130,20 @@ marked.use({
   },
 });
 
+/** 还在输出的那一段：补全没写完的 **粗体、`代码`、~~删除线~~，免得先露出符号。
+ *  写到一半的链接只留文字、图片先不画（remend 会补成假地址，画出来是点不动的链接和破图）。
+ *  $$ 公式不补：半截公式画出来是红色报错，等写完再画。 */
+export function closeTail(text: string): string {
+  return remend(text, { katex: false })
+    .replace(/!\[[^\]\n]*\]\(streamdown:incomplete-image\)/g, "")
+    .replace(/\[([^\]\n]*)\]\(streamdown:incomplete-link\)/g, "$1");
+}
+
 const cache = new Map<string, string>();
 const MAX_CACHE = 400;
 /**
- * streaming=true 时跳过写入缓存，避免流式中间前缀冲掉整个对话的已完成消息缓存。
+ * streaming=true 时跳过写入缓存，避免流式中间前缀冲掉整个对话的已完成消息缓存；并用 closeTail 补全没写完的符号。
+ * 长回答流式时 Chat 只把最后一块（mdStreamParts 的 tail）以 streaming 画，所以补全只算最后还在变的那一段。
  * bare=true 用于输入框草稿预览：不输出依赖聊天区点击委托的「复制 / 换行 / 预览成品」代码块工具栏。
  */
 export function md(text: string, streaming = false, opts?: { bare?: boolean }): string {
@@ -144,7 +155,7 @@ export function md(text: string, streaming = false, opts?: { bare?: boolean }): 
     cache.set(cacheKey, hit);
     return hit;
   }
-  let html = marked.parse(text, { async: false }) as string;
+  let html = marked.parse(streaming ? closeTail(text) : text, { async: false }) as string;
   if (bare) html = html.replace(/<div class="code-bar">[\s\S]*?<\/div>/g, "");
   html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, "</table></div>");
   html = DOMPurify.sanitize(html, { ADD_ATTR: ["target", "data-c2-math", "data-tex"] });
