@@ -13,14 +13,13 @@ import {
   type ActivityRecord, type DiffOp,
 } from "../activity";
 import { contextScale, dur, timeRows, tokenRows } from "../ctx-stats";
-import { highlight } from "../highlight";
-import { draftRels, getDraft } from "../file-save";
+import { draftRels } from "../file-save";
 import * as native from "../native";
 import { FILE_MANAGER, IS_WIN, baseName, keys } from "../paths";
 import { PANEL_TITLES, POPPABLE, closeSelf, dock, popOut, popoutSupported, usePopouts } from "../popout";
+import { EDITOR_NAME, FileView } from "./FileView";
 import { PopItem, Popover, Segments, ask, menuKeys } from "./ui";
 
-const FileEditor = lazy(() => import("./FileEditor").then((m) => ({ default: m.FileEditor })));
 const ArtifactsTab = lazy(() => import("./ArtifactView").then((m) => ({ default: m.ArtifactsTab })));
 const TerminalTab = lazy(() => import("./Terminal").then((m) => ({ default: m.TerminalTab })));
 const CloudTerminalTab = lazy(() => import("./CloudTerminal").then((m) => ({ default: m.CloudTerminalTab })));
@@ -29,8 +28,6 @@ const PreviewTab = lazy(() => import("./Preview").then((m) => ({ default: m.Prev
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const tk = (n: number) => (n >= 1_000_000 ? (n / 1_000_000).toFixed(2).replace(/\.?0+$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n));
 const usd = (n: number) => (n <= 0 ? "$0" : n < 0.01 ? "<$0.01" : "$" + n.toFixed(2));
-
-const EDITOR_NAME: Record<string, string> = { vscode: "VS Code", cursor: "Cursor", zed: "Zed", windsurf: "Windsurf", idea: "IDEA", system: "默认应用" };
 
 // 每条改动的差异只算一次：写审查意见时每敲一个字整页都会重画
 const NO_DIFF: { ops: DiffOp[]; added: number; removed: number } = { ops: [], added: 0, removed: 0 };
@@ -245,21 +242,16 @@ function ChangesTab({ items, root }: { items: ActivityRecord[]; root: string }) 
   );
 }
 
-// ---- 文件树、查看器与编辑器 ----
+// ---- 文件树；打开的文件在 FileView.tsx ----
 function FilesTab({ root, touched, head }: { root: string; touched: Set<string>; head?: React.ReactNode }) {
-  const { viewing, focusLine } = useC2(useShallow((s) => ({ viewing: s.panelFile, focusLine: s.panelFileLine })));
+  const viewing = useC2((s) => s.panelFile);
   const editor = useC2((s) => s.prefs.editor || "vscode");
-  const { openPanelFile, closePanelFile, openInEditor, revealInFinder, insertDraft } = useC2.getState();
-  const codeRef = useRef<HTMLPreElement>(null);
+  const { openPanelFile, openInEditor, revealInFinder, insertDraft } = useC2.getState();
 
   const [openDirs, setOpenDirs] = useState<Set<string>>(() => new Set([""]));
   const [entries, setEntries] = useState<Record<string, [string, boolean][]>>({});
   const [dirErr, setDirErr] = useState<Record<string, string>>({});
-  const [fileText, setFileText] = useState<{ rel: string; text?: string; err?: string; loading?: boolean } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ rel: string; isDir: boolean; x: number; y: number; open: boolean } | null>(null);
-  // 编辑中的文件；打开一个有草稿的文件时直接进编辑
-  const [editing, setEditing] = useState<string | null>(null);
-  useEffect(() => { setEditing(root && viewing && getDraft(root, viewing) ? viewing : null); }, [root, viewing]);
 
   const loadDir = useCallback(async (rel: string) => {
     if (!root) return;
@@ -278,22 +270,6 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
     setDirErr({});
     if (root) loadDir("");
   }, [root, loadDir]);
-
-  useEffect(() => {
-    if (!root || !viewing) { setFileText(null); return; }
-    let dead = false;
-    setFileText({ rel: viewing, loading: true });
-    transport.invoke<string>("read_text", { root, rel: viewing })
-      .then((text) => { if (!dead) setFileText({ rel: viewing, text }); })
-      .catch((e: any) => { if (!dead) setFileText({ rel: viewing, err: e?.message || String(e) }); });
-    return () => { dead = true; };
-  }, [root, viewing]);
-
-  useEffect(() => {
-    if (!focusLine || !fileText?.text || !codeRef.current) return;
-    const row = codeRef.current.querySelector<HTMLElement>(`[data-ln="${focusLine}"]`);
-    row?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [focusLine, fileText?.text]);
 
   // 按名字找：在整个项目里找，不只是展开的这几层
   const [find, setFind] = useState("");
@@ -323,54 +299,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
     </div>
   );
 
-  if (viewing && editing === viewing && fileText?.rel === viewing && fileText.text != null) {
-    return (
-      <Suspense fallback={<div className="p-empty">加载编辑器…</div>}>
-        <FileEditor
-          key={`${root}\n${viewing}`}
-          root={root}
-          rel={viewing}
-          base={fileText.text}
-          onBack={closePanelFile}
-          onSaved={(raw) => setFileText({ rel: viewing, text: raw })}
-          onDone={() => setEditing(null)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (viewing) {
-    const lang = (viewing.match(/\.(\w+)$/) || [])[1]?.toLowerCase() || "";
-    const lines = fileText?.text != null ? fileText.text.replace(/\n$/, "").split("\n") : [];
-    return (
-      <div className="p-fileview">
-        <div className="p-toolbar">
-          <button type="button" className="p-btn" onClick={closePanelFile}><ChevronLeftIcon size={12} /> 返回</button>
-          <span className="p-path" title={viewing}>{viewing}</span>
-          <span className="grow" />
-          <button type="button" className="p-btn" disabled={fileText?.text == null} onClick={() => setEditing(viewing)}>编辑</button>
-          <button type="button" className="p-btn" onClick={() => insertDraft(`@${viewing} `)} title="插入到输入框">@</button>
-          <button type="button" className="p-btn" onClick={() => revealInFinder(viewing)} title={`在 ${FILE_MANAGER} 中显示`}>{FILE_MANAGER}</button>
-          <button type="button" className="p-btn" onClick={() => void openDefault(viewing)} title="用系统默认的程序打开">默认程序</button>
-          <button type="button" className="p-btn" onClick={() => openInEditor(viewing, 1)}>{EDITOR_NAME[editor] || editor}</button>
-        </div>
-        {fileText?.loading ? (
-          <div className="p-empty">读取中…</div>
-        ) : fileText?.err ? (
-          <div className="p-err">{fileText.err}</div>
-        ) : (
-          <pre className="p-code" ref={codeRef}>
-            {lines.map((l, i) => (
-              <div key={i} data-ln={i + 1} className={"p-code-ln" + (focusLine === i + 1 ? " is-focus" : "")}>
-                <span className="ln">{i + 1}</span>
-                <span className="tx" dangerouslySetInnerHTML={{ __html: l ? highlight(l, lang) : " " }} />
-              </div>
-            ))}
-          </pre>
-        )}
-      </div>
-    );
-  }
+  if (viewing) return <FileView key={`${root}\n${viewing}`} root={root} rel={viewing} />;
 
   const drafts = draftRels(root);
   const renderDir = (rel: string, depth: number): React.ReactNode => {
