@@ -380,6 +380,40 @@ function scheduleRowMeasure(el: HTMLDivElement) {
   if (!rowMeasureRaf) rowMeasureRaf = requestAnimationFrame(flushRowMeasures);
 }
 
+/** 选区碰到的 row-skip 行：从起点那行顺着兄弟走到终点那行 */
+function selectedRows(): Set<HTMLElement> {
+  const out = new Set<HTMLElement>(), sel = getSelection();
+  if (!sel?.rangeCount) return out;
+  const r = sel.getRangeAt(0);
+  const rowOf = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>(".row-skip") ?? null;
+  const a = rowOf(r.startContainer), b = rowOf(r.endContainer);
+  for (let el: Element | null = a; el; el = el.nextElementSibling) {
+    if (el.classList.contains("row-skip")) out.add(el as HTMLElement);
+    if (el === b || !b) break;
+  }
+  if (b) out.add(b);
+  return out;
+}
+
+/** WebKit：选区离开 content-visibility: auto 的行以后，重新打开过的对话里它会把这一行当成屏幕外，整段不画，
+ *  明明就在屏幕上，等多久也不回来。摘掉 data-laid-out 一帧再加回，让它重新算一次。 */
+function useRowSkipSelectionFix() {
+  useEffect(() => {
+    let held = new Set<HTMLElement>();
+    const onSel = () => {
+      const now = selectedRows();
+      for (const el of held) {
+        if (now.has(el) || !el.isConnected || el.dataset.laidOut !== "1") continue;
+        delete el.dataset.laidOut;
+        requestAnimationFrame(() => { if (el.isConnected) el.dataset.laidOut = "1"; });
+      }
+      held = now;
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => document.removeEventListener("selectionchange", onSel);
+  }, []);
+}
+
 /** row-skip：屏幕外已测过真实高度的非用户、非流式行启用 content-visibility: auto，避免长对话卡顿与滚动条跳动。 */
 const RowWrap = memo(function RowWrap({
   item,
@@ -510,6 +544,7 @@ export function Chat() {
     chatAnchor: s.chatAnchor,
   })));
   const box = useRef<HTMLDivElement>(null);
+  useRowSkipSelectionFix();
   const follow = useRef(true);
   /** DSH chat-anchor：回答首行定位（发新消息后把该轮锚在视口顶部，长提问则贴近回答起点，长回答往下自然展开不被推走） */
   const anchorTurnId = useRef<number | null>(null);

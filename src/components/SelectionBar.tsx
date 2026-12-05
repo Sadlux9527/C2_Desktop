@@ -106,9 +106,7 @@ export function SelectionBar({ host, pick, onQuote, onRemember }: {
   }, [at]);
 
   if (!at) return null;
-  // 用完收起，选区折到末尾而不是整个去掉：WebKit 里选区一离开 content-visibility: auto 的行（Chat 的 row-skip），
-  // 重新打开过的对话里这一行会被当成屏幕外、整段不画
-  const done = () => { getSelection()?.collapseToEnd(); muted.current = ""; setAt(null); setSaid(""); };
+  const done = () => { getSelection()?.removeAllRanges(); muted.current = ""; setAt(null); setSaid(""); };
   const copy = async () => {
     try { await navigator.clipboard.writeText(at.picked.text); setSaid("已复制"); }
     catch { setSaid("复制失败"); }
