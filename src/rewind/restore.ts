@@ -10,7 +10,7 @@ import {
 import { createSnapshotRef } from "./snapshots";
 
 /** 解析 git diff --name-status -M -z 输出。 */
-function parseDiffNameStatusZ(out: string): { status: "M" | "A" | "D" | "R"; path: string; oldPath?: string }[] {
+export function parseDiffNameStatusZ(out: string): { status: "M" | "A" | "D" | "R"; path: string; oldPath?: string }[] {
   if (!out) return [];
   const parts = out.split("\0");
   const items: { status: "M" | "A" | "D" | "R"; path: string; oldPath?: string }[] = [];

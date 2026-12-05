@@ -9,7 +9,7 @@ import { save, saved } from "./local-cache";
 
 type Slice = Pick<C2State,
   "panelOpen" | "panelTab" | "panelTabs" | "panelWidth"
-  | "panelFile" | "panelFileLine" | "unseen" | "setPanel"
+  | "panelTurn" | "showTurn" | "panelFile" | "panelFileLine" | "unseen" | "setPanel"
   | "togglePanel" | "setPanelTab" | "closePanelTab" | "setPanelWidth"
   | "openPanelFile" | "closePanelFile" | "undoChange" | "undoAllChanges"
   | "changesSince" | "restoreSince" | "runPanelShell" | "openInEditor"
@@ -22,6 +22,7 @@ export function createPanelSlice(set: SetC2, get: GetC2, appendActivity: (record
     panelTab: (saved.panelTab as PanelTab) || "changes",
     panelTabs: openTabs(saved),
     panelWidth: Number(saved.panelWidth) || 400,
+    panelTurn: null,
     panelFile: null,
     panelFileLine: null,
     unseen: { changes: 0, output: 0 },
@@ -68,6 +69,12 @@ export function createPanelSlice(set: SetC2, get: GetC2, appendActivity: (record
       get().setPanelTab("files");
       save({ panelOpen: true });
       set({ panelOpen: true, panelFile: clean, panelFileLine: line ?? null });
+    },
+    showTurn(turn) {
+      set({ panelTurn: turn });
+      if (!turn) return;
+      get().setPanel(true);
+      get().setPanelTab("changes");
     },
     closePanelFile() { set({ panelFile: null, panelFileLine: null }); },
     async undoChange(id, quiet) {

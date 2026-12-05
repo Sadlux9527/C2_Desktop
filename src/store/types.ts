@@ -5,6 +5,7 @@ import type { CloudRecord } from "../cloud/panel";
 import type { McpRuntimeState, McpServerCfg } from "../mcp";
 import type { StoreApi } from "zustand";
 import type { PanelTab } from "./panel-tabs";
+import type { TurnView } from "../turn-files";
 
 export type SettingsTab = "general" | "appearance" | "claude" | "instructions" | "mcp" | "snippets" | "schedules" | "cloud" | "plugins" | "subscription" | "support" | "account";
 export type ExportFormat = "md" | "html" | "full" | "raw" | "copy";
@@ -86,6 +87,10 @@ export interface C2State {
   // 右侧面板与持久化活动记录
   activities: ActivityRecord[];
   panelOpen: boolean; panelTab: PanelTab; /** 开着的标签，按顺序；panelTab 不在里面就是全关掉了 */ panelTabs: PanelTab[]; panelWidth: number; panelFile: string | null; panelFileLine: number | null;
+  /** 改动页只看这一轮；null 是整个对话 */
+  panelTurn: TurnView | null;
+  /** 正在记这一轮结束时的文件；记完一次 turnRev 加一 */
+  turnSaving: Record<string, boolean>; turnRev: number;
   unseen: { changes: number; output: number };
   draftInsert: { text: string; seq: number; /** 没送到的消息还回来，这里写原因（已经说过就空着）：输入框空着才放，否则写成提示 */ lost?: string; images?: { media_type: string; data: string }[]; /** 在输入框上方说一句，改完或发出就没了 */ note?: string; /** 替换整框草稿（空白页模板） */ replace?: boolean; /** 替换后选中的字符范围（如【…】） */ select?: [number, number] } | null;
   /** C2 Cloud 接力：正在哪个对话里写交接摘要（一次一个） */
@@ -163,6 +168,8 @@ export interface C2State {
   runShell(command: string): Promise<void>; dropShell(id: number): void;
   setPanel(open: boolean): void; togglePanel(): void; setPanelTab(tab: PanelTab): void; closePanelTab(tab: PanelTab): void; setPanelWidth(w: number): void;
   openPanelFile(rel: string, line?: number | null): Promise<void>; closePanelFile(): void;
+  /** 改动页只看一轮；null 回到整个对话 */
+  showTurn(turn: TurnView | null): void;
   setBtwOpen(on: boolean): void;
   startBtw(question: string): Promise<void>;
   finishBtw(): void;

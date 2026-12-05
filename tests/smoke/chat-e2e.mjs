@@ -229,6 +229,34 @@ test('从一条消息重来：之后的文件改动按选择保留或撤回，�
   assert.equal(old.events.length, count);
 });
 
+test('回答末尾列出这一轮改了哪些文件：编辑的、命令新建删除改名的都算，没改就不显示', async () => {
+  const { s, c, work, start } = await scene('turn-files', { folder: true });
+  writeFileSync(join(work, 'a.txt'), '一\n二\n三\n'); writeFileSync(join(work, '旧.txt'), '要删的\n'); writeFileSync(join(work, '原名.txt'), '内容不变\n'.repeat(9));
+  const tool = async (v, name, args) => { c.say(v, 'tool_call', `${name}(${q(args)})`); const r = await s.call(name, args, work); assert.equal(r.error, undefined, q(r)); c.say(v, 'tool_result', 'ok'); };
+  c.reply = async (v, m) => {
+    if (m.text === '整理') {
+      await tool(v, 'fs_edit', { path: 'a.txt', old_text: '二\n', new_text: '改过\n加一行\n' });
+      await tool(v, 'exec', { command: 'echo 新的 > 新.txt; rm 旧.txt; mv 原名.txt 新名.txt' });
+    }
+    if (m.text === '再改') await tool(v, 'exec', { command: 'echo 又一行 >> a.txt' });
+    await c.write(v, `做完了${m.text}`); c.done(v);
+  };
+  await start();
+  for (const t of ['整理', '问一句', '再改']) { await send(t); await shows(`做完了${t}`); await until('这一轮结束', () => js('return !app.useC2.getState().sessions.some((x) => x.running)')); }
+  // 滚到看得见才去比快照，前两轮已经滚出窗口了，一轮一轮滚回来看
+  const sums = () => js(`const all = [...document.querySelectorAll('.chat .m.ai')];
+    for (const x of all) { x.scrollIntoView({ block: 'center' }); await new Promise((ok) => setTimeout(ok, 200)); }
+    return all.map((x) => x.querySelector('.turn-files-sum')?.textContent ?? '')`);
+  await until('三轮各是各的', async () => q(await sums()) === q(['改了 4 个文件+3−2', '', '改了 1 个文件+1']), 20_000).catch(async (e) => { throw new Error(`${e.message}：${q(await sums())}`); });
+  await js(`document.querySelector('.chat .m.ai').scrollIntoView({ block: 'center' })`);
+  await js(`document.querySelector('.turn-files-sum').click()`);
+  const list = await until('清单', async () => { const l = await js(`return [...document.querySelectorAll('.turn-files-list button')].map((x) => x.textContent)`); return l.length && l; });
+  assert.deepEqual(list.sort(), ['a.txt修改+2−1', '原名.txt → 新名.txt改名', '新.txt新建+1', '旧.txt删除−1'].sort());
+  await js(`[...document.querySelectorAll('.turn-files-list button')].find((x) => x.textContent.startsWith('a.txt')).click()`);
+  await until('只看这一轮的差别', async () => /加一行/.test(await js(`return document.querySelector('.rpanel .p-diff')?.textContent ?? ''`)));
+  assert.ok(!/又一行/.test(await js(`return document.querySelector('.rpanel').textContent`)), '混进了后面一轮的改动');
+});
+
 test('连续切换 20 次：停在最后点的那个，内容是它自己的', async () => {
   const { c, start } = await scene('switch');
   const names = Array.from({ length: 20 }, (_, i) => `对话${i + 1}号`);

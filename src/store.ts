@@ -371,7 +371,11 @@ export const useC2 = create<C2State>((set, get, api) => {
         const snapId = turnSnapshots.get(v.session);
         if (snapId !== null) {
           turnSnapshots.delete(v.session);
-          if (dir) void loadRewind().then((rw) => rw.markTurnEnd(dir, v.session, snapId)).catch(() => {});
+          if (dir) {
+            set((st) => ({ turnSaving: { ...st.turnSaving, [v.session]: true } }));
+            void loadRewind().then((rw) => rw.markTurnEnd(dir, v.session, snapId)).catch(() => {})
+              .finally(() => set((st) => ({ turnSaving: { ...st.turnSaving, [v.session]: false }, turnRev: st.turnRev + 1 })));
+          }
         }
       }
       return;
@@ -541,6 +545,8 @@ export const useC2 = create<C2State>((set, get, api) => {
     ...updates,
     rewind: null, shell: [],
     activities: [],
+    turnSaving: {},
+    turnRev: 0,
     ...createPanelSlice(set, get, appendActivity),
     draftInsert: null,
     handoff: null,
@@ -637,6 +643,7 @@ export const useC2 = create<C2State>((set, get, api) => {
           hasMore: memHit ? memHit.more : false,
           rewind: null,
           panelFile: null,
+          panelTurn: null,
           lastKind: "",
         };
       });
@@ -657,7 +664,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         mark(`缓存先画 ${page.events.length} 条，点开后 ${Math.round(performance.now() - t0)}ms`);
       });
     },
-    newChat() { resetStream(); tl = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null, newPlace: "computer" }); },
+    newChat() { resetStream(); tl = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); },
     async send(typed, images, expectedSession) {
       const s = get();
       const cur = s.current;
@@ -680,11 +687,14 @@ export const useC2 = create<C2State>((set, get, api) => {
           const snap = await rwMod.takeSnapshot(snapDir, {
             session: createsNewSession ? null : cur,
             label: typed.slice(0, 60),
+            turnMark: rw ? rw.at : cur ? tl?.lastMark : null,
+            closes: (!createsNewSession && cur && s.sessions.find((c) => c.id === cur)?.running && turnSnapshots.get(cur)) || undefined,
             kind: "turn",
             backgroundPrune: true,
             maxWaitMs: SEND_SNAPSHOT_WAIT_MS,
           });
           takenSnap = { folder: snapDir, snapId: snap.id };
+          set((st) => ({ turnRev: st.turnRev + 1 }));
           // 跳过了哪些文件不在这里提示，回退确认框里会列出来
         } catch (e: any) {
           const msg = e?.message || String(e);

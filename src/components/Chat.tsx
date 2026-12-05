@@ -21,6 +21,8 @@ import { fly } from "../send-flight";
 import { glideScroll } from "../scroll-glide";
 import { splitMessage } from "../attach/format";
 import { SentAttachments } from "./Attach";
+import { TurnFiles } from "./TurnFiles";
+import type { TurnSpan } from "../turn-files";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
 
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
@@ -222,11 +224,13 @@ const StableMdBlock = memo(function StableMdBlock({ raw }: { raw: string }) {
 const AiMsg = memo(function AiMsg({
   item,
   turnUser,
+  span,
   session,
   busy,
 }: {
   item: Extract<Item, { k: "ai" }>;
   turnUser?: Extract<Item, { k: "user" }>;
+  span?: TurnSpan;
   session: string | null;
   busy: boolean;
 }) {
@@ -313,23 +317,26 @@ const AiMsg = memo(function AiMsg({
         </div>
       )}
       {!item.streaming && (
-        <div className="acts">
-          <CopyBtn get={() => item.text} />
-          <RememberBtn get={() => item.text} box={prose} />
-          {canRerun && (
-            <button
-              type="button"
-              className="act-ic"
-              disabled={busy}
-              title={busy ? "等这一轮停下来再重跑" : "开新对话重新生成这一轮回答"}
-              aria-label="重跑这一轮"
-              onClick={rerun}
-            >
-              <RewindIcon size={15} />
-            </button>
-          )}
-          {item.at > 0 && <time>{when(item.at)}</time>}
-          {usageLabel && <span className="turn-usage">{usageLabel}</span>}
+        <div className="acts-row">
+          {span && session && <TurnFiles session={session} span={span} />}
+          <div className="acts">
+            <CopyBtn get={() => item.text} />
+            <RememberBtn get={() => item.text} box={prose} />
+            {canRerun && (
+              <button
+                type="button"
+                className="act-ic"
+                disabled={busy}
+                title={busy ? "等这一轮停下来再重跑" : "开新对话重新生成这一轮回答"}
+                aria-label="重跑这一轮"
+                onClick={rerun}
+              >
+                <RewindIcon size={15} />
+              </button>
+            )}
+            {item.at > 0 && <time>{when(item.at)}</time>}
+            {usageLabel && <span className="turn-usage">{usageLabel}</span>}
+          </div>
         </div>
       )}
     </div>
@@ -363,6 +370,7 @@ function scheduleRowMeasure(el: HTMLDivElement) {
 const RowWrap = memo(function RowWrap({
   item,
   turnUser,
+  span,
   landed,
   arrive,
   session,
@@ -370,6 +378,8 @@ const RowWrap = memo(function RowWrap({
 }: {
   item: Item;
   turnUser?: Extract<Item, { k: "user" }>;
+  /** 这一轮的最后一条才有：在这里写改了哪些文件 */
+  span?: TurnSpan;
   landed: boolean;
   arrive: boolean;
   session: string | null;
@@ -388,7 +398,7 @@ const RowWrap = memo(function RowWrap({
   const inner = (() => {
     switch (item.k) {
       case "user": return <UserMsg item={item} landed={landed} session={session} busy={busy} />;
-      case "ai": return <AiMsg item={item} turnUser={turnUser} session={session} busy={busy} />;
+      case "ai": return <AiMsg item={item} turnUser={turnUser} span={span} session={session} busy={busy} />;
       case "steps": return <Steps item={item} />;
       case "card": return <CardView item={item} />;
       case "note": return <NoteRow item={item} session={session} />;
@@ -399,7 +409,7 @@ const RowWrap = memo(function RowWrap({
 
   // 外层这个 div 一直在，只换类名：回答收尾、步骤收起时要是多包一层，整行会拆掉重建，高度先塌后长，画面跟着甩
   const bare = item.k === "user" || item.k === "card";
-  return <Arrive.Provider value={arrive}>{bare ? inner : <div ref={ref} className={skipEligible ? "row-skip" : undefined}>{inner}</div>}</Arrive.Provider>;
+  return <Arrive.Provider value={arrive}>{bare ? inner : <div ref={ref} className={skipEligible ? "row-skip" : undefined}>{inner}{span && session && item.k !== "ai" && <TurnFiles session={session} span={span} />}</div>}</Arrive.Provider>;
 });
 
 /** 哪些行是刚到的。打开旧对话、重新载入整页、往前翻一页都是一次来一大批或加在前面，算历史不播 enter；
@@ -518,6 +528,19 @@ export function Chat() {
     }
     return map;
   }, [items]);
+  // 每一轮的最后一条：下面写这一轮改了哪些文件。内容没变就沿用上次的对象，输出时别的行不用重画
+  const spans = useRef(new Map<number, TurnSpan>());
+  const ends = useMemo(() => {
+    const map = new Map<number, TurnSpan>(), users = items.filter((it) => it.k === "user");
+    for (let i = items.length - 1, u = users.length - 1, tail: Item | undefined; i >= 0; i--) {
+      const it = items[i];
+      if (it.k !== "user") { if (!tail && it.k !== "note" && it.k !== "card") tail = it; continue; }
+      const span = { user: it, prevAt: users[u - 1]?.at, nextAt: users[u + 1]?.at }, old = tail && spans.current.get(tail.id);
+      if (tail && !(running && u === users.length - 1)) map.set(tail.id, old && old.user === span.user && old.prevAt === span.prevAt && old.nextAt === span.nextAt ? old : span);
+      tail = undefined; u--;
+    }
+    return (spans.current = map);
+  }, [items, running]);
 
   useLayoutEffect(() => {
     follow.current = true;
@@ -698,6 +721,7 @@ export function Chat() {
               key={it.id}
               item={it}
               turnUser={it.k === "ai" ? turnUserById.get(it.id) : undefined}
+              span={ends.get(it.id)}
               landed={it.k === "user" && it.id === landedId}
               arrive={arrived.has(it.id)}
               session={current}

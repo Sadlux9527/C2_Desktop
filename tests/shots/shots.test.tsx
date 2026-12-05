@@ -11,6 +11,7 @@ import { closeAllPopovers } from "../../src/components/ui";
 import { useConn } from "../../src/core/conn";
 import { useC2 } from "../../src/store";
 import { applyTheme, loadTheme, updateTheme } from "../../src/theme";
+import { projectSnapId } from "../../src/rewind";
 
 const now = Math.floor(Date.now() / 1000);
 const F = "/Users/me/work/shop", G = "/Users/me/work/site";
@@ -85,6 +86,49 @@ Object.assign(shots, {
   "file-none": file("素材.zip", () => new Uint8Array(3_400_000)),
 });
 
+/** 一轮改了哪些文件：假快照和假 git，对话 d 里一轮改了四个文件 */
+const T = now - 7200;
+const turnTalk = [
+  { id: 1, at: T, kind: "user", text: "订单导出加上日期筛选" },
+  { id: 2, at: T + 2, kind: "tool_call", text: 'fs_edit({"path":"src/export.ts"})' }, { id: 3, at: T + 2, kind: "tool_result", text: "ok" },
+  { id: 4, at: T + 3, kind: "tool_call", text: 'exec({"command":"pnpm test"})' }, { id: 5, at: T + 3, kind: "tool_result", text: "ok" },
+  { id: 6, at: T + 9, kind: "text", text: "加好了：导出前可以选起止日期，默认是最近 30 天。测试也补上了。" },
+  { id: 7, at: T + 9, kind: "mark", text: "m1" },
+] as never;
+const turnGit: Record<string, string> = {
+  "--name-status": "M\0src/export.ts\0A\0src/export.test.ts\0R088\0docs/导出.md\0docs/导出说明.md\0D\0src/old-csv.ts\0",
+  "--numstat": "18\t4\tsrc/export.ts\0" + "42\t0\tsrc/export.test.ts\0" + "3\t1\t\0docs/导出.md\0docs/导出说明.md\0" + "0\t27\tsrc/old-csv.ts\0",
+  "T1:src/export.ts": "export function exportOrders(orders: Order[]) {\n  return toCsv(orders);\n}\n",
+  "T2:src/export.ts": "export function exportOrders(orders: Order[], range = lastDays(30)) {\n  const picked = orders.filter((o) => o.at >= range.from && o.at <= range.to);\n  return toCsv(picked);\n}\n",
+};
+const turnFiles = async () => {
+  const base = fake.on.native;
+  fake.on.native = (m: any) => {
+    const a = m.args ?? m;
+    if (m.op === "fs.stat" && a.path === F) return { path: F, realpath: F, exists: true, type: "dir" };
+    if (m.op === "proc.run") {
+      const how = a.args.find((x: string) => x in turnGit) ?? a.args.at(-1);
+      return { code: how in turnGit ? 0 : 128, signal: 0, stdout: turnGit[how] ?? "", stderr: "", truncated: false, timedOut: false, ms: 1 };
+    }
+    return base(m);
+  };
+  put(`/data/snapshots/${projectSnapId(F)}.meta.json`, JSON.stringify({ projectId: "p", snapshots: [{
+    id: "s1", projectId: "p", folder: F, session: "d", atMs: T * 1000 - 300, kind: "turn", tree: "T1", commit: "c", afterTurnTree: "T2", afterTurnAtMs: (T + 10) * 1000,
+    fileCount: 9, skippedLarge: [], skippedIgnoredCount: 0, skippedIgnoredSample: [], ms: 1, maxFileBytes: 1, turnMark: null,
+  }] }));
+  useC2.setState({ activities: [] });
+  await push("c2ly-activity", { id: "e1", tool: "fs_edit", path: "src/export.ts", old: "a\n", new: "b\n", ok: true, at: (T + 2) * 1000, root: F, conv: "d" });
+  useC2.setState({ turnRev: st().turnRev + 1 });
+  st().open("d"); await history("d", turnTalk);
+  await page.getByRole("button", { name: /^改了 4 个文件/ }).click();
+};
+shots["turn-files"] = turnFiles;
+shots["panel-turn"] = async () => {
+  await turnFiles();
+  await page.getByRole("button", { name: /^src\/export.ts/ }).click();
+  await vi.waitFor(() => expect(document.querySelector(".rpanel .p-diff")?.textContent).toContain("const picked"));
+};
+
 for (const [k, label] of [["type", "文字"], ["home", "首页与动效"], ["side", "侧栏与品牌"], ["chat", "对话与输入"]])
   shots[`set-look-${k}`] = async () => { settings("appearance")(); await page.getByRole("radio", { name: label, exact: true }).click(); };
 
@@ -106,6 +150,7 @@ test("拍图", { timeout: 300_000 }, async () => {
   fake.prefs = { ...fake.prefs, folders: [F, G] };
   for (const c of ["mcp_status", "mcp_reconnect", "conv_list"]) fake.on[c] = () => [];
   useDisk();
+  const native = fake.on.native;
   fake.on.list_dir = ({ rel }) => tree[rel] ?? [];
   const host = document.createElement("div");
   host.id = "root";
@@ -121,6 +166,7 @@ test("拍图", { timeout: 300_000 }, async () => {
     for (const [name, go] of Object.entries(shots)) {
       if (!only.test(`${mode}-${name}`)) continue;
       await page.viewport(1280, 820);
+      fake.on.native = native;
       closeAllPopovers();
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
       updateTheme({ palette: "claude" }); saveHomePrefs({ layout: "studio" });

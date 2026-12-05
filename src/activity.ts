@@ -158,6 +158,18 @@ export function diffLines(a: string[], b: string[]): DiffOp[] {
   ];
 }
 
+export interface LineDiff { ops: DiffOp[]; added: number; removed: number }
+// 每条改动的差异只算一次：写审查意见时每敲一个字整页都会重画
+const diffs = new WeakMap<object, LineDiff>();
+export function diffOf(a: { old?: string | null; new?: string }): LineDiff {
+  let d = diffs.get(a);
+  if (!d) {
+    const ops = diffLines(splitLines(a.old), splitLines(a.new));
+    diffs.set(a, d = { ops, added: ops.filter((o) => o[0] === "+").length, removed: ops.filter((o) => o[0] === "-").length });
+  }
+  return d;
+}
+
 export type DiffRenderRow =
   | { kind: "line"; op: " " | "+" | "-"; text: string; oldLine: number | null; newLine: number | null }
   | { kind: "fold"; count: number };

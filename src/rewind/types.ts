@@ -29,6 +29,16 @@ export interface SnapshotRecord {
   label?: string;
 }
 
+/** 一轮里改了的一个文件。lines 是增减行数，不是文本的没有 */
+export interface TurnFile {
+  status: "M" | "A" | "D" | "R";
+  path: string;
+  oldPath?: string;
+  lines: [added: number, removed: number] | null;
+}
+/** 一轮开始前和结束后的两份快照，和它们的差别 */
+export interface TurnChanges { from: string; to: string; startMs: number; endMs: number; files: TurnFile[] }
+
 export interface RestoreDiffItem {
   /** 从目标快照到当前现场的变化：M=修改，A=快照后新增（恢复将删除），D=快照后删除（恢复将写回），R=改名（恢复将改回原名） */
   status: "M" | "A" | "D" | "R";
@@ -87,6 +97,8 @@ export interface SnapshotOptions {
   session?: string | null;
   atMs?: number;
   turnMark?: string | null;
+  /** 上一轮还在跑就接着发了：这份快照也是那一轮的结尾 */
+  closes?: string;
   kind?: "turn" | "pre-restore";
   label?: string;
   maxFileBytes?: number;

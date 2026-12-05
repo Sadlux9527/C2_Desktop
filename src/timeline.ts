@@ -129,8 +129,8 @@ export class Timeline {
   /** 没在运行的 MCP 服务 → 说这件事的那条提示，每个只说一次 */
   private mcpOff = new Map<string, number>();
   private head = new PageHead();
-  /** 最近一个 mark 事件（原版 app.js 的 lastMark）。 */
-  private lastMark: string | null | undefined;
+  /** 最近一个 mark 事件（原版 app.js 的 lastMark）。发消息时记进快照，以后按它找这一轮的快照 */
+  lastMark: string | null | undefined;
   /** loadPage 批量重放期间原地修改数组，避免 O(N^2) 拷贝。 */
   private batching = false;
 

@@ -174,7 +174,10 @@ async function captureSnapshot(folder: string, opts: SnapshotOptions, checkDeadl
       checkDeadline?.();
       await writeMeta({
         ...meta,
-        snapshots: [...meta.snapshots, rec],
+        snapshots: [
+          ...meta.snapshots.map((s) => (s.id === opts.closes && !s.afterTurnTree ? { ...s, afterTurnTree: cap.tree, afterTurnAtMs: atMs } : s)),
+          rec,
+        ],
         lastLarge: cap.skippedLarge.map((x) => x.path),
         snapsSinceGc: meta.snapsSinceGc + 1,
       });
@@ -287,15 +290,15 @@ export async function findSnapshotForRewind(
   atMs: number,
   turnMark?: string | null,
 ): Promise<SnapshotRecord | null> {
-  const list = await listSnapshots(folder);
-  if (!list.length) return null;
+  return pickSnapshot(await listSnapshots(folder), session, atMs, turnMark);
+}
+
+/** 先按接在哪一条后面（mark）找，准的。以前的快照没记这个，和接着连发的几条一样，再看时间 */
+export function pickSnapshot(list: SnapshotRecord[], session: string, atMs: number, turnMark?: string | null): SnapshotRecord | null {
   const turns = list.filter((s) => s.kind === "turn" && s.session === session);
-  if (!turns.length) return null;
-  if (turnMark) {
-    const exact = turns.find((s) => s.turnMark && s.turnMark === turnMark);
-    if (exact) return exact;
-  }
-  const inWindow = turns.filter((s) => s.atMs >= atMs - 30_000 && s.atMs <= atMs + 15_000);
+  const exact = turnMark === undefined ? [] : turns.filter((s) => (s.turnMark ?? null) === turnMark);
+  if (turnMark && exact.length === 1) return exact[0];
+  const inWindow = (exact.length ? exact : turns).filter((s) => s.atMs >= atMs - 30_000 && s.atMs <= atMs + 15_000);
   if (!inWindow.length) return null;
   // 窗口内优先选不晚于 atMs + 5s 的最近一张，否则选时间绝对差最小的一张
   const before = inWindow.filter((s) => s.atMs <= atMs + 5000);

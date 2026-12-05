@@ -297,6 +297,18 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .m:hover .acts, .m:focus-within .acts { opacity: 1; }
 .acts time { padding: 0 5px; color: var(--ink-4); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .acts .turn-usage { margin-left: 2px; padding: 0 5px; color: var(--ink-4); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* 这一轮改了哪些文件：在操作按钮左边，一直看得见；点开的清单占满一行 */
+.acts-row { display: flex; flex-wrap: wrap; align-items: center; }
+.turn-files { display: contents; font-size: 12.5px; }
+.turn-files-sum { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: -4px; padding: 0 8px 0 4px; border-radius: var(--r-row); font-size: 12.5px; color: var(--ink-3); transition: background-color var(--dur-feedback), color var(--dur-feedback); }
+.turn-files-sum:hover { background: var(--hover); color: var(--ink); }
+.turn-files-list { order: 1; flex: 0 0 100%; display: flex; flex-direction: column; min-width: 0; margin: 4px 0; padding: 4px; border: var(--hairline) solid var(--border-2); border-radius: var(--r-pop); background: var(--card); }
+.turn-files-list button { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; border-radius: var(--r-row); text-align: left; font-size: 12.5px; color: var(--ink-2); }
+.turn-files-list button:hover { background: var(--hover); }
+.turn-files-list .p-path { min-width: 0; }
+.turn-files-list .p-muted { flex: none; }
+.turn-files-list p { margin: 4px 8px; }
+.p-turn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act { padding: 2px 8px; border-radius: 6px; color: var(--ink-3); font-size: 12px; }
 .act:hover { background: var(--surface-2); color: var(--ink); }
 .act-ic { width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-3); transition: background-color var(--dur-feedback), color var(--dur-feedback); }
