@@ -5,6 +5,8 @@ import { expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import App from "../../src/App";
 import { saveHomePrefs } from "../../src/components/Home";
+import { put, useDisk } from "../ui/disk";
+import { docx, png, pptx, textPdf, xlsx } from "../ui/samples";
 import { closeAllPopovers } from "../../src/components/ui";
 import { useConn } from "../../src/core/conn";
 import { useC2 } from "../../src/store";
@@ -64,6 +66,25 @@ const shots: Record<string, () => unknown> = {
   ...Object.fromEntries(["general", "appearance", "claude", "instructions", "mcp", "snippets", "schedules", "cloud", "plugins", "subscription", "account"].map((t) => [`set-${t}`, settings(t)])),
 };
 
+/** 文件页里打开一个文件 */
+const file = (rel: string, data: () => string | Uint8Array | Promise<Uint8Array>) => async () => { put(`${F}/${rel}`, await data()); await talking(); await st().openPanelFile(rel); };
+Object.assign(shots, {
+  "file-pdf": async () => {
+    await file("合同.pdf", () => textPdf(["Purchase contract", "Payment terms", "Signatures"]))();
+    await vi.waitFor(() => expect(document.querySelector(".fv-page canvas")).toBeTruthy(), { timeout: 10_000 });
+  },
+  "file-docx": file("合同.docx", () => docx("采购合同", "三万元")),
+  "file-xlsx": async () => {
+    await file("账目.xlsx", () => xlsx({ 一月: [["日期", "项目", "经手人", "金额"], ...Array.from({ length: 60 }, (_, i) => [`1月${(i % 31) + 1}日`, ["房租", "水电", "差旅，含酒店和高铁票", "打印纸"][i % 4], ["小王", "小李"][i % 2], 120 + i * 37]), ["合计", "", "", 73290]], 二月: [["空"]] }, { D62: "SUM(D2:D61)" }))();
+    await page.getByRole("cell", { name: "73290" }).click();
+  },
+  "file-pptx": file("汇报.pptx", async () => pptx("季度汇报", "销量涨了两成", "这里停一下", await png(400, 220))),
+  "file-img": file("海报.png", () => png(1600, 900)),
+  "file-md": file("说明.md", () => "# 用法\n\n先装依赖，再启动：\n\n```sh\npnpm install\npnpm dev\n```\n\n- 端口是 **5198**\n- 改完会自动刷新\n\n| 命令 | 做什么 |\n|---|---|\n| `pnpm test` | 跑测试 |\n| `pnpm verify` | 提交前全跑一遍 |\n"),
+  "file-code": file("src/cart.ts", () => 'import { price } from "./price";\n\n// 满 200 减 20\nexport function total(items: Item[]) {\n  const sum = items.reduce((n, i) => n + price(i) * i.count, 0);\n  return sum >= 200 ? sum - 20 : sum;\n}\n'),
+  "file-none": file("素材.zip", () => new Uint8Array(3_400_000)),
+});
+
 for (const [k, label] of [["type", "文字"], ["home", "首页与动效"], ["side", "侧栏与品牌"], ["chat", "对话与输入"]])
   shots[`set-look-${k}`] = async () => { settings("appearance")(); await page.getByRole("radio", { name: label, exact: true }).click(); };
 
@@ -84,6 +105,7 @@ const only = new RegExp(import.meta.env.SHOTS_ONLY || ".");
 test("拍图", { timeout: 300_000 }, async () => {
   fake.prefs = { ...fake.prefs, folders: [F, G] };
   for (const c of ["mcp_status", "mcp_reconnect", "conv_list"]) fake.on[c] = () => [];
+  useDisk();
   fake.on.list_dir = ({ rel }) => tree[rel] ?? [];
   const host = document.createElement("div");
   host.id = "root";

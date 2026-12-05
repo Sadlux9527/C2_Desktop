@@ -1252,6 +1252,57 @@ button.p-path:hover { color: var(--accent); text-decoration: underline; }
 .p-code-ln .ln { color: var(--ink-4); text-align: right; padding-right: 10px; user-select: none; font-variant-numeric: tabular-nums; }
 .p-code-ln .tx { white-space: pre; }
 
+/* 文件页里的各种显示（FileView.tsx、files/） */
+.p-fileview > .p-toolbar { flex: none; }
+.fv-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; -webkit-user-select: text; user-select: text; outline: none; }
+.fv-scroll:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.fv-foot { flex: none; padding: 5px 2px 0; font-size: 11.5px; line-height: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.fv-none { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: auto; overflow-wrap: anywhere; }
+.fv-none b { font-weight: 500; color: var(--ink); }
+.fv-md, .fv-doc { padding: 4px 4px 24px; font-size: 14px; }
+.fv-doc img { max-width: 100%; height: auto; }
+.fv-doc table { margin: 0 0 1em; }
+.fv-doc th, .fv-doc td { border: var(--hairline) solid var(--border-2); }
+.fv-doc td p { margin: 0; }
+.fv-img { border-radius: var(--r-pop); background: var(--code-block); }
+.fv-img img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.fv-img[data-actual] img { max-width: none; }
+.fv-deck { display: flex; flex-direction: column; gap: 10px; }
+.fv-slide { flex: none; padding: 10px 14px 14px; border: var(--hairline) solid var(--border-2); border-radius: var(--r-pop); background: var(--card); }
+.fv-slide .prose { font-size: 14px; }
+.fv-slide .prose p { white-space: pre-line; }
+.fv-slide-n { margin-bottom: 6px; font-size: 11.5px; color: var(--ink-3); }
+.fv-slide img { display: block; max-width: 100%; max-height: 320px; margin-top: 8px; border-radius: var(--r-s); }
+.fv-notes { margin-top: 10px; padding-top: 8px; border-top: var(--hairline) solid var(--divider); font-size: 12.5px; line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; }
+.fv-notes b { margin-right: 8px; font-weight: 500; color: var(--ink-3); }
+/* PDF：一页一张白纸，字是透明的一层（规则照 pdfjs 的 pdf_viewer.css，只留用得到的） */
+.fv-pdf { display: flex; flex-direction: column; gap: 8px; }
+.fv-page { position: relative; flex: none; width: 100%; overflow: hidden; background: #fff; color: #666; font-size: 12px; box-shadow: 0 0 0 var(--hairline) var(--border-2); }
+.fv-page canvas { display: block; width: 100%; height: 100%; }
+.textLayer { --scale-round-x: 1px; --scale-round-y: 1px; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); position: absolute; inset: 0; overflow: hidden; line-height: 1; text-align: initial; text-size-adjust: none; -webkit-text-size-adjust: none; transform-origin: 0 0; }
+.textLayer span, .textLayer br { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.textLayer .markedContent { display: contents; }
+.textLayer ::selection { background: rgb(0 100 255 / 0.28); }
+.textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+/* 表格 */
+.fv-cell { flex: none; display: flex; gap: 10px; max-height: 92px; overflow: auto; padding: 5px 8px; border: var(--hairline) solid var(--border-2); border-bottom: 0; border-radius: var(--r-pop) var(--r-pop) 0 0; font: 12px/18px var(--font-code); color: var(--ink); -webkit-user-select: text; user-select: text; }
+.fv-cell b { flex: none; font-weight: 500; color: var(--ink-3); }
+.fv-cell span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fv-sheet { border: var(--hairline) solid var(--border-2); border-radius: 0 0 var(--r-pop) var(--r-pop); background: var(--card); }
+.fv-sheet table { table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12px; line-height: 18px; }
+.fv-sheet th, .fv-sheet td { height: 24px; padding: 2px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; vertical-align: top; border-right: var(--hairline) solid var(--border-1); border-bottom: var(--hairline) solid var(--border-1); box-sizing: border-box; }
+.fv-sheet td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.fv-sheet td[data-on] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.fv-sheet th { padding: 2px 4px; text-align: center; font-weight: 400; color: var(--ink-3); background: var(--table-head); -webkit-user-select: none; user-select: none; font-variant-numeric: tabular-nums; }
+.fv-sheet thead th { position: sticky; top: 0; z-index: 2; }
+.fv-sheet tbody th { position: sticky; left: 0; z-index: 1; }
+.fv-sheet thead th:first-child { left: 0; z-index: 3; }
+.p-fileview > .fv-tabs { flex: none; padding-top: 6px; }
+.fv-tabs .term-chip-main { padding-right: 8px; }
+
 /* 文件编辑：行号栏和 textarea 同字号同行高，滚动由 JS 同步；行号栏底部多留一截，textarea 出横向滚动条时末行也对得上 */
 .p-edit { flex: 1; min-height: 0; display: grid; grid-template-columns: 44px minmax(0, 1fr); overflow: hidden; border-radius: var(--r-pop); background: var(--code-block); border: var(--hairline) solid var(--border-2); font: 12px/1.55 var(--font-code); transition: border-color 120ms ease; }
 .p-edit:focus-within { border-color: var(--accent); }

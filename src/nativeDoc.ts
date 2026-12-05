@@ -35,7 +35,8 @@ async function openPdf(path: string): Promise<PDFDocumentProxy> {
   return doc;
 }
 
-async function loadPdf(path: string): Promise<PDFDocumentProxy> {
+/** 另开一份，用完自己 loadingTask.destroy()。文件页的预览用它：上面那份缓存会被下一个附件换掉。 */
+export async function loadPdf(path: string): Promise<PDFDocumentProxy> {
   const data = await readFile(path, PDF_MAX_BYTES);
   try {
     return await pdfjs.getDocument({

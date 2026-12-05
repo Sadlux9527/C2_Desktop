@@ -4,6 +4,7 @@
 // 本机图片渲染成 <span class="local-img" data-path> 占位，渲染完由 hydrateLocalImages 用 fs.read 读字节填 blob URL。
 import * as native from "./native";
 import { IMAGE_MIME } from "./attach/image";
+import { IMAGE_EXTS, viewKind } from "./file-kind";
 import { esc } from "./highlight";
 import { FILE_MANAGER, IS_WIN, baseName, extOf, isAbs, relTo, trimSlash } from "./paths";
 import { folderOf, useC2 } from "./store";
@@ -29,10 +30,6 @@ const FILE_EXTS = new Set((
 ).split(" "));
 // 没有斜杠的单个文件名，排除容易和代码撞的扩展名（console.log、obj.map…）
 const AMBIGUOUS_BARE = new Set(["m", "h", "c", "app", "key", "env", "lock", "command", "pages", "numbers", "cmd"]);
-export const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic", "bmp", "ico", "tif", "tiff"]);
-// 在右侧文件窗格能看的（文本）；图片、PDF、Office 之类交给默认程序
-const BINARY_EXTS = new Set([...IMAGE_EXTS, "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "epub",
-  "mp3", "mp4", "mov", "wav", "m4a", "zip", "gz", "tar", "dmg", "pkg", "app", "exe", "msi"]);
 
 /** C:\ 或 C:/ 开头（只在 Windows 上认） */
 const isDrive = (p: string) => IS_WIN && /^[A-Za-z]:[\\/]/.test(p);
@@ -149,13 +146,12 @@ function inProject(p: string): string | null {
 }
 
 /**
- * 点了本机链接。项目里的文本文件在右侧窗格打开（不需要原生通道）；
+ * 点了本机链接。项目里的文件，右侧文件页能看的在那里打开；
  * 其他的用默认程序打开（1.1.3 起应用、脚本、安装包也直接打开）；只有设备文件、套接字这类非普通文件在文件管理器里选中。
  */
 export async function openLocal(ref: LocalRef): Promise<void> {
   const rel = inProject(ref.path);
-  const ext = extOf(ref.path);
-  if (rel && !BINARY_EXTS.has(ext) && !/[\\/]$/.test(ref.path)) {
+  if (rel && viewKind(ref.path) !== "none" && !/[\\/]$/.test(ref.path)) {
     // 相对路径不确认存在：openPanelFile 会用 find_file 在项目里找
     if (!isFull(ref.path)) { await useC2.getState().openPanelFile(rel, ref.line ?? null); return; }
     const st = (await native.available()) ? await native.stat(ref.path).catch(() => null) : null;

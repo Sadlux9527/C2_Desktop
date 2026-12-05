@@ -1,7 +1,7 @@
 // 回复里本机链接和图片的交互：点击打开、右键菜单（打开 / 在文件管理器中显示 / 复制路径）、点图看大图。
 // markdown.ts 只产出静态 HTML，这里挂在 Chat、分屏的滚动容器上做事件委托。
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { absPath, copyLocalPath, openLocal, revealLocal, type LocalRef } from "../localpath";
+import { absPath, copyLocalPath, openDefault, openLocal, revealLocal, type LocalRef } from "../localpath";
 import { FILE_MANAGER, baseName } from "../paths";
 import { PopItem, Popover, menuKeys } from "./ui";
 
@@ -56,6 +56,7 @@ export function useLocalLinks() {
         {menu && (
           <div role="menu" onKeyDown={menuKeys}>
             <PopItem onClick={() => { close(); void openLocal(menu.ref); }}>打开</PopItem>
+            <PopItem onClick={() => { close(); void openDefault(menu.ref.path); }}>用默认程序打开</PopItem>
             <PopItem onClick={() => { close(); void revealLocal(menu.ref.path); }}>在 {FILE_MANAGER} 中显示</PopItem>
             <PopItem onClick={() => { close(); copyLocalPath(menu.ref.path); }} desc={absPath(menu.ref.path)}>复制路径</PopItem>
           </div>
@@ -90,7 +91,7 @@ function ImageViewer({ view, onClose }: { view: { src: string; alt: string; path
         <>
           <div className="local-viewer-bar">
             <span className="local-viewer-name" title={absPath(view.path)}>{name}</span>
-            <button type="button" className="p-btn" onClick={() => void openLocal({ path: view.path })}>
+            <button type="button" className="p-btn" onClick={() => void openDefault(view.path)}>
               用默认程序打开
             </button>
             <button type="button" className="p-btn" onClick={() => void revealLocal(view.path)}>在 {FILE_MANAGER} 中显示</button>

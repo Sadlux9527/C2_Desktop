@@ -76,10 +76,14 @@ function blockMd(el: Element): string {
 
 const blockChildren = (el: Element) => [...el.children].map(blockMd).filter(Boolean).join("\n\n");
 
+/** DOCX → 网页（没有消毒过）。 */
+export function docxHtml(bytes: Uint8Array) {
+  return mammoth.convertToHtml({ arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer });
+}
+
 /** DOCX → 按标题切段的 Markdown。标题层级来自 Word 的「标题 1–6」样式。 */
 export async function docxToSections(bytes: Uint8Array): Promise<DocxResult> {
-  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const r = await mammoth.convertToHtml({ arrayBuffer: buf });
+  const r = await docxHtml(bytes);
   const doc = new DOMParser().parseFromString(`<body>${r.value}</body>`, "text/html");
   const sections: DocSection[] = [];
   let cur: { level: number; title: string; parts: string[] } = { level: 0, title: "开头", parts: [] };
