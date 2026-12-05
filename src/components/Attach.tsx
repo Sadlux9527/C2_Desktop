@@ -38,7 +38,7 @@ export function AttTile({ name, badge, meta, tone, busy, onOpen, onRemove, btnRe
   );
 }
 
-const badgeOf = (name: string, kind: string) => (extOf(name) || kindLabel(kind)).slice(0, 4).toUpperCase();
+const badgeOf = (name: string, kind: string) => (kind === "quote" ? "“”" : (extOf(name) || kindLabel(kind)).slice(0, 4).toUpperCase());
 
 /** 卡片第二行：状态 + 页数 / 工作表 + 将发送的字数 */
 function metaOf(a: Att, chars: number): { text: string; tone?: "warn" | "bad" } {

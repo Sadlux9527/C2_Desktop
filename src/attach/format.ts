@@ -11,7 +11,7 @@ const unescAttr = (s: string) => s.replace(/&lt;/g, "<").replace(/&quot;/g, '"')
 // 正文里碰巧有结束标签时拆开，免得提前收口
 const escBody = (s: string) => s.replace(new RegExp(`</(${TAG})`, "gi"), "<\\/$1");
 
-const KIND_LABEL: Record<string, string> = { pdf: "PDF", docx: "Word", pptx: "PPT", sheet: "表格", csv: "CSV", text: "文本", project: "项目", "project-source": "资料", pick: "元素" };
+const KIND_LABEL: Record<string, string> = { pdf: "PDF", docx: "Word", pptx: "PPT", sheet: "表格", csv: "CSV", text: "文本", project: "项目", "project-source": "资料", pick: "元素", quote: "引用" };
 export const kindLabel = (k: string) => KIND_LABEL[k] ?? k;
 
 const short = (titles: string[], n = 4) => titles.slice(0, n).join("；") + (titles.length > n ? ` 等 ${titles.length} 段` : "");

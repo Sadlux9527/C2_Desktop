@@ -24,6 +24,8 @@ import { SentAttachments } from "./Attach";
 import { TurnFiles } from "./TurnFiles";
 import type { TurnSpan } from "../turn-files";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
+import { SelectionBar } from "./SelectionBar";
+import { answerPick, quoteToComposer, type Picked } from "../quote";
 
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
 
@@ -60,6 +62,18 @@ function RememberBtn({ get, box }: { get: () => string; box: RefObject<HTMLEleme
       <BookmarkIcon size={15} />
     </button>
   );
+}
+
+/** 工具条上的「记到项目」：选中的字当草稿，整条回答里的代码块给「附上样本」选 */
+function rememberPicked(p: Picked, el: Element) {
+  const msg = el.closest(".m.ai");
+  const id = Number(msg?.getAttribute("data-item"));
+  const it = useC2.getState().items.find((x) => x.id === id);
+  const text = it && "text" in it && typeof it.text === "string" ? it.text : p.text;
+  void import("./ProjectPage").then((m) => {
+    const why = m.startDecision(text, msg?.querySelector<HTMLElement>(".prose") ?? null, p.text.trim());
+    if (why) void tell({ title: "记不到项目", body: why });
+  });
 }
 
 function CopyBtn({ get }: { get: () => string }) {
@@ -273,7 +287,7 @@ const AiMsg = memo(function AiMsg({
   const findings = useMemo(() => (item.streaming ? [] : parseReviewFindings(item.text)), [item.streaming, item.text]);
 
   return (
-    <div className={"m ai" + useArrive() + (item.streaming ? " streaming" : "")}>
+    <div className={"m ai" + useArrive() + (item.streaming ? " streaming" : "")} data-item={item.id}>
       {streamParts ? (
         <div key="split" className="prose" ref={prose}>
           {streamParts.stable.map((raw, i) => <StableMdBlock key={i} raw={raw} />)}
@@ -697,6 +711,7 @@ export function Chat() {
   return (
     <div className={"chat-wrap" + (viewMode === "trace" ? " is-trace" : "")}>
       {local.overlay}
+      <SelectionBar host={box} pick={answerPick} onQuote={quoteToComposer} onRemember={rememberPicked} />
       <div className="chat" ref={box} onClick={onClick} onContextMenu={local.onContextMenu} onKeyDown={local.onKeyDown}
         onWheel={(e) => { if (e.deltaY) anchorTurnId.current = null; }}
         onTouchMove={() => { anchorTurnId.current = null; }}

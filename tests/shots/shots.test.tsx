@@ -12,6 +12,7 @@ import { useConn } from "../../src/core/conn";
 import { useC2 } from "../../src/store";
 import { applyTheme, loadTheme, updateTheme } from "../../src/theme";
 import { projectSnapId } from "../../src/rewind";
+import { useDrafts } from "../../src/drafts";
 
 const now = Math.floor(Date.now() / 1000);
 const F = "/Users/me/work/shop", G = "/Users/me/work/site";
@@ -123,6 +124,18 @@ const turnFiles = async () => {
   await page.getByRole("button", { name: /^改了 4 个文件/ }).click();
 };
 shots["turn-files"] = turnFiles;
+/** 选中最后一条回答里的一句：工具条浮在上面 */
+const selectAnswer = async () => {
+  await talking();
+  await vi.waitFor(() => expect([...document.querySelectorAll(".chat .m.ai .prose p")].at(-1)?.textContent).toContain("建议"));
+  const p = [...document.querySelectorAll(".chat .m.ai .prose p")].at(-1)!.firstChild as Text;
+  const r = document.createRange();
+  r.setStart(p, 0); r.setEnd(p, p.data.indexOf("用到时"));
+  getSelection()!.removeAllRanges(); getSelection()!.addRange(r);
+  await expect.element(page.getByRole("toolbar", { name: "选中的文字" })).toBeVisible();
+};
+shots["select-bar"] = selectAnswer;
+shots["quote-card"] = async () => { await selectAnswer(); await page.getByRole("toolbar", { name: "选中的文字" }).getByRole("button", { name: "引用" }).click(); };
 shots["panel-turn"] = async () => {
   await turnFiles();
   await page.getByRole("button", { name: /^src\/export.ts/ }).click();
@@ -168,6 +181,8 @@ test("拍图", { timeout: 300_000 }, async () => {
       await page.viewport(1280, 820);
       fake.on.native = native;
       closeAllPopovers();
+      getSelection()?.removeAllRanges();
+      useDrafts.setState({ buckets: {} });
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
       updateTheme({ palette: "claude" }); saveHomePrefs({ layout: "studio" });
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();

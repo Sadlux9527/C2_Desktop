@@ -60,7 +60,7 @@ function useReview() {
   const diff = (id: string, file: string, ops: DiffOp[]) => {
     const rows = buildDiffRows(ops);
     return (
-      <div className="p-diff" role="region" aria-label={`${file} 差异`}>
+      <div className="p-diff" role="region" aria-label={`${file} 差异`} data-file={file}>
         {rows.map((r, ri) => {
           if (r.kind === "fold") return <div key={`f-${ri}`} className="p-diff-fold">⋯ 省略 {r.count} 行未改动 ⋯</div>;
           const lineNo = r.newLine ?? r.oldLine ?? 1;
@@ -72,7 +72,7 @@ function useReview() {
               <div
                 className={"p-diff-row " + (r.op === "+" ? "add" : r.op === "-" ? "del" : "same") + (existing?.text ? " has-cmt" : "")}
                 title="点击在这一行写审查评论"
-                onClick={() => openEditorFor(cKey, file, lineNo)}
+                onClick={() => { if (getSelection()?.isCollapsed !== false) openEditorFor(cKey, file, lineNo); /* 拖着选字不算点 */ }}
               >
                 <span className="ln">{r.oldLine ?? ""}</span>
                 <span className="ln">{r.newLine ?? ""}</span>

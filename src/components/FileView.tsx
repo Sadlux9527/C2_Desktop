@@ -102,7 +102,7 @@ export function FileView({ root, rel }: { root: string; rel: string }) {
     else if (id) e.currentTarget.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
   };
   return (
-    <div className="p-fileview" onClick={onClick}>
+    <div className="p-fileview" data-rel={rel} onClick={onClick}>
       <div className="p-toolbar">
         <button type="button" className="p-btn" onClick={closePanelFile}><ChevronLeftIcon size={12} /> 返回</button>
         <span className="p-path" title={rel}>{rel}</span>

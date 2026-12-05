@@ -12,6 +12,7 @@ export const agent = (id: string) => ev("agent", { id, description: `子任务 $
 export const agentDone = (id: string, out: string) => ev("agent_done", { id, text: out });
 export const question = (id: string) => ev("question", { id, questions: [{ question: `选哪个 ${id}`, options: [{ label: "甲" }, { label: "乙" }] }] });
 export const answer = (id: string) => ev("answer", { id, answers: { q: "甲" } });
+export const mark = (m: string) => ev("mark", m);
 export const stats = (ms = 1000, output = 10) => ev("stats", { ms, output, input: 5, requests: 1, context: 1234 });
 
 /** 编上时间和编号。历史里的编号从 1 连着往上。 */

@@ -132,6 +132,15 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 /* 挂载即出现的浮层（补全列表等）：从下方 4px、0.98 倍升起来 */
 @keyframes surface-in { from { opacity: 0; transform: translateY(var(--dsh-claude-distance-nudge)) scale(var(--dsh-claude-scale-surface)); } to { opacity: 1; transform: none; } }
 
+/* 选中文字的工具条（SelectionBar.tsx）：位置由脚本算好写在 left / top 上 */
+.sel-bar { position: fixed; left: 0; top: 0; z-index: var(--dsh-claude-layer-float); display: flex; gap: 2px; padding: 3px;
+  background: var(--dsw-alias-bg-overlay); border: 1px solid var(--border-1); border-radius: 8px; box-shadow: var(--shadow-pop);
+  font: 12px/18px var(--font-ui); user-select: none; -webkit-user-select: none; }
+.sel-bar button { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 8px; border-radius: 6px; color: var(--ink-2); white-space: nowrap;
+  transition: background-color var(--dur-feedback), color var(--dur-feedback); }
+.sel-bar button:hover { background: var(--hover); color: var(--ink); }
+.sel-bar .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* 弹层：从触发点那一角以 0.97 倍长出来（250ms，settle 曲线），关闭时淡出并缩到 0.99（120ms）。
    关闭分两步：transform 跟着淡出，scale 等淡出完再复位，下次打开还是从 0.97 开始。 */
 .pop { position: fixed; left: 0; top: 0; z-index: var(--dsh-claude-layer-float); min-width: 180px; max-width: 320px; padding: 6px;

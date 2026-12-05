@@ -16,6 +16,8 @@ import { FILE_MANAGER, IS_WIN, baseName, keys } from "../paths";
 import { PANEL_TITLES, POPPABLE, closeSelf, dock, popOut, popoutSupported, usePopouts } from "../popout";
 import { ChangesTab, clock } from "./ChangesTab";
 import { EDITOR_NAME, FileView } from "./FileView";
+import { SelectionBar } from "./SelectionBar";
+import { panelPick, quoteToComposer } from "../quote";
 import { PopItem, Popover, Segments, ask, menuKeys } from "./ui";
 
 const ArtifactsTab = lazy(() => import("./ArtifactView").then((m) => ({ default: m.ArtifactsTab })));
@@ -633,6 +635,7 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
   })));
   const { setPanel, setPanelWidth } = useC2.getState();
   const drag = useRef<[number, number] | null>(null);
+  const body = useRef<HTMLDivElement>(null);
   const d = usePanelData();
   const popped = usePopouts();
   const [canPop, setCanPop] = useState(false);
@@ -678,7 +681,8 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
           <button type="button" className="ghost icon" onClick={() => setPanel(false)} title={keys("收起侧栏（Cmd+J）")} aria-label="收起侧栏"><CloseIcon /></button>
         </span>
       </header>
-      <div className="rpanel-body">
+      <SelectionBar host={body} pick={panelPick} onQuote={quoteToComposer} />
+      <div className="rpanel-body" ref={body}>
         {!s.tab ? <PanelStart /> : away ? (
           <div className="p-empty">
             「{PANEL_TITLES[s.tab]}」已在独立窗口中打开。<br />

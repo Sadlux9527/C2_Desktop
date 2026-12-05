@@ -25,6 +25,7 @@ import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, ne
 import { IMAGE_BYTES, IMAGE_MIME, IMAGE_TYPES, shrinkToSend } from "../attach/image";
 import { atPath, baseName, extOf, keys } from "../paths";
 import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
+import { isQuote } from "../quote";
 import { AttachCard, PickedCard, SentAttachments, fmtChars } from "./Attach";
 import { useProjectCards } from "../project/cards";
 import { buildPickBlock, pickScopeKey, removePickedCard, updatePickedCard, usePickedCards } from "../pick";
@@ -197,6 +198,8 @@ export function Composer({ home }: { home?: boolean }) {
   const [launching, setLaunching] = useState(false);
   const [pop, setPop] = useState<Pop | null>(null);
   const [restoreFiles, setRestoreFiles] = useState(false);
+  /** 从这里重来时从那条消息里带回来的卡；取消时只去掉它们 */
+  const rwCarried = useRef<Set<SentAttachment>>(new Set());
   const goal = useGoal((g) => g.goal);
   const [clock, setClock] = useState(Date.now());
   useEffect(() => {
@@ -240,7 +243,10 @@ export function Composer({ home }: { home?: boolean }) {
     if (!s.rewind) { setRwSnap(null); setRwInterrupted(null); return; }
     setRestoreFiles(false);
     const sp = splitMessage(s.rewind.text);
-    setCarried(sp.attachments); put([sp.rest, sp.tail].filter(Boolean).join("\n\n")); ta.current?.focus();
+    // 换掉上一次重来带回来的，刚引用进来的留着
+    const mine = (l: SentAttachment[]) => l.filter((c) => isQuote(c) && !rwCarried.current.has(c));
+    rwCarried.current = new Set(sp.attachments);
+    setCarried((l) => [...sp.attachments, ...mine(l)]); put([sp.rest, sp.tail].filter(Boolean).join("\n\n")); ta.current?.focus();
     let dead = false;
     const dir = s.where;
     if (dir) {
@@ -913,7 +919,7 @@ export function Composer({ home }: { home?: boolean }) {
                   }}>仅恢复文件</button>
                 </>
               )}
-              <button className="act" onClick={() => { cancelRewind(); setRestoreFiles(false); setCarried([]); put(""); }}>取消</button>
+              <button className="act" onClick={() => { cancelRewind(); setRestoreFiles(false); setCarried((l) => l.filter((c) => isQuote(c) && !rwCarried.current.has(c))); rwCarried.current = new Set(); put(""); }}>取消</button>
             </div>
           );
         })()}

@@ -19,6 +19,8 @@ import { splitMessage } from "../attach/format";
 import { SentAttachments } from "./Attach";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
 import { displayTitle } from "../title";
+import { SelectionBar } from "./SelectionBar";
+import { answerPick, quoteToSplit } from "../quote";
 
 export function SplitPane() {
   const s = useC2(useShallow((st) => ({
@@ -140,6 +142,7 @@ export function SplitPane() {
       </header>
 
       {local.overlay}
+      <SelectionBar host={box} pick={answerPick} onQuote={quoteToSplit} />
       <div
         className={"split-chat" + (viewMode === "trace" ? " is-trace" : "")}
         ref={box}
