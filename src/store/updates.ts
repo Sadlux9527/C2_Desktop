@@ -24,7 +24,8 @@ export function createUpdateSlice(set: SetC2, get: GetC2): Slice {
     set({ update: { notice, current: notice.current, dismissed: dismissedVer === notice.version, job: null } });
   };
   on("c2ly-update", (payload: any) => {
-    if (isCoreMode) { if (payload?.version) get().localNote(`官方核心有新版 ${payload.version}，等 Urd 更新后就会用上。`); return; }
+    // 内置核心的升级随 Urd 统一发版，不单独提醒用户；有新版只走 Urd 自己的更新横条（app-update.ts）
+    if (isCoreMode) return;
     if (!isEmbedded) { setTimeout(() => get().refreshUpdate(), 400); return; }
     takeUpdate(payload);
   });
