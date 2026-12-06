@@ -58,6 +58,11 @@ jobs:
   build:
     needs: [check, test]
     if: needs.check.outputs.go == 'true'
+    # 作业级权限会盖掉上面那份，contents 要再写一遍；另外两项给构建来源证明用
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -130,6 +135,24 @@ jobs:
           prerelease: false
           updaterJsonPreferNsis: true
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }} -- --locked
+
+      # 构建来源证明：下载的人可以用 gh attestation verify <文件> -R Sadlux9527/C2_Desktop
+      # 核对包是不是这条流水线打出来的。只加证明，不改签名和打包。
+      - name: 构建来源证明（macOS）
+        if: runner.os == 'macOS'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+
+      - name: 构建来源证明（Windows）
+        if: runner.os == 'Windows'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
 
   # 两个系统同时改 latest.json，可能互相盖掉一边；少了哪边，那边的人就收不到更新
   verify:
