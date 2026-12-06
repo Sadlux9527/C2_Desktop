@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { conversation, rng, writer } from '../bench/data.mjs';
-import { footprint, squeeze, watchWebkit } from '../bench/procs.mjs';
+import { breakdown, kind, objects, squeeze, watchWebkit } from '../bench/procs.mjs';
 import { alive, boot, chats, js, online, output, pid, q, run, server, until } from '../smoke/harness.mjs';
 
 spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore' });
@@ -19,7 +19,7 @@ const median = (l) => [...l].sort((a, b) => a - b)[l.length >> 1];
 async function soak() {
   mkdirSync(out, { recursive: true });
   const csv = join(out, 'memory.csv');
-  writeFileSync(csv, '分钟,内存MB,其中主进程MB,窗口看得见,操作次数,断线次数,收到的回答,问题\n');
+  writeFileSync(csv, '分钟,内存MB,其中主进程MB,窗口看得见,操作次数,断线次数,收到的回答,问题,另有可回收MB,页面进程MB,页面图形MB,页面WebKit内部MB,页面JS MB,GPU进程MB,网络进程MB,DOM节点\n');
   const s = await server('soak'), c = chats(s, { pageSize: 400 }), talks = [];
   let made = 0;
   const add = () => { const name = `长跑 ${++made}`, v = c.add(`s-${made}`, name, conversation(name, START, seed * 1000 + made), { folder: `/项目 ${made % 8}` }); v.turns = []; talks.push(v); return v; };
@@ -90,17 +90,28 @@ async function soak() {
   await boot('soak', s);
   await until('列表齐了', async () => (await js('return app.bench.expand()')) >= TALKS);
   await js('window.__soak = true');
-  const pids = [pid(), ...webkit()], rows = [], bad = [], t0 = Date.now(), end = t0 + minutes * 60_000;
-  if (pids.length < 2) throw new Error('没找到网页进程');
+  const procs = [pid(), ...webkit()].map((p) => ({ pid: p, kind: kind(p) })), rows = [], bad = [], t0 = Date.now(), end = t0 + minutes * 60_000;
+  if (procs.length < 2) throw new Error('没找到网页进程');
+  const page = procs.find((p) => p.kind === '页面');
   const sample = async () => {
-    const visible = await js('return app.bench.visible()');
+    const visible = await js('return app.bench.visible()'), dom = await js('return document.getElementsByTagName("*").length');
     await squeeze();
-    const mb = footprint(pids), main = footprint([pids[0]]);
-    if (mb === null || main === null) throw new Error('有进程没了');
+    const by = {};
+    for (const p of procs) {
+      const b = breakdown(p.pid);
+      if (!b) throw new Error('有进程没了');
+      // 同类进程可能不止一个（比如两个页面进程），加在一起
+      const t = by[p.kind] ??= { total: 0, free: 0, graphics: 0, webkit: 0, js: 0 };
+      for (const k in t) t[k] += b[k];
+    }
+    const all = Object.values(by), mb = all.reduce((s, b) => s + b.total, 0), free = all.reduce((s, b) => s + b.free, 0);
+    const pg = by['页面'] ?? { total: 0, graphics: 0, webkit: 0, js: 0 };
     const row = { min: (Date.now() - t0) / 60_000, mb, visible };
     rows.push(row);
-    appendFileSync(csv, [row.min.toFixed(1), mb.toFixed(1), main.toFixed(1), visible ? '是' : '否', n, drops, answered, bad.length].join(',') + '\n');
-    if (rows.length % 5 === 1) console.log(`  ${row.min.toFixed(0)} 分钟：${mb.toFixed(0)} MB（主进程 ${main.toFixed(0)}），操作 ${n} 次，断线 ${drops} 次，收到 ${answered} 个回答${bad.length ? `，${bad.length} 个问题` : ''}`);
+    const f = (x) => (x ?? 0).toFixed(1);
+    appendFileSync(csv, [row.min.toFixed(1), f(mb), f(by.main.total), visible ? '是' : '否', n, drops, answered, bad.length,
+      f(free), f(pg.total), f(pg.graphics), f(pg.webkit), f(pg.js), f(by.GPU?.total), f(by['网络']?.total), dom].join(',') + '\n');
+    if (rows.length % 5 === 1) console.log(`  ${row.min.toFixed(0)} 分钟：${mb.toFixed(0)} MB（主进程 ${by.main.total.toFixed(0)}，页面图形 ${pg.graphics.toFixed(0)}、WebKit 内部 ${pg.webkit.toFixed(0)}、JS ${pg.js.toFixed(0)}，DOM ${dom}），操作 ${n} 次，断线 ${drops} 次，收到 ${answered} 个回答${bad.length ? `，${bad.length} 个问题` : ''}`);
   };
   let n = 0, next = t0;
   while (Date.now() < end && bad.length < 5) {
@@ -122,11 +133,16 @@ async function soak() {
     }
   }
   await sample();
+  if (page) {
+    const o = objects(page.pid);
+    console.log(o ? `  页面进程里的对象：${Object.entries(o).map(([k, v]) => `${k} ${v}`).join('，')}` : '  数不了页面进程里的对象（heap 没权限）');
+    if (o) writeFileSync(join(out, 'objects.json'), JSON.stringify(o, null, 2));
+  }
 
   const sends = s.got.filter((m) => m.t === 'chat_send'), once = new Set(sends.map((m) => m.id));
   if (once.size !== asked) bad.push(`发了 ${asked} 条消息，服务器收到 ${once.size} 条`);
   // 窗口看得见和看不见时内存不一样，只比多的那种。前四分之一是热身
-  const kind = rows.filter((x) => x.visible).length * 2 >= rows.length, l = rows.filter((x) => x.visible === kind).map((x) => x.mb), k = Math.floor(l.length / 4);
+  const vis = rows.filter((x) => x.visible).length * 2 >= rows.length, l = rows.filter((x) => x.visible === vis).map((x) => x.mb), k = Math.floor(l.length / 4);
   if (k >= 3) {
     const early = median(l.slice(k, 2 * k)), late = median(l.slice(-k)), up = (late / early - 1) * 100;
     console.log(`  内存：第二个四分之一 ${early.toFixed(0)} MB，最后四分之一 ${late.toFixed(0)} MB，${up >= 0 ? '涨' : '降'}了 ${Math.abs(up).toFixed(1)}%`);
