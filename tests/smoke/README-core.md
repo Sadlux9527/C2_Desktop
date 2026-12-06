@@ -1,6 +1,6 @@
 # 内置核心开发验收
 
-本分支使用官方 `c2lycloud/c2-cloud-client` 0.1.50，提交 `338678ef10f5e1be228b01129c174735476abb30`。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
+本分支使用官方 `c2lycloud/c2-cloud-client` 0.1.51，提交 `36ce7bd79cfe0536ad450cd1779e6a02f0c15bf0`。0.1.51 起核心在 WebSocket 升级请求里带 `x-c2ly-login` 快速登录，新服务器直接回 Welcome，旧服务器照常出题；回环测试两种都跑。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
 
 ## 离线复测
 
