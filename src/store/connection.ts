@@ -1,5 +1,6 @@
 import { control, isCoreMode, isEmbedded, readParentPrefs, transport } from "../bridge";
 import { syncParentNotifyDedup } from "../attention";
+import { adoptFormer } from "../cloud/convs";
 import { setOnline } from "../cloud/files";
 import { PROXY_BAD, onProxyStatus, watchNetworkBack } from "../cloud/net";
 import { expiryReminder, fetchResets } from "../cloud/resets";
@@ -94,7 +95,9 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
       if (!document.hasFocus()) invoke("notify", { title: "Urd", body: soon, sound: false }).catch(() => {});
       void ask({ title: "账号快到期了", body: soon, ok: "去续期", cancel: "以后再说" }).then((go) => { if (go) get().openSettings("subscription"); });
     }
-    if (account() !== me) void loadLocal();
+    const adopting = adoptFormer(String(p?.me || ""), p?.former);
+    if (adopting) void adopting.then(() => loadLocal());
+    else if (account() !== me) void loadLocal();
   });
   return () => { resetsAsked = false; };
 }

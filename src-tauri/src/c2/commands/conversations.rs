@@ -173,6 +173,55 @@ pub(crate) fn conv_remove(app: AppHandle, account: String, id: String) -> Result
         _ => Ok(()),
     }
 }
+/// The account was brought here from another server and has a new id: the conversations
+/// this computer keeps under its former id (`from`, named by the server in `usage.former`)
+/// are put under the new one (`account`), so they can be sent back to this server. The
+/// official app does the same on the same folder (8099b15). How many moved.
+#[tauri::command]
+pub(crate) fn conv_adopt(app: AppHandle, account: String, from: String) -> Result<u64, String> {
+    if !former_ok(&account, &from) {
+        return Err("not a former account".into());
+    }
+    adopt_archives(&conv_dir(&app, &from)?, &conv_dir(&app, &account)?)
+}
+fn former_ok(account: &str, from: &str) -> bool {
+    from.len() == 14
+        && from.starts_with("m-")
+        && from[2..].chars().all(|c| c.is_ascii_hexdigit())
+        && from != account
+}
+/// Only whole packages move, by renaming within the same folder tree; one whose name is
+/// already taken under the new id stays where it is. The old folder goes once it is empty.
+fn adopt_archives(old: &std::path::Path, new: &std::path::Path) -> Result<u64, String> {
+    let Ok(list) = std::fs::read_dir(old) else {
+        return Ok(0);
+    };
+    std::fs::create_dir_all(new).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o700));
+    }
+    let mut n = 0;
+    for e in list.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.strip_suffix(".c2conv").is_some_and(conv_id_ok)
+            || !e.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        let to = new.join(&name);
+        if std::fs::symlink_metadata(&to).is_ok() {
+            continue;
+        }
+        if std::fs::rename(e.path(), &to).is_ok() {
+            n += 1;
+        }
+    }
+    let _ = std::fs::remove_dir(old); // only when nothing is left in it
+    Ok(n)
+}
+
 fn conv_head(r: &mut impl std::io::BufRead) -> Option<serde_json::Value> {
     use std::io::{BufRead, Read};
     let mut line = String::new();
@@ -382,6 +431,61 @@ mod archive_tests {
         send("x");
         assert!(end_archive(&to, false).unwrap().is_null());
         assert_eq!(std::fs::read_to_string(&to).unwrap(), whole);
+    }
+    /// 账号从别的服务器搬来：旧 ID 下的完整对话包搬到新 ID 下，新 ID 里已有的同名包不动，
+    /// 写到一半的 .part 和别的文件留在原处；旧文件夹搬空了才删。
+    #[test]
+    fn adopts_a_former_accounts_packages_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("m-aaaaaaaaaaaa"), dir.path().join("m-bbbbbbbbbbbb"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let pack = |id: &str, text: &str| {
+            format!("C2CONV1\n{{\"id\":\"{id}\",\"events\":1}}\n[3,\"user\",\"{text}\"]\n")
+        };
+        let (a, b, taken) = (
+            "00000000-0000-0000-0000-00000000000a",
+            "00000000-0000-0000-0000-00000000000b",
+            "00000000-0000-0000-0000-00000000000c",
+        );
+        for id in [a, b, taken] {
+            std::fs::write(old.join(format!("{id}.c2conv")), pack(id, "old server")).unwrap();
+        }
+        std::fs::write(new.join(format!("{taken}.c2conv")), pack(taken, "already here")).unwrap();
+        std::fs::write(old.join("00000000-0000-0000-0000-00000000000d.part"), "half").unwrap();
+
+        assert_eq!(adopt_archives(&old, &new).unwrap(), 2);
+        let mut ids: Vec<_> = list_archives(&new).iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
+        ids.sort();
+        assert_eq!(ids, [a, b, taken]);
+        assert_eq!(read_archive(&new.join(format!("{a}.c2conv"))).unwrap()[0][2], "old server");
+        assert_eq!(read_archive(&new.join(format!("{taken}.c2conv"))).unwrap()[0][2], "already here");
+        assert_eq!(list_archives(&old).len(), 1); // 同名的那份还在旧文件夹
+        assert!(old.join("00000000-0000-0000-0000-00000000000d.part").exists());
+
+        // 再来一次什么也不搬；旧文件夹搬空了就删掉
+        assert_eq!(adopt_archives(&old, &new).unwrap(), 0);
+        let lone = dir.path().join("m-cccccccccccc");
+        std::fs::create_dir_all(&lone).unwrap();
+        std::fs::write(lone.join(format!("{b}.c2conv")), pack(b, "x")).unwrap();
+        let fresh = dir.path().join("m-dddddddddddd");
+        assert_eq!(adopt_archives(&lone, &fresh).unwrap(), 1);
+        assert!(!lone.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fresh.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        // 没有旧文件夹：不算错
+        assert_eq!(adopt_archives(&dir.path().join("m-eeeeeeeeeeee"), &new).unwrap(), 0);
+    }
+    #[test]
+    fn only_a_different_account_id_counts_as_former() {
+        assert!(former_ok("m-884c98ea7dc5", "m-1a2b3c4d5e6f"));
+        assert!(!former_ok("m-884c98ea7dc5", "m-884c98ea7dc5"));
+        assert!(!former_ok("m-884c98ea7dc5", "../m-1a2b3c4d"));
+        assert!(!former_ok("m-884c98ea7dc5", "m-1a2b3c4d5e6g"));
+        assert!(!former_ok("m-884c98ea7dc5", ""));
     }
     #[test]
     fn lists_opens_and_searches_complete_packages_without_writing() {

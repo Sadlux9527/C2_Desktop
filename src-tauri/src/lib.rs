@@ -134,6 +134,7 @@ pub fn run() {
             c2::commands::conversations::conv_digest,
             c2::commands::conversations::conv_read,
             c2::commands::conversations::conv_remove,
+            c2::commands::conversations::conv_adopt,
             c2::commands::conversations::conv_list,
             c2::commands::conversations::conv_events,
             c2::commands::conversations::conv_search,

@@ -35,6 +35,21 @@ export async function listLocal(account: string): Promise<LocalConv[]> {
   }));
 }
 
+/** 账号被从别的服务器搬过来（usage.former 是旧账号 ID）：本机按旧 ID 存的对话归到现在的账号下，
+ *  之后照样能送回新服务器（照官方 8099b15）。同一组旧 ID 只归并一次；没有要归并的返回 null。 */
+let adopted = "";
+export function adoptFormer(me: string, former: unknown): Promise<number> | null {
+  const from = Array.isArray(former) ? former.map(String).filter((f) => f && f !== me) : [];
+  const key = `${me}:${from.join(",")}`;
+  if (!me || !from.length || key === adopted) return null;
+  adopted = key;
+  return (async () => {
+    let n = 0;
+    for (const f of from) n += Number(await invoke("conv_adopt", { account: me, from: f }).catch(() => 0)) || 0;
+    return n;
+  })();
+}
+
 // 打开着的（最多主界面和分屏两个）留在内存里，往前翻页不用再读一遍文件
 const opened = new Map<string, Promise<ChatEvent[]>>();
 export function localEvents(account: string, id: string, signal?: AbortSignal): Promise<ChatEvent[]> {
