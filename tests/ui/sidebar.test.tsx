@@ -124,21 +124,17 @@ test("拿附件和路径开头的对话显示文件名，重命名框里还是�
   await expect.element(page.getByRole("dialog", { name: "重命名对话" })).not.toBeInTheDocument();
 });
 
-test("额度是一行，点开看进度和重置时间；快用完时重置时间直接写在外面", async () => {
+test("额度直接摊在侧栏底部：进度条、百分比、重置时间都不用点开", async () => {
   const at = Math.floor(Date.now() / 1000);
   const usage = (h5: number) => push("c2ly-usage", { me: "me-a", quota: [{ name: "five_hour", utilization: h5, resets_at: at + 9000 }, { name: "seven_day", utilization: 7, resets_at: at + 400000 }] });
   await usage(11);
-  const line = page.getByRole("button", { name: /^5 小时/ });
-  await expect.element(line).toHaveTextContent("5 小时 11% · 本周 7%");
-  const reset = page.getByText(/2 小时 \d+ 分后重置/);
-  await expect.element(reset.first()).not.toBeVisible();
-  await userEvent.click(line);
-  await expect.element(reset.first()).toBeVisible();
-  await expect.element(page.getByRole("progressbar", { name: "5 小时" })).toHaveAttribute("aria-valuenow", "11");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(reset.first()).not.toBeVisible();
+  await expect.element(page.getByRole("progressbar", { name: "5 小时" })).toHaveAttribute("value", "11");
+  await expect.element(page.getByRole("progressbar", { name: "本周" })).toHaveAttribute("value", "7");
+  await expect.element(page.getByText(/^2 小时 \d+ 分后重置$/)).toBeVisible();
+  await expect.element(page.getByText("11%", { exact: true })).toBeVisible();
   await usage(91);
-  await expect.element(page.getByText(/^5 小时额度 2 小时 \d+ 分后重置$/)).toBeVisible();
+  await expect.element(page.getByRole("progressbar", { name: "5 小时" })).toHaveAttribute("value", "91");
+  await expect.element(page.getByText("91%", { exact: true })).toBeVisible();
 });
 
 test("复制对话 ID：右键菜单和标题栏菜单里都有", async () => {

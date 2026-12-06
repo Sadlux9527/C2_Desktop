@@ -56,7 +56,6 @@ const shots: Record<string, () => unknown> = {
   search: () => st().openSearch("all"),
   chat: talking,
   "quota-high": () => usage(91, 64),
-  "quota-pop": () => page.getByRole("button", { name: /^5 小时/ }).click(),
   rail: () => page.getByRole("button", { name: "收起侧栏" }).first().click(),
   "set-acct-more": async () => { settings("account")(); await page.getByRole("button", { name: "「乙」的更多操作" }).click(); },
   narrow: async () => { await page.viewport(820, 820); await panel("files")(); },

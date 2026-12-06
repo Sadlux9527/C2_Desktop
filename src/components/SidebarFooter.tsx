@@ -139,8 +139,6 @@ export function SidebarFooter() {
   const unread = useBilling(unreadOf);
   const theme = useTheme();
   const [openLook, setOpenLook] = useState(false);
-  const [openQuota, setOpenQuota] = useState(false);
-  const quotaBtn = useRef<HTMLButtonElement>(null);
   const lookBtn = useRef<HTMLButtonElement>(null);
   const whoRow = useRef<HTMLDivElement>(null);
 
@@ -155,29 +153,17 @@ export function SidebarFooter() {
   return (
     <div className="side-foot">
       {quota.length === 0 && conn === "ready" && <div className="quota-empty">额度：发出一条消息后显示</div>}
-      {quota.length > 0 && (
-        <>
-          <button ref={quotaBtn} type="button" className="quota-line" aria-haspopup="dialog" aria-expanded={openQuota} title="看额度什么时候重置" onClick={() => setOpenQuota(!openQuota)}>
-            {quota.map((q, i) => <span key={q.name} className={q.utilization > 85 ? "hot" : ""}>{i > 0 && " · "}{label[q.name]} {Math.round(q.utilization)}%</span>)}
-          </button>
-          {quota.filter((q) => q.utilization > 85 && !q.reset).map((q) => <div key={q.name} className="quota-hot">{label[q.name]}额度 {resetText(q.resets_at, now)}</div>)}
-          <Popover open={openQuota} onClose={() => setOpenQuota(false)} anchor={quotaBtn} side="above-left" className="quota-pop" label="额度">
-            {quota.map((q) => (
-              <div key={q.name} className="quota">
-                <span id={`quota-${q.name}`}>{label[q.name]}</span>
-                <div className="bar" role="progressbar" aria-labelledby={`quota-${q.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(q.utilization)}>
-                  <i style={{ width: `${Math.min(100, q.utilization)}%` }} className={q.utilization > 85 ? "hot" : ""} />
-                </div>
-                <span className="pct">{Math.round(q.utilization)}%</span>
-                <span className="quota-reset">{q.reset ? "已重置" : resetText(q.resets_at, now)}</span>
-                {q.name === "five_hour" && !q.reset && pace && <span className="quota-pace">{pace}</span>}
-              </div>
-            ))}
-            {cachedAt && <div className="quota-empty">截至 {new Date(cachedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}，发消息后更新</div>}
-          </Popover>
-        </>
-      )}
+      {quota.map((q) => (
+        <div key={q.name} className="quota">
+          <span id={`quota-${q.name}`}>{label[q.name]}</span>
+          <progress aria-labelledby={`quota-${q.name}`} max={100} value={Math.min(100, Math.max(0, q.utilization))} className={q.utilization > 85 ? "hot" : undefined} />
+          <span className="pct">{Math.round(q.utilization)}%</span>
+          <span className="quota-reset">{q.reset ? "已重置" : resetText(q.resets_at, now)}</span>
+          {q.name === "five_hour" && !q.reset && pace && <span className="quota-pace">{pace}</span>}
+        </div>
+      ))}
       <LimitResets compact />
+      {quota.length > 0 && cachedAt && <div className="quota-empty" title="刷新后先显示上次记下的额度，发出消息后更新">截至 {new Date(cachedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}，发消息后更新</div>}
       <SwitchNote />
       <div className="who" ref={whoRow}>
         <span className={"dot " + (online ? "ok" : conn === "ready" || conn === "switching" || conn === "restarting" || conn === "window_closed" || conn === "pairing" ? "warn" : "bad")} title={DOT_TITLE[conn] ?? `C2：${status || "?"}`} />
