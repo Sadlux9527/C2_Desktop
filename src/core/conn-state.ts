@@ -38,7 +38,7 @@ export interface Step {
 }
 
 export const PROXY_WHY = "代理连不上，已停止连接。请检查代理的地址、端口和账号，或清空代理后再连接。";
-export const LOST_WHY = "服务器已经不认识这台电脑了（登记已失效）。请向管理员要一个新的激活码填在这里，电脑上的文件和设置都不受影响。";
+export const LOST_WHY = "服务器已经不认识这台电脑了（登记已失效）。请把这个账号的登录码填在这里（找不到就向管理员要一个新的），电脑上的文件和设置都不受影响。";
 export const MOVED_WHY = "这个激活码属于公司的另一台服务器，正在改连过去…";
 
 const UNREACHABLE = /could not be reached|reach the server|timed out|refused|reset|dns|resolve/i;

@@ -66,7 +66,7 @@ function AccountCard({ id, name, state, running, only }: { id: string; name: str
               <div role="menu" className="pop-body" onKeyDown={menuKeys}>
                 <PopItem danger disabled={busy} icon={<TrashIcon />} onClick={async () => {
                   setOpen(false);
-                  if (await ask({ title: `从这台电脑上去掉「${name}」？`, body: "服务器上的账号和对话不受影响。以后要在这台电脑上再用它，得向管理员要一个新的激活码。", ok: "去掉", danger: true })) void removeAccount(id);
+                  if (await ask({ title: `从这台电脑上去掉「${name}」？`, body: "服务器上的账号和对话不受影响。以后要在这台电脑上再用它，填这个账号的登录码就行；找不到的话向管理员要一个新的。", ok: "去掉", danger: true })) void removeAccount(id);
                 }}>从这台电脑上去掉…</PopItem>
               </div>
             </Popover>

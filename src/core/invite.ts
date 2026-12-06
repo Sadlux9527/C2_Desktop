@@ -44,10 +44,10 @@ export function movedInvite(detail: string, url: string): Invite | null {
 /** 为什么没接受这个激活码 */
 export function inviteWhy(detail = ""): string {
   let m = /already used on (\S+), by employee (.+)$/.exec(detail);
-  if (m) return `这个激活码 ${m[1]} 已经被 ID「${m[2]}」用过了，每个激活码只能用一次。这台电脑上已有这个账号的话，在左下角账号菜单里切换就行；没有的话请向管理员要一个新的。`;
+  if (m) return `这个激活码 ${m[1]} 已经被 ID「${m[2]}」用过了。这台电脑上已有这个账号的话，在左下角账号菜单里切换就行；没有的话请向管理员要一个新的。`;
   if (/replaced by a newer one/.test(detail)) return "这个码已经换成新码了，旧码不能再用，请用最新收到的码。找不到的话，联系客服或代理要一个新的。";
   m = /already used on (\S+)/.exec(detail);
-  if (m) return `这个激活码 ${m[1]} 已经用过了，每个激活码只能用一次。请向管理员要一个新的。`;
+  if (m) return `这个激活码 ${m[1]} 已经用过了，不能再用。请向管理员要一个新的。`;
   if (/no such invite/.test(detail)) return "服务器上没有这个激活码，可能复制错了，或已被管理员撤销。请重新复制，或向管理员要一个新的。";
   m = /this invite expired on .*/.exec(detail);
   if (m) return translateServerText(m[0]);

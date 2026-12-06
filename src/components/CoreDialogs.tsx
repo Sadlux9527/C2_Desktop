@@ -64,7 +64,7 @@ function KeyDialog({ form }: { form: KeyForm }) {
             aria-invalid={bad?.field === "code" || undefined} aria-describedby={id + "ch"}
             onChange={(e) => { setCode(e.target.value); if (bad?.field === "code") setBad(null); }} />
           <small id={id + "ch"} className={bad?.field === "code" ? "core-bad" : "set-d"} role={bad?.field === "code" ? "alert" : undefined}>
-            {bad?.field === "code" ? bad.text : "管理员发来或邮件里的那一串，整段粘贴进来。只用这一次，不会存在电脑上。"}</small>
+            {bad?.field === "code" ? bad.text : "管理员发来或邮件里的那一串，整段粘贴进来。它不会存在电脑上；重装或换电脑时还要用它登录，请自己留一份。"}</small>
         </div>
         <div className="core-field">
           <label htmlFor={id + "n"}>你的名字</label>
