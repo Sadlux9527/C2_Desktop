@@ -1,0 +1,53 @@
+name: 报告问题
+description: 哪里不对、报错、闪退或卡住
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 贴截图或日志前，先把激活码、登录码、分享链接、续费或发票链接遮掉。
+  - type: input
+    id: version
+    attributes:
+      label: Urd 版本
+      description: 「设置 → 通用与权限 → Urd 版本」里能看到
+      placeholder: 例如 0.4.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 系统
+      options:
+        - macOS（Apple 芯片）
+        - macOS（Intel）
+        - Windows
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: 对话在哪里运行
+      options:
+        - 本机
+        - 云端
+        - 不确定 / 和对话无关
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 看到了什么，本来应该是什么样
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么能再出现
+      placeholder: |
+        1. 打开……
+        2. 点……
+        3. 看到……
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或日志
+      description: 可以直接把图片拖进来
