@@ -47,6 +47,26 @@ export function SplitPane() {
   const ta = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const prev = useRef<{ first?: number; height: number }>({ height: 0 });
+  /** 视口顶上那一行和它离顶边的距离。没在跟底部时，上面多出、少了或变高了东西，都把这一行放回原处 */
+  const anchor = useRef<{ row: Element; top: number } | null>(null);
+  const pin = () => {
+    const el = box.current; if (!el) return;
+    const top = el.getBoundingClientRect().top;
+    anchor.current = null;
+    // 「加载更早的内容」不算：更早的页插在它下面，按住它就等于没补
+    for (const row of el.querySelectorAll(".split-col > :not(.more)")) {
+      const r = row.getBoundingClientRect();
+      if (r.bottom > top) { anchor.current = { row, top: r.top - top }; return; }
+    }
+  };
+  /** 把锚行放回原处；锚行已经不在了就返回 false */
+  const keep = () => {
+    const el = box.current, a = anchor.current;
+    if (!el || !a || !a.row.isConnected) return false;
+    const d = a.row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top;
+    if (Math.abs(d) >= 1) el.scrollTop += d;
+    return true;
+  };
 
   const session = s.sessions.find((c) => c.id === s.id);
   const running = !!session?.running;
@@ -57,10 +77,22 @@ export function SplitPane() {
     if (!el) return;
     const first = s.items[0]?.id;
     if (follow.current) el.scrollTop = el.scrollHeight;
-    // 往前加载了一页：保持视线不跳（和 Chat.tsx 一样）
-    else if (prev.current.first !== undefined && first !== prev.current.first) el.scrollTop += el.scrollHeight - prev.current.height;
+    // 往前加载了一页：保持视线不跳。锚行还在就按它摆，不在了（整列重建）再按总高度的差补
+    else if (!keep() && prev.current.first !== undefined && first !== prev.current.first) el.scrollTop += el.scrollHeight - prev.current.height;
     prev.current = { first, height: el.scrollHeight };
+    pin();
   }, [s.items]);
+  // 不经过 items 的高度变化（步骤展开收起、图片载入、慢一拍才排好的内容）：没在跟底部就把锚行放回原处
+  useEffect(() => {
+    const el = box.current, col = el?.querySelector(".split-col");
+    if (!el || !col) return;
+    const ro = new ResizeObserver(() => {
+      if (!follow.current) keep();
+      prev.current.height = el.scrollHeight;
+    });
+    ro.observe(col);
+    return () => ro.disconnect();
+  }, [s.id]);
   useEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -153,6 +185,7 @@ export function SplitPane() {
           const el = e.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           prev.current.height = el.scrollHeight;
+          pin();
         }}
       >
         <div className="col split-col">

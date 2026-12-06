@@ -1747,7 +1747,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .split-title-btn:hover, .split-title-btn.open { background: var(--hover); }
 .split-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .split-head .run { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: breathe 1.6s ease-in-out infinite; flex: none; }
-.split-chat { flex: 1; min-height: 0; overflow-y: auto; }
+.split-chat { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }
 .split-col { padding: 12px 18px 28px; }
 .split-dock { flex: none; padding: 8px 16px 12px; background: var(--canvas); border-top: var(--hairline) solid var(--divider); }
 .split-dock .composer { margin-top: 0 !important; }
