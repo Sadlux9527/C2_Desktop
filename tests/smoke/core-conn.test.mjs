@@ -36,6 +36,7 @@ test('激活码没被接受：每种原因都有中文说法', () => {
   for (const [said, zh] of [
     ['already used on 2026-11-02, by employee Ann', /2026-11-02 已经被 ID「Ann」用过/],
     ['already used on 2026-11-02', /2026-11-02 已经用过/],
+    ['this code was replaced by a newer one', /换成新码了/],
     ['no such invite', /没有这个激活码/],
     ['this invite expired on 2026-11-02 without being used', /2026-11-02 已过期/],
     ['something new', /没有接受这个激活码/],

@@ -31,10 +31,12 @@ interface Conn {
   privacy: boolean;
   key: KeyForm | null;
   phone: { svg: string; url: string; until: string } | null;
+  /** 刚换的登录码，弹窗关掉就丢，不存 */
+  loginCode: string | null;
   /** 打开设置里的连接那一页，界面处理完清掉 */
   openConn: boolean;
 }
-export const useConn = create<Conn>(() => ({ busy: "", why: "", running: false, official: false, privacy: false, key: null, phone: null, openConn: false }));
+export const useConn = create<Conn>(() => ({ busy: "", why: "", running: false, official: false, privacy: false, key: null, phone: null, loginCode: null, openConn: false }));
 const set = useConn.setState, get = useConn.getState;
 
 type Obj = Record<string, any>;
@@ -215,6 +217,12 @@ export const saveLink = (o: { proxy?: string; wait?: number; autoConnect?: boole
 /** 手机上打开：服务器回 mobile_pair 事件，里面是二维码 */
 export const pairPhone = () => control({ t: "mobile_pair" });
 
+/** 旧登录码可能漏了：服务器发一个新的（login_code 事件），旧的立刻作废，这台电脑保持登录（官方 0.1.51） */
+export async function newLoginCode() {
+  if (!(await ask({ title: "换一个新的登录码？", body: "旧码马上作废，谁拿着都登不了。这台电脑保持登录。", ok: "换新码" }))) return;
+  await control({ t: "login_code_new" });
+}
+
 /** 切回官方前先断开，免得两边抢同一个身份 */
 export const leaveCore = () => job("正在断开…", halt);
 
@@ -280,7 +288,13 @@ function listen() {
   });
   transport.on("c2ly-official", () => set({ official: true, running: false, why: "" }));
   transport.on("c2ly-chat", (v: any) => {
-    if (v?.t !== "event" || v.kind !== "mobile_pair") return;
+    if (v?.t !== "event") return;
+    if (v.kind === "login_code") {
+      let p: any = {}; try { p = JSON.parse(v.text); } catch { return; }
+      if (p.code) set({ loginCode: String(p.code) });
+      return;
+    }
+    if (v.kind !== "mobile_pair") return;
     let p: any = {}; try { p = JSON.parse(v.text); } catch { return; }
     const until = p.expires_at ? new Date(p.expires_at * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : "";
     set({ phone: { svg: String(p.svg || ""), url: String(p.url || ""), until } });

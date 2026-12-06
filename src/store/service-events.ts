@@ -21,6 +21,7 @@ export function consumePrivateReply(v: any, note: C2State["localNote"]): boolean
   // 分享链接：拿到的人就能看，同样不进记录
   if (isShare(v.kind)) { onShare(String(v.session || ""), String(v.text ?? "")); return true; }
   if (v.kind === "mobile_pair") return true; // 带登录链接，只给 core/conn.ts 画二维码
+  if (v.kind === "login_code") return true; // 新登录码，同样只给 core/conn.ts 弹窗显示
   if (isLocalBackup(v.kind)) { onLocalBackup(v.kind, String(v.text ?? "")); return true; }
   if (isBackup(v.kind)) { onBackup(v.kind, String(v.text ?? "")); return true; }
   if (isResetEvent(v.kind)) { onResetEvent(v.kind, String(v.text ?? ""), note); return true; }

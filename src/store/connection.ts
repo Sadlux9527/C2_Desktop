@@ -2,7 +2,8 @@ import { control, isCoreMode, isEmbedded, readParentPrefs, transport } from "../
 import { syncParentNotifyDedup } from "../attention";
 import { setOnline } from "../cloud/files";
 import { PROXY_BAD, onProxyStatus, watchNetworkBack } from "../cloud/net";
-import { fetchResets } from "../cloud/resets";
+import { expiryReminder, fetchResets } from "../cloud/resets";
+import { ask } from "../components/ui";
 import { lostRewinds, resendUnacked, type Waiting } from "../cloud/send";
 import type { SetC2, GetC2 } from "./types";
 import { cloudOn } from "./selectors";
@@ -80,6 +81,11 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     const me = account();
     set({ usage: p }); saveUsageCache(get().prefs.active, p);
     if (p?.cloud && !resetsAsked && get().status === "online") { resetsAsked = true; fetchResets(); }
+    const soon = expiryReminder(p);
+    if (soon) {
+      if (!document.hasFocus()) invoke("notify", { title: "Urd", body: soon, sound: false }).catch(() => {});
+      void ask({ title: "账号快到期了", body: soon, ok: "去续期", cancel: "以后再说" }).then((go) => { if (go) get().openSettings("subscription"); });
+    }
     if (account() !== me) void loadLocal();
   });
   return () => { resetsAsked = false; };

@@ -66,6 +66,17 @@ export function expiryLeft(expiresAt: number, now = Date.now()): { text: string;
   return { text: `剩 ${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`, tone };
 }
 
+type DayStore = Pick<Storage, "getItem" | "setItem">;
+/** 账号三天内到期：每个账号一天提醒一次（照官方 0.1.51 的 remindExpiry）。该提醒时返回那句话并记下今天，否则返回空串。 */
+export function expiryReminder(u: { expires_at?: number; label?: string } | null | undefined, now = Date.now(), store: DayStore = localStorage): string {
+  const e = Number(u?.expires_at) || 0, s = e - now / 1000;
+  if (!e || s <= 0 || s > 3 * 86400) return "";
+  const key = "c2desk-exp-remind." + (u?.label || ""), today = new Date(now).toDateString();
+  try { if (store.getItem(key) === today) return ""; store.setItem(key, today); } catch { return ""; }
+  const when = new Date(e * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return `C2 账号将在 ${when} 到期（还剩约 ${Math.max(1, Math.ceil(s / 86400))} 天），到期后就不能用了。请及时续期，也可以联系代理或客服。`;
+}
+
 const WEEKDAY = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 /** 5 小时窗口的消耗速度预测：同一天写 HH:MM，跨天写 周X HH:MM。 */

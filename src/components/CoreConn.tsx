@@ -2,7 +2,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { readParentPrefs } from "../bridge";
-import { activeConn, askKey, connect, disconnect, importNow, pairPhone, removeAccount, saveLink, switchTo, useConn } from "../core/conn";
+import { activeConn, askKey, connect, disconnect, importNow, newLoginCode, pairPhone, removeAccount, saveLink, switchTo, useConn } from "../core/conn";
 import { useC2 } from "../store";
 import { SettingRow as Row } from "./settings/SettingRow";
 import { MoreIcon, TrashIcon } from "./icons";
@@ -93,6 +93,7 @@ export function CoreAccounts() {
         <button type="button" className="p-btn" disabled={busy} onClick={() => askKey(accounts.length ? "add" : "first")}>{accounts.length ? "添加账号…" : "输入激活码…"}</button>
         {accounts.length > 0 && !s.running && <button type="button" className="p-btn" disabled={busy} onClick={() => askKey("first")}>重新激活当前账号…</button>}
         <button type="button" className="p-btn" disabled={!s.online} onClick={() => void pairPhone().catch((e) => useC2.getState().localNote(`没拿到二维码：${e?.message || e}`, "err"))}>在手机上使用…</button>
+        <button type="button" className="p-btn" disabled={!s.online} title="旧登录码可能被别人看到时用：旧码立刻作废，这台电脑保持登录" onClick={() => void newLoginCode().catch((e) => useC2.getState().localNote(`没换成：${e?.message || e}`, "err"))}>换登录码…</button>
       </div>
     </section>
   );

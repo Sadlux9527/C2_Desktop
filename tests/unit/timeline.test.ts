@@ -64,6 +64,16 @@ describe("一轮对话", () => {
     expect(t.items[1]).toMatchObject({ steps: [{ k: "cc", done: true, text: "迟到的输出" }, {}] });
   });
 
+  test("服务器更新打断：实时到的能取消自动接着做，历史里只是一句说明", () => {
+    const t = new Timeline("s", null);
+    live(t, [user("a"), call("exec", { command: "make" }), ev("restarted", "")]);
+    expect(t.items.at(-1)).toMatchObject({ k: "resume", text: "服务器更新打断了这一步，重启后会自动接着做。", live: true });
+    t.cancelResume(t.items.at(-1)!.id);
+    expect(t.items.at(-1)).toMatchObject({ k: "resume", canceled: true });
+    const old = open(seal([user("a"), ev("restarted", ""), text("接着做完了"), stats()]));
+    expect(old.items.find((i) => i.k === "resume")).toMatchObject({ live: false });
+  });
+
   test("同一页重新加载：内容没变的条目还是原来的对象，提示不会少", () => {
     const page = seal([user("a"), ev("mcp_off", { server: "db" }), text("b"), stats()]);
     const t = new Timeline("s");

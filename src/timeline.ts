@@ -85,8 +85,9 @@ const MODEL_OUTPUT = new Set(["thinking_delta", "thinking", "delta", "text", "to
 const TOOL_BACK = new Set(["tool_result", "tool_error", "step_done", "agent_text", "agent_done"]);
 /** 从这里起重新计时：前面那段是在等人，不是在等模型或工具。 */
 const CLOCK_START = new Set(["user", "answer"]);
+export const RESTARTED = "服务器更新打断了这一步，重启后会自动接着做。";
 /** 到这里停表，下一段从 CLOCK_START 或下一个事件重新开始。 */
-const CLOCK_STOP = new Set(["stats", "error", "budget", "locked", "resume_at", "turn_cap"]);
+const CLOCK_STOP = new Set(["stats", "error", "budget", "locked", "resume_at", "restarted", "turn_cap"]);
 
 /** 历史分页切在一轮中间时，这一页开头接着更早那一页的什么。翻出更早一页时靠它接上，和一次加载完一样。 */
 class PageHead {
@@ -424,6 +425,10 @@ export class Timeline {
         this.push({ k: "resume", id: nid(), text: resumeText(Number(text)), live: !replaying, session: this.session });
         return;
       }
+      // 服务器更新打断了这一轮：重启后它自己接着做，和 resume_at 一样可以取消（照官方 62c191c）
+      case "restarted":
+        this.push({ k: "resume", id: nid(), text: RESTARTED, live: !replaying, session: this.session });
+        return;
       case "compaction": {
         const before = Number((text.match(/\((\d+) tokens before\)/) || [])[1]) || this.context;
         this.compactedFrom = before || 1;

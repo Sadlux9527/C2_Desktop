@@ -1,4 +1,4 @@
-// 内置核心的几个对话框：隐私条款、激活码、手机扫码。由 core/conn.ts 的状态决定开哪个，同时只有一个。
+// 内置核心的几个对话框：隐私条款、激活码、手机扫码、新登录码。由 core/conn.ts 的状态决定开哪个，同时只有一个。
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { agreePrivacy, closeKey, submitKey, useConn, type KeyForm } from "../core/conn";
@@ -99,8 +99,24 @@ function Phone({ svg, url, until }: { svg: string; url: string; until: string })
   );
 }
 
+function LoginCode({ code }: { code: string }) {
+  const close = () => useConn.setState({ loginCode: null });
+  const [copied, setCopied] = useState("");
+  return (
+    <Modal title="新的登录码" onClose={close}>
+      <p className="core-code mono">{code}</p>
+      <p className="dlg-body">记下来。重装之后或在另一台电脑上，在「添加账号」或第一次连接时填它。旧码已经不能用了。</p>
+      <p className="vh" role="status">{copied}</p>
+      <div className="dlg-actions">
+        <button type="button" className="ghost" onClick={() => navigator.clipboard.writeText(code).then(() => setCopied("已复制"), () => setCopied("没复制成"))}>{copied || "复制"}</button>
+        <button type="button" className="primary" data-first onClick={close}>完成</button>
+      </div>
+    </Modal>
+  );
+}
+
 export function CoreDialogs() {
-  const { privacy, key, phone, openConn } = useConn();
+  const { privacy, key, phone, loginCode, openConn } = useConn();
   useEffect(() => {
     if (!openConn) return;
     useConn.setState({ openConn: false });
@@ -109,5 +125,6 @@ export function CoreDialogs() {
   if (privacy) return <Privacy />;
   if (key) return <KeyDialog key={key.kind + key.why} form={key} />;
   if (phone) return <Phone {...phone} />;
+  if (loginCode) return <LoginCode code={loginCode} />;
   return null;
 }

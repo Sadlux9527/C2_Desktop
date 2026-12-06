@@ -42,6 +42,20 @@ test('激活：同意条款前不连，乱填有提示，码属于另一台服�
   assert.deepEqual(leaks(home1, ['C2TS-TEST', 'CODE-FOR', 'c2ly1.']), []);
 });
 
+test('换登录码：确认后服务器收到请求，新码只在弹窗里，不落盘', async () => {
+  const n = B.count('login_code_new');
+  await js('app.useC2.getState().openSettings("account")');
+  await click('换登录码…');
+  await dialog(/旧码马上作废/);
+  await click('换新码');
+  await until('服务器收到换码请求', () => B.count('login_code_new') === n + 1);
+  B.event('login_code', { code: 'LOGIN-NEW-7Q', text: 'new sign-in code' });
+  await dialog(/LOGIN-NEW-7Q/);
+  await click('完成'); await noDialog();
+  await js('app.useC2.getState().closeSettings()');
+  assert.deepEqual(leaks(home1, ['LOGIN-NEW-7Q']), []);
+});
+
 test('慢快照：发送立即有提示，超时仍能发送且不会补记快照', async () => {
   const work = join(home1, 'slow-snapshot');
   mkdirSync(work);

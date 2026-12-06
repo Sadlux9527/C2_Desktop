@@ -93,7 +93,7 @@ test("实时一段段收下来，和重新打开看到的一样", () => {
 
 test("什么样的事件都不会抛异常", () => {
   const kind = fc.constantFrom("user", "attach", "delta", "text", "thinking_delta", "thinking", "tool_call", "tool_result", "tool_error", "tool_image", "step", "step_done", "todos", "web_search",
-    "agent", "agent_text", "agent_done", "stats", "question", "plan", "approve", "answer", "file", "notes_sync", "resume_at", "compaction", "mark", "mcp_off", "auto_model", "turn_cap", "error", "没见过的");
+    "agent", "agent_text", "agent_done", "stats", "question", "plan", "approve", "answer", "file", "notes_sync", "resume_at", "restarted", "compaction", "mark", "mcp_off", "auto_model", "turn_cap", "error", "没见过的");
   const body = fc.oneof(fc.string(), fc.json(), fc.constantFrom("", "null", "[]", "{}", '{"id":"1"}', '{"id":1}', '{"id":"1","error":true}', "12", "exec({"));
   const events = fc.array(fc.record({ kind, text: body }), { maxLength: 30 }).map(seal);
   fc.assert(fc.property(events, fc.boolean(), fc.nat(), (list, running, x) => {
