@@ -1,4 +1,4 @@
-// 内置核心端到端：激活、重连、账号、接管、备份、定时任务。场景按顺序接着跑。
+// 内置核心端到端：激活、重连、账号、接管、自动移动、搬服务器归并、备份、定时任务。场景按顺序接着跑。
 // 用法（仅 macOS）：node tests/smoke/core-e2e.mjs <coretest 可执行文件> [跑到名字含这个词的场景为止]
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -306,6 +306,27 @@ test('自动移动：写到一半被杀、落盘后丢确认，重开后都能�
   C.on.conv_stored = (m) => C.event('conv_error', { session: m.session, error: 'changed since' }, m.session);
   C.kick(); await until('删掉本机旧的', () => all().length === 0, 40_000);
   C.sessions = []; C.usage = {};
+});
+
+// 官方 8099b15：真核心把 usage.former 原样交给界面，界面调真的 conv_adopt 在磁盘上改名
+test('账号搬过服务器：旧 ID 下的本机对话归到现在的账号，已有的不覆盖', async () => {
+  const base = join(home1, 'Library/Application Support/com.c2ly.cloud/conversations');
+  const old = join(base, 'm-0123456789ab'), now = join(base, 'me-C');
+  const pack = (id, text) => Buffer.from(`C2CONV1\n${JSON.stringify({ id, title: text, updated_at: 1000, created_at: 900, events: 1 })}\n[900,"user",${q(text)}]\n`);
+  const moved = '00000000-0000-0000-0000-00000000000b', taken = '00000000-0000-0000-0000-00000000000c';
+  mkdirSync(old, { recursive: true }); mkdirSync(now, { recursive: true });
+  writeFileSync(join(old, `${moved}.c2conv`), pack(moved, '旧服务器的对话'));
+  writeFileSync(join(old, `${taken}.c2conv`), pack(taken, '旧服务器的同名'));
+  writeFileSync(join(now, `${taken}.c2conv`), pack(taken, '本来就在'));
+  C.usage = { former: ['m-0123456789ab'] };
+  C.kick(); await online();
+  await until('归到现在的账号', () => existsSync(join(now, `${moved}.c2conv`)), 20_000);
+  assert.equal(sha(readFileSync(join(now, `${moved}.c2conv`))), sha(pack(moved, '旧服务器的对话')));
+  assert.equal(sha(readFileSync(join(now, `${taken}.c2conv`))), sha(pack(taken, '本来就在')), '同名的不该被盖掉');
+  assert.deepEqual(readdirSync(old), [`${taken}.c2conv`], '没搬的留在原处');
+  await until('列表里是本机的', async () => (await js('return app.useC2.getState().sessions')).some((c) => c.id === moved && c.local && c.title === '旧服务器的对话'));
+  for (const id of [moved, taken]) await js(`await app.invoke("conv_remove", { account: "me-C", id: ${q(id)} })`);
+  C.usage = {};
 });
 
 test('每日备份：一天一次，只留几份，断在半路不留残件，能原样送回去', async () => {
