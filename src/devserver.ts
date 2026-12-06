@@ -480,21 +480,22 @@ function watch(s: DevServer) {
   unsubs.set(s.id, () => { offOut(); offExit(); });
 }
 
-let restored = false;
+let restoreP: Promise<void> | null = null;
 async function restore() {
-  if (restored) return;
-  restored = true;
-  await initTerminals();
-  let saved: DevServer[] = [];
-  try { saved = JSON.parse(localStorage.getItem(LS) || "[]"); } catch { /* */ }
-  for (const s of Array.isArray(saved) ? saved : []) {
-    if (!s || typeof s.id !== "string" || typeof s.term !== "string") continue;
-    if (terminalStatus(s.term) !== "live") continue;
-    const srv: DevServer = { ...s, error: "" };
-    servers.set(srv.id, srv);
-    watch(srv);
-  }
-  changed();
+  if (!restoreP) restoreP = (async () => {
+    await initTerminals();
+    let saved: DevServer[] = [];
+    try { saved = JSON.parse(localStorage.getItem(LS) || "[]"); } catch { /* */ }
+    for (const s of Array.isArray(saved) ? saved : []) {
+      if (!s || typeof s.id !== "string" || typeof s.term !== "string") continue;
+      if (terminalStatus(s.term) !== "live") continue;
+      const srv: DevServer = { ...s, error: "" };
+      servers.set(srv.id, srv);
+      watch(srv);
+    }
+    changed();
+  })();
+  return restoreP;
 }
 export const initDevServers = restore;
 

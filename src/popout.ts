@@ -14,6 +14,8 @@ import { transport, isCoreMode } from "./bridge";
 import { useC2, type PanelTab } from "./store";
 import { applyTheme, loadTheme, type Theme } from "./theme";
 import { askHost, decode, encode, onHost, postHost, selfId, type PopMsg } from "./popout-link";
+import { canRelayPopoutCloudReply, isPopoutInvokeAllowed, relayPopoutCloudReply, shouldMirrorPopoutField } from "./popout-cloud";
+import { askPreview, failPreviewWaits as rejectPreviewWaits, singleFlight } from "./popout-requests";
 
 export const PANEL_TITLES: Record<PanelTab, string> = {
   changes: "改动", files: "文件", output: "输出", terminal: "终端", preview: "预览", artifacts: "成品", tasks: "任务", details: "详情",
@@ -23,13 +25,11 @@ export const PANEL_TITLES: Record<PanelTab, string> = {
 export const POPPABLE = new Set<PanelTab>(["changes", "files", "output", "preview", "artifacts", "tasks", "details"]);
 
 // 子窗口跑的是同一份新界面代码，不是外部内容，所以不按标签设白名单；只拦会动账号、升级、窗口布局的。
-/** 子窗口能让主窗口代调的 C2 命令：都是面板组件里直接用到的。chat/control 一类不在里面，那些走 store 动作。 */
-const INVOKE_OK = new Set(["list_dir", "read_text", "run_shell", "find_file", "open_url", "read_attachment"]);
+/** 子窗口能让主窗口代调的 C2 命令：面板只读操作及云端面板请求。 */
 /** 子窗口不能叫主窗口执行的 store 动作：会动账号、升级、窗口布局的。 */
 const ACT_DENY = new Set(["switchAccount", "applyUpdate", "inspectUpdate", "openSplit", "closeSplit", "swapSplit", "setSplitRatio", "setPanelWidth"]);
-/** 不推给子窗口的字段：分屏右侧的时间线；items 只有任务、详情两个标签用得到。 */
+/** 不推给子窗口的字段：分屏右侧的时间线。 */
 const SKIP_KEYS = new Set(["splitItems"]);
-const ITEMS_TABS = new Set<PanelTab>(["tasks", "details"]);
 
 // ===================================================================
 // 主窗口
@@ -37,6 +37,7 @@ const ITEMS_TABS = new Set<PanelTab>(["tasks", "details"]);
 
 interface Pop { id: number; tab: PanelTab; ready: boolean }
 const pops = new Map<number, Pop>();
+let accountVersion = 0;
 const SS = "c2-refresh-popouts";
 
 let popSnap: Partial<Record<PanelTab, number>> = {};
@@ -54,21 +55,13 @@ export function popoutWinId(tab: PanelTab): number | null {
   return popSnap[tab] ?? null;
 }
 
-const pvWaits = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void; timer: number }>();
+const pvWaits = new Map<number, { winId: number; ok: (v: unknown) => void; fail: (e: Error) => void; timer: number }>();
 let pvSeq = 0;
 
 /** 主窗口把 c2-preview 只读查询转发给已弹出的「预览」子窗口执行。 */
 export function askPopoutPreview(winId: number, op: string, args: Record<string, unknown>, timeoutMs = 12_000): Promise<unknown> {
   const id = ++pvSeq;
-  return new Promise((ok, fail) => {
-    const timer = window.setTimeout(() => { pvWaits.delete(id); fail(new Error("弹出预览窗口没有回应")); }, timeoutMs);
-    pvWaits.set(id, { ok, fail, timer });
-    send(winId, { t: "pv-query", id, op, args }).catch((e) => {
-      pvWaits.delete(id);
-      clearTimeout(timer);
-      fail(e instanceof Error ? e : new Error(String(e)));
-    });
-  });
+  return askPreview(pvWaits, id, winId, () => sendRequest(winId, { t: "pv-query", id, op, args }), timeoutMs, window.setTimeout, clearTimeout);
 }
 
 let canPop: boolean | null = null;
@@ -80,14 +73,19 @@ export async function popoutSupported(): Promise<boolean> {
   return canPop;
 }
 
-const send = (id: number, m: PopMsg) => native.call("win.post", { to: id, msg: encode(m) }).catch(() => {});
+const sendRequest = (id: number, m: PopMsg) => native.call("win.post", { to: id, msg: encode(m) });
+const send = (id: number, m: PopMsg) => sendRequest(id, m).catch(() => {});
+
+function failPreviewWaits(winId: number) {
+  rejectPreviewWaits(pvWaits, winId, clearTimeout);
+}
 
 function dataOf(s: Record<string, unknown>, tab: PanelTab, keys?: Iterable<string>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of keys ?? Object.keys(s)) {
     const v = s[k];
     if (typeof v === "function" || SKIP_KEYS.has(k)) continue;
-    if (k === "items" && !ITEMS_TABS.has(tab)) continue;
+    if (!shouldMirrorPopoutField(tab, k)) continue;
     out[k] = v;
   }
   return out;
@@ -112,6 +110,7 @@ function flush() {
 async function handle(from: number, m: PopMsg) {
   const p = pops.get(from);
   if (!p) return;
+  if (useC2.getState().switchJob?.phase === "switching") return;
   if (m.t === "ready") {
     p.ready = true;
     const s = useC2.getState() as unknown as Record<string, unknown>;
@@ -121,18 +120,20 @@ async function handle(from: number, m: PopMsg) {
   if (m.t === "close") { void native.call("win.close", { id: from }).catch(() => {}); return; }
   if (m.t === "pv-reply") {
     const w = pvWaits.get(m.id);
-    if (!w) return;
+    if (!w || w.winId !== from) return;
     pvWaits.delete(m.id);
     clearTimeout(w.timer);
     if (m.ok) w.ok(m.value); else w.fail(new Error(m.error || "弹出预览查询失败"));
     return;
   }
   if (m.t !== "invoke" && m.t !== "act") return;
-  const reply = (ok: boolean, value?: unknown, error?: string) => send(from, { t: "reply", id: m.id, ok, value: value === undefined ? null : value, error });
+  const reply = (ok: boolean, value?: unknown, error?: string) => {
+    if (pops.get(from) === p) void send(from, { t: "reply", id: m.id, ok, value: value ?? null, error });
+  };
   try {
     if (m.t === "invoke") {
-      if (!INVOKE_OK.has(m.cmd)) throw new Error(`弹出窗口里不能调用 ${m.cmd}`);
       const args = m.args && typeof m.args === "object" ? { ...m.args } : {};
+      if (!isPopoutInvokeAllowed(m.cmd, args)) throw new Error(`弹出窗口里不能调用 ${m.cmd}`);
       if (m.cmd === "open_url") {
         const u = typeof args.url === "string" ? args.url.trim() : "";
         if (!/^https?:\/\//i.test(u)) throw new Error("弹出窗口只允许打开 http/https 链接");
@@ -156,21 +157,33 @@ function hookHost() {
     const m = decode(ev.msg);
     if (m) void handle(ev.from, m);
   });
+  transport.on("c2ly-chat", (value: any) => {
+    for (const p of pops.values()) {
+      if (p.ready && canRelayPopoutCloudReply(value, useC2.getState().switchJob?.phase === "switching")) relayPopoutCloudReply(value, (payload) => {
+        void send(p.id, { t: "event", name: "c2ly-chat", payload });
+      });
+    }
+  });
   native.on("win.closed", (ev) => {
     const p = pops.get(ev.id);
     if (!p) return;
     pops.delete(ev.id);
+    failPreviewWaits(ev.id);
     popChanged();
-    if (closingAll) return;
     // 面板回到原位置
     const st = useC2.getState();
     st.setPanelTab(p.tab);
     if (!st.panelOpen) st.setPanel(true);
   });
   useC2.subscribe((s, prev) => {
+    // 内置核心切账号直接更新 prefs；旧入口走 switchJob。
+    if ((prev.prefs.active && s.prefs.active !== prev.prefs.active) ||
+        (s.switchJob?.phase === "switching" && prev.switchJob?.phase !== "switching")) {
+      accountVersion++;
+      closeAllPopouts();
+      return;
+    }
     if (!pops.size) return;
-    // 切换账号：子窗口一起关
-    if (s.switchJob?.phase === "switching" && prev.switchJob?.phase !== "switching") { closeAllPopouts(); return; }
     const a = s as unknown as Record<string, unknown>, b = prev as unknown as Record<string, unknown>;
     for (const k of Object.keys(a)) if (a[k] !== b[k] && typeof a[k] !== "function") dirty.add(k);
     if (dirty.size && !flushTimer) flushTimer = window.setTimeout(flush, 120);
@@ -178,15 +191,29 @@ function hookHost() {
 }
 
 /** 把右侧面板的一个标签弹出成独立窗口；已经弹出的不重复开。 */
-export async function popOut(tab: PanelTab): Promise<void> {
-  if (!POPPABLE.has(tab) || !(await popoutSupported())) return;
-  if ([...pops.values()].some((p) => p.tab === tab)) return;
+const opening = new Map<PanelTab, Promise<void>>();
+export function popOut(tab: PanelTab): Promise<void> {
+  if (!POPPABLE.has(tab)) return Promise.resolve();
+  const pending = opening.get(tab);
+  if (pending) return pending;
+  if ([...pops.values()].some((p) => p.tab === tab)) return Promise.resolve();
+  return singleFlight(opening, tab, () => openPopout(tab));
+}
+
+async function openPopout(tab: PanelTab): Promise<void> {
   hookHost();
+  const version = accountVersion;
+  if (!(await popoutSupported()) || version !== accountVersion) return;
+  if ([...pops.values()].some((p) => p.tab === tab)) return;
   const r = await native.call<{ id: number }>("win.open", {
     path: `/claude/index.html?popout=${encodeURIComponent(tab)}`,
     title: `Urd Desktop · ${PANEL_TITLES[tab]}`,
     w: 560, h: 760,
   });
+  if (version !== accountVersion) {
+    await native.call("win.close", { id: r.id }).catch(() => {});
+    return;
+  }
   pops.set(r.id, { id: r.id, tab, ready: false });
   popChanged();
   // 弹出的标签不留在侧栏里占位：侧栏切到别的标签
@@ -203,12 +230,15 @@ export function dock(tab: PanelTab) {
   for (const p of pops.values()) if (p.tab === tab) void native.call("win.close", { id: p.id }).catch(() => {});
 }
 
-let closingAll = false;
-export function closeAllPopouts() {
-  closingAll = true;
+function closeAllPopouts() {
+  if (!pops.size) return;
   const ids = [...pops.keys()];
-  for (const id of ids) void native.call("win.close", { id }).catch(() => {});
-  setTimeout(() => { closingAll = false; }, 1000);
+  pops.clear();
+  popChanged();
+  for (const id of ids) {
+    failPreviewWaits(id);
+    void native.call("win.close", { id }).catch(() => {});
+  }
 }
 
 /** 主窗口启动时：上次（刷新前）开着的子窗口已经联系不上了，关掉按原样重开。 */

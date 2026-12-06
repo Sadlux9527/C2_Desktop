@@ -20,34 +20,51 @@ const here = import.meta.url;
 const asset = (dir: string) => new URL(`../pdfjs/${dir}/`, here).href;
 
 // 同一个文件（路径 + 修改时间 + 大小不变）复用已打开的文档：附件解析会连着 doc.pdf → 多页 doc.render / doc.ocr
-let cache: { key: string; doc: Promise<PDFDocumentProxy> } | null = null;
+interface CachedPdf { key: string; doc: Promise<PDFDocumentProxy>; users: number }
+let cache: CachedPdf | null = null;
 
-async function openPdf(path: string): Promise<PDFDocumentProxy> {
+function releasePdf(entry: CachedPdf) {
+  if (cache !== entry && entry.users === 0) {
+    void entry.doc.then((doc) => doc.loadingTask.destroy()).catch(() => {});
+  }
+}
+
+async function withPdf<T>(path: string, use: (doc: PDFDocumentProxy) => Promise<T>): Promise<T> {
   const st = await call<FsStat>("fs.stat", { path });
   if (!st.exists || st.type !== "file") throw new Error("文件不存在或不是普通文件");
   const key = `${st.realpath || st.path}|${st.mtimeMs}|${st.size}`;
-  if (cache?.key === key) return cache.doc;
-  const old = cache;
-  const doc = loadPdf(path);
-  cache = { key, doc };
-  doc.catch(() => { if (cache?.key === key) cache = null; });
-  old?.doc.then((d) => d.loadingTask.destroy()).catch(() => undefined);
-  return doc;
+  if (cache?.key !== key) {
+    const old = cache;
+    const entry: CachedPdf = { key, doc: loadPdf(path), users: 0 };
+    cache = entry;
+    void entry.doc.catch(() => { if (cache === entry) cache = null; });
+    if (old) releasePdf(old);
+  }
+  const entry = cache;
+  entry.users++;
+  try {
+    return await use(await entry.doc);
+  } finally {
+    entry.users--;
+    releasePdf(entry);
+  }
 }
 
 /** 另开一份，用完自己 loadingTask.destroy()。文件页的预览用它：上面那份缓存会被下一个附件换掉。 */
 export async function loadPdf(path: string): Promise<PDFDocumentProxy> {
   const data = await readFile(path, PDF_MAX_BYTES);
+  const task = pdfjs.getDocument({
+    data,
+    cMapUrl: asset("cmaps"),
+    cMapPacked: true,
+    standardFontDataUrl: asset("standard_fonts"),
+    wasmUrl: asset("wasm"),
+    iccUrl: asset("iccs"),
+  });
   try {
-    return await pdfjs.getDocument({
-      data,
-      cMapUrl: asset("cmaps"),
-      cMapPacked: true,
-      standardFontDataUrl: asset("standard_fonts"),
-      wasmUrl: asset("wasm"),
-      iccUrl: asset("iccs"),
-    }).promise;
+    return await task.promise;
   } catch (e) {
+    void task.destroy().catch(() => {});
     const name = (e as { name?: string })?.name;
     if (name === "PasswordException") throw new Error("PDF 有密码");
     if (name === "InvalidPDFException") throw new Error("不是 PDF 或打不开");
@@ -65,8 +82,11 @@ const fixRadicals = (s: string) => s.replace(/[⺀-⻿⼀-⿟]/gu, (c) => SUPP[c
 const nonSpace = (s: string) => s.replace(/\s+/gu, "").length;
 const int = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : d);
 
-async function docPdf(a: Record<string, unknown>): Promise<PdfInfo> {
-  const doc = await openPdf(String(a.path ?? ""));
+function docPdf(a: Record<string, unknown>): Promise<PdfInfo> {
+  return withPdf(String(a.path ?? ""), (doc) => readPdfInfo(doc, a));
+}
+
+async function readPdfInfo(doc: PDFDocumentProxy, a: Record<string, unknown>): Promise<PdfInfo> {
   const count = doc.numPages;
   const from = Math.max(1, int(a.from, 1));
   const to = Math.min(count, int(a.to, count));
@@ -120,10 +140,13 @@ function isBlank(canvas: HTMLCanvasElement): boolean {
 const LABEL_H = 40;
 
 /** 画一页到白底画布，最长边不超过 maxSide。label 写在页面上方多出来的一条里，也算在 maxSide 以内。 */
-async function renderPdfPage(path: string, pageNo: number, scale: number, maxSide: number, label = "") {
+function renderPdfPage(path: string, pageNo: number, scale: number, maxSide: number, label = "") {
+  return withPdf(path, (doc) => renderPage(doc, pageNo, scale, maxSide, label));
+}
+
+async function renderPage(doc: PDFDocumentProxy, pageNo: number, scale: number, maxSide: number, label: string) {
   const top = label ? LABEL_H : 0;
   maxSide -= top;
-  const doc = await openPdf(path);
   if (pageNo < 1 || pageNo > doc.numPages) throw new Error(`页码超出范围（共 ${doc.numPages} 页）`);
   const pg = await doc.getPage(pageNo);
   const base = pg.getViewport({ scale: 1 });

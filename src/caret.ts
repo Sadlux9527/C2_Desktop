@@ -99,15 +99,19 @@ export function attachCaret(ta: HTMLTextAreaElement) {
     const spot = measure();
     if (!spot) { release(); return; }
     const tr = ta.getBoundingClientRect(), hr = host.getBoundingClientRect();
-    let top = tr.top + ta.clientTop + spot.dy - ta.scrollTop;
-    let height = spot.h;
-    // 裁到 textarea 看得见的那一截，和原生光标一样
-    const clipTop = tr.top + ta.clientTop, clipBottom = clipTop + ta.clientHeight;
-    const t = Math.max(top, clipTop), b = Math.min(top + height, clipBottom);
+    const top = spot.dy - ta.scrollTop;
+    // 先在输入框的 CSS 坐标内裁剪，再换算到光标容器的坐标。
+    const t = Math.max(top, 0), b = Math.min(top + spot.h, ta.clientHeight);
     if (b - t < 1) { bar.classList.remove("on"); shown = false; return; }
-    top = t; height = b - t;
-    const x = Math.round(tr.left + ta.clientLeft + spot.dx - ta.scrollLeft - hr.left - host.clientLeft + host.scrollLeft);
-    const y = Math.round(top - hr.top - host.clientTop + host.scrollTop);
+    const hostScaleX = hr.width / host.offsetWidth || 1;
+    const hostScaleY = hr.height / host.offsetHeight || 1;
+    const taScaleX = tr.width / ta.offsetWidth || 1;
+    const taScaleY = tr.height / ta.offsetHeight || 1;
+    const left = tr.left + (ta.clientLeft + spot.dx - ta.scrollLeft) * taScaleX;
+    const visibleTop = tr.top + (ta.clientTop + t) * taScaleY;
+    const x = Math.round((left - hr.left) / hostScaleX - host.clientLeft + host.scrollLeft);
+    const y = Math.round((visibleTop - hr.top) / hostScaleY - host.clientTop + host.scrollTop);
+    const height = (b - t) * taScaleY / hostScaleY;
     ta.classList.add("caret-drawn");
     const fresh = !shown;
     // 刚出现的那一帧直接到位，不从上次的地方滑过来

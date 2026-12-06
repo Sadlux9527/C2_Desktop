@@ -41,9 +41,10 @@ export const PROXY_WHY = "代理连不上，已停止连接。请检查代理的
 export const LOST_WHY = "服务器已经不认识这台电脑了（登记已失效）。请把这个账号的登录码填在这里（找不到就向管理员要一个新的），电脑上的文件和设置都不受影响。";
 export const MOVED_WHY = "这个激活码属于公司的另一台服务器，正在改连过去…";
 
+
 const UNREACHABLE = /could not be reached|reach the server|timed out|refused|reset|dns|resolve/i;
 
-export function onStatus(raw: string, c: ConnRec, proxyFails: number): Step {
+export function onStatus(raw: string, c: ConnRec, proxyFails: number, hasInvite = false): Step {
   const cut = raw.indexOf("|");
   const state = cut < 0 ? raw : raw.slice(0, cut), detail = cut < 0 ? "" : raw.slice(cut + 1);
 
@@ -81,6 +82,7 @@ export function onStatus(raw: string, c: ConnRec, proxyFails: number): Step {
   if (/unknown device/.test(detail)) {
     const moved = /this invite is for another server/.test(detail) && movedInvite(detail, c.url);
     if (moved) return { patch: { url: moved.u, pin: moved.p, alt: moved.a || undefined }, invite: moved, act: "again", why: MOVED_WHY, proxyFails };
+    if (hasInvite && c.joined) return { act: "stop", why: inviteWhy(detail), tell: inviteWhy(detail), open: "key", forget: true, proxyFails };
     if (c.from !== undefined) return { act: "drop", forget: true, tell: `${inviteWhy(detail)}已切回原来的账号。`, proxyFails };
   }
   const asks = /invite is required to register/.test(detail);

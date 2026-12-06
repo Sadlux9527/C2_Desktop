@@ -23,6 +23,7 @@ export function FileEditor({ root, rel, base, onBack, onSaved, onDone }: {
   const [text, setText] = useState(() => getDraft(root, rel)?.text ?? toLF(base));
   const [status, setStatus] = useState<{ kind: "saving" | "saved" | "error" | "conflict"; msg?: string; current?: string } | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const liveText = useRef(text);
   const gutRef = useRef<HTMLPreElement>(null);
 
   const crlf = orig.includes("\r\n");
@@ -46,7 +47,8 @@ export function FileEditor({ root, rel, base, onBack, onSaved, onDone }: {
     try {
       await saveFile(root, rel, raw, orig, force);
       setOrig(raw);
-      setDraft(root, rel, null);
+      const latest = liveText.current;
+      setDraft(root, rel, latest === text ? null : { base: raw, text: crlf ? latest.replace(/\n/g, "\r\n") : latest });
       onSaved(raw);
       setStatus({ kind: "saved" });
     } catch (e: any) {
@@ -127,7 +129,7 @@ export function FileEditor({ root, rel, base, onBack, onSaved, onDone }: {
           ref={taRef}
           className="p-edit-area"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { liveText.current = e.target.value; setText(e.target.value); }}
           onKeyDown={onKeyDown}
           onScroll={syncGutter}
           wrap="off"

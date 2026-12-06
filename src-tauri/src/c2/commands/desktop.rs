@@ -2,6 +2,23 @@
 //! Apache-2.0, Copyright 2026 The C2 Cloud authors.
 use tauri::AppHandle;
 
+fn spawn_and_reap_with(
+    command: &mut std::process::Command,
+    reaped: impl FnOnce(std::process::ExitStatus) + Send + 'static,
+) -> Result<(), String> {
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait() {
+            reaped(status);
+        }
+    });
+    Ok(())
+}
+
+fn spawn_and_reap(command: &mut std::process::Command) -> Result<(), String> {
+    spawn_and_reap_with(command, |_| {})
+}
+
 /// The system's folder picker; the chosen folder, or none if cancelled.
 #[tauri::command]
 pub(crate) async fn pick_folder(app: AppHandle) -> Option<String> {
@@ -33,9 +50,9 @@ pub(crate) fn notify(title: String, body: String, sound: bool) {
             q(&title),
             if sound { " sound name \"Glass\"" } else { "" }
         );
-        let _ = std::process::Command::new("osascript")
+        let _ = spawn_and_reap(std::process::Command::new("osascript")
             .args(["-e", &script])
-            .spawn();
+        );
     }
     #[cfg(target_os = "windows")]
     {
@@ -54,16 +71,16 @@ pub(crate) fn notify(title: String, body: String, sound: bool) {
             x(&title), x(&body), audio
         );
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("powershell")
+        let _ = spawn_and_reap(std::process::Command::new("powershell")
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
             .creation_flags(c2ly_core::CREATE_NO_WINDOW) // no window flashing up per notification
-            .spawn();
+        );
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("notify-send")
+        let _ = spawn_and_reap(std::process::Command::new("notify-send")
             .args([&title, &body])
-            .spawn();
+        );
         let _ = sound;
     }
 }
@@ -80,13 +97,11 @@ pub(crate) fn open_url(url: String) -> Result<(), String> {
 /// Hand a URL or a file to whatever the OS opens it with.
 fn open_any(target: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(target).spawn();
+    let r = spawn_and_reap(std::process::Command::new("open").arg(target));
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", target])
-        .spawn();
+    let r = spawn_and_reap(std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", target]));
     #[cfg(target_os = "linux")]
-    let r = std::process::Command::new("xdg-open").arg(target).spawn();
+    let r = spawn_and_reap(std::process::Command::new("xdg-open").arg(target));
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -144,11 +159,10 @@ pub(crate) fn open_in_editor(
                 "phpstorm",
                 "rustrover",
             ] {
-                if std::process::Command::new(cli)
+                if spawn_and_reap(std::process::Command::new(cli)
                     .args(["--line", &l])
                     .arg(&path)
-                    .spawn()
-                    .is_ok()
+                ).is_ok()
                 {
                     return Ok(());
                 }
@@ -176,5 +190,21 @@ pub(crate) fn open_in_editor(
             Err("no JetBrains IDE found; install its command-line launcher (Tools > Create Command-line Launcher)".into())
         }
         _ => open_any(&abs),
+    }
+}
+
+#[cfg(test)]
+mod child_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn spawned_desktop_helper_is_reaped_without_blocking_caller() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_and_reap_with(
+            std::process::Command::new("/bin/sh").arg("-c").arg("exit 9"),
+            move |status| { let _ = tx.send(status.code()); },
+        ).unwrap();
+        assert_eq!(rx.recv().unwrap(), Some(9));
     }
 }

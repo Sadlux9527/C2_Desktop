@@ -43,6 +43,18 @@ pub(crate) async fn read_text(root: String, rel: String) -> Result<String, Strin
         .map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
+fn windows_shell(command: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+
+    let mut cmd = std::process::Command::new("cmd");
+    // /S removes the outer quotes. cmd reads the command verbatim, not as a C argv entry.
+    cmd.args(["/S", "/C"])
+        .raw_arg(format!("\"{command}\""))
+        .creation_flags(c2ly_core::CREATE_NO_WINDOW);
+    cmd
+}
+
 /// A command the owner typed after `!` in the composer, run in the project folder by
 /// their own shell, as in Claude Code's bash mode: `{code, out}` (stdout and stderr
 /// together, the end kept when long). Two minutes at most; the folder must be one of
@@ -55,11 +67,7 @@ pub(crate) async fn run_shell(root: String, command: String) -> Result<serde_jso
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
     #[cfg(windows)]
-    let mut cmd = {
-        let mut c = tokio::process::Command::new("cmd");
-        c.args(["/C", &command]);
-        c
-    };
+    let mut cmd = tokio::process::Command::from(windows_shell(&command));
     #[cfg(not(windows))]
     let mut cmd = {
         // A login shell: an app started from the Dock has a bare PATH otherwise.
@@ -167,4 +175,13 @@ pub(crate) async fn save_text(
     };
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(Some(path.display().to_string()))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn preserves_windows_shell_quotes_and_compound_commands() {
+    let out = windows_shell(r#"echo "one two" & echo three"#).output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.lines().map(str::trim_end).collect::<Vec<_>>(), ["\"one two\"", "three"]);
 }

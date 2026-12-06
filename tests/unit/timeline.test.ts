@@ -126,3 +126,35 @@ describe("往上翻一页，动作和结果接得上", () => {
     expect(steps(t)).toMatchObject([{ k: "agent", running: false, log: [] }]);
   });
 });
+
+test("往前翻多页：每轮从上一轮的标记回退", () => {
+  const events = seal([user("甲"), text("一"), ev("mark", "mA"), user("乙"), text("二"), ev("mark", "mB"), user("丙"), text("三")]);
+  const marks = (t: Timeline) => t.items.flatMap((it) => it.k === "user" ? [{ text: it.text, mark: it.mark }] : []);
+  expect(marks(open(events, [3, 6]))).toEqual(marks(open(events)));
+});
+
+test("翻到的页只有结束标记：只补原来第一轮的回退位置", () => {
+  const events = seal([user("甲"), text("一"), ev("mark", "mA"), user("乙")]);
+  const t = open(events, [2, 3]);
+  expect(t.items.filter((it) => it.k === "user").map((it) => it.mark)).toEqual([null, "mA"]);
+});
+
+test("历史重放复用提示后翻页：工具结果归回工具，临时提示消失", () => {
+  const events = seal([user("试一下"), call("Bash"), result("工具完成")]);
+  const t = new Timeline("s");
+  t.loadPage(events.slice(2), false, false, true);
+  t.loadPage(events.slice(2), false, false, true);
+  t.loadPage(events.slice(0, 2), true);
+  expect(steps(t)).toMatchObject([{ result: "工具完成" }]);
+  expect(t.items.filter((it) => it.k === "note")).toEqual([]);
+});
+
+test("历史重放复用提示后翻页：相邻两页的同一 MCP 提示只显示一次", () => {
+  const off = ev("mcp_off", { server: "test" });
+  const events = seal([off, off]);
+  const t = new Timeline("s");
+  t.loadPage(events.slice(1), false, false, true);
+  t.loadPage(events.slice(1), false, false, true);
+  t.loadPage(events.slice(0, 1), true);
+  expect(t.items.filter((it) => it.k === "note")).toHaveLength(1);
+});

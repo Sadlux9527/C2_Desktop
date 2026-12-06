@@ -96,12 +96,13 @@ test("切账号：上一个账号的东西都清掉，晚到的也不收", async
   await chat({ t: "instructions", text: "甲的长期指令" });
   await chat({ t: "account", state: { email: "a@example.com" } });
   useC2.getState().open("a"); await history("a", turn("问甲", "答甲"));
+  await useC2.getState().exportChat("md");
   useC2.getState().loadOlder();
   expect(useC2.getState()).toMatchObject({ current: "a", instructions: "甲的长期指令" });
 
   await switchTo("c2");
   await vi.waitFor(() => expect(useC2.getState().prefs.active).toBe("c2"));
-  expect(useC2.getState()).toMatchObject({ current: null, items: [], sessions: [], consents: [], usage: null, ccValues: null, instructions: null, accountInfo: null, context: 0 });
+  expect(useC2.getState()).toMatchObject({ current: null, items: [], sessions: [], consents: [], usage: null, ccValues: null, instructions: null, accountInfo: null, context: 0, exporting: false });
   expect(useC2.getState().member).not.toBe("员工甲");
   await history("a", turn("更早的甲", "答"), false, 1);
   await live("a", text("甲还在说"));
@@ -122,4 +123,66 @@ test("服务器的英文：出错说中文，更新重启时不说成繁忙", as
   expect(shown().at(-1)).toMatch(/服务器繁忙/);
   await live("a", ev("error", "this conversation is working on another of your computers; stop it there first"));
   expect(shown().at(-1)).toMatch(/另一台电脑/);
+});
+
+test("导出期间分页历史仍正常进入当前对话", async () => {
+  useC2.getState().open("a"); await history("a", turn("最新问题", "最新回答"));
+  await useC2.getState().exportChat("md");
+  useC2.getState().loadOlder();
+  await history("a", turn("更早问题", "更早回答"), false, 1);
+  expect(shown()).toContain("更早问题");
+  expect(useC2.getState().loading).toBe(false);
+  expect(useC2.getState().exporting).toBe(false);
+});
+
+test("普通会话错误不会被同会话的导出任务吞掉", async () => {
+  useC2.getState().open("a"); await history("a", turn("问题", "回答"));
+  useC2.setState({ loading: false });
+  await useC2.getState().exportChat("md");
+  await live("a", ev("error", "普通发送失败"));
+  expect(shown().at(-1)).toContain("普通发送失败");
+  expect(useC2.getState().exporting).toBe(true);
+});
+
+test("同会话正常历史请求会撤销摘要读取，历史仍交给时间线", async () => {
+  useC2.getState().open("a"); await history("a", turn("最新问题", "最新回答"));
+  useC2.setState({ loading: false });
+  const digest = useC2.getState().fetchSessionDigest("a").catch(() => "cancelled");
+  useC2.getState().loadOlder();
+  await history("a", turn("摘要期间的旧问题", "旧回答"), false, 1);
+  expect(await digest).toBe("cancelled");
+  expect(shown()).toContain("摘要期间的旧问题");
+});
+
+test("导出超时与断线都会解除导出锁", async () => {
+  useC2.getState().open("a"); await history("a", turn("问题", "回答"));
+  vi.useFakeTimers();
+  try {
+    await useC2.getState().exportChat("md");
+    await vi.advanceTimersByTimeAsync(30001);
+    expect(useC2.getState().exporting).toBe(false);
+    await useC2.getState().exportChat("full");
+    await vi.advanceTimersByTimeAsync(30001);
+    expect(useC2.getState().exporting).toBe(false);
+    await useC2.getState().exportChat("md");
+    await push("c2ly-status", "disconnected");
+    expect(useC2.getState().exporting).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+test("本机导出等待期间切账号会取消任务并忽略迟到的文件结果", async () => {
+  let release!: (events: [number, string, string][]) => void;
+  const delayed = new Promise<[number, string, string][]>((resolve) => { release = resolve; });
+  fake.on.conv_events = () => delayed;
+  useC2.setState({ sessions: [...useC2.getState().sessions, { ...conv("local-a"), local: true } as any] });
+  useC2.getState().open("local-a");
+  const pending = useC2.getState().exportChat("md");
+  await switchTo("c2");
+  await vi.waitFor(() => expect(useC2.getState().prefs.active).toBe("c2"));
+  release([[1, "user", "旧账号内容"]]);
+  await pending;
+  expect(useC2.getState().exporting).toBe(false);
+  expect(shown()).not.toContain("旧账号内容");
+  delete fake.on.conv_events;
+  await switchTo("c1");
 });

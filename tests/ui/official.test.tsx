@@ -1,23 +1,21 @@
-// 官方 C2 Cloud 模式：store、桥接和界面是真的，假的是官方程序（照 c2-cloud-client c4f1b6e apps/desktop/src-tauri/src/bridge.rs 回话）和系统钥匙串。
+// 官方只在导入账号与设置时连接。用本机桥接的公开消息格式模拟官方应用。
 import { fake } from "../unit/fake-tauri";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { page } from "vitest/browser";
-import "../../src/tokens.css";
-import "../../src/styles.css";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { importFromOfficial } from "../../src/core/import";
 
 type Obj = Record<string, any>;
-const wait = { timeout: 15_000 };
 const PORT = 4999;
 
 /** 官方程序：记下收到的每条消息，照真程序的规矩回 */
 const app = {
-  bridge: 2 as number | undefined, keys: new Set<string>(), answer: "allow" as "allow" | "deny" | "later",
+  bridge: 2 as number | undefined, keys: new Set<string>(), answer: "allow" as "allow" | "deny",
   first: [] as Obj[], calls: [] as Obj[], live: null as Conn | null, n: 0,
-  deny: new Set(["set_consent", "set_folders", "consent_reply"]),
 };
-const ctl: string[] = [];
 let vault: string | null = null;
+const officialPrefs = {
+  active: "imported", connected: true, folders: ["/project"],
+  connections: [{ id: "imported", url: "wss://example.test/", name: "已有账号", joined: true }],
+};
 
 class Conn {
   readyState = 0;
@@ -34,9 +32,7 @@ class Conn {
     const m = JSON.parse(text);
     if (m.t === "invoke") {
       app.calls.push(m);
-      if (app.bridge && app.deny.has(m.cmd)) { this.say({ t: "reply", id: m.id, ok: false, value: `not allowed over the bridge: ${m.cmd}; do this in the C2 Cloud window` }); return; }
-      if (m.cmd === "show_window") { this.say({ t: "reply", id: m.id, ok: false, value: "Command show_window not found" }); return; }
-      this.say({ t: "reply", id: m.id, ok: true, value: m.cmd === "__prefs" ? { "c2ly-prefs": JSON.stringify(fake.prefs) } : null });
+      this.say({ t: "reply", id: m.id, ok: true, value: m.cmd === "__prefs" ? { "c2ly-prefs": JSON.stringify(officialPrefs) } : null });
       return;
     }
     app.first.push(m);
@@ -56,97 +52,48 @@ globalThis.WebSocket = new Proxy(Real, { construct: (T, a) => (String(a[0]).incl
 
 Object.assign(fake.on, {
   kernel_info: () => ({ id: "x", found: true, alive: true, running: true, port: PORT, token: "tok", pid: 1, version: "x", bridge: app.bridge, age: 60_000 }),
-  kernel_ctl: (a: Obj) => { ctl.push(a.action); return {}; },
   bridge_key: (a: Obj) => { if (typeof a.next === "string") vault = a.next || null; return vault; },
 });
 
-let useC2: typeof import("../../src/store").useC2;
-let root: ReturnType<typeof createRoot>;
-const conn = () => useC2.getState().conn;
-/** 官方重启：断开，按 bridge.json 重新连 */
-const restart = async () => { app.first.length = 0; app.live?.close(); await vi.waitFor(() => expect(app.first.length).toBeGreaterThan(0), wait); };
-
-beforeAll(async () => {
-  // 运行模式在加载时就定下；定完马上去掉，不影响同一个浏览器里的别的测试
-  sessionStorage.setItem("c2desk-core-mode-running", "official");
-  ({ useC2 } = await import("../../src/store"));
-  sessionStorage.removeItem("c2desk-core-mode-running");
-  const { ConnBar } = await import("../../src/components/ConnBar");
-  const { Consents } = await import("../../src/components/Consent");
-  const host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
-  root.render(<><ConnBar /><Consents /></>);
-  await vi.waitFor(() => expect(conn()).toBe("ready"), wait);
-});
-beforeEach(() => { app.calls.length = 0; ctl.length = 0; });
+beforeEach(() => { app.first.length = 0; app.calls.length = 0; });
 afterEach(() => { app.bridge = 2; app.answer = "allow"; });
 
-test("第一次连：申请完全控制，拿到的 key 存起来，之后用 key 登录", async () => {
+async function read() {
+  await importFromOfficial(0, () => {});
+  await expect.poll(() => app.live).toBeNull();
+  expect(app.calls.map((m) => m.cmd)).toEqual(["__prefs"]);
+  expect(fake.prefs).toMatchObject({ active: "imported", folders: ["/project"], connections: officialPrefs.connections });
+}
+
+test("导入时配对，仅查询设置，关闭桥接后可用同一个钥匙串 key 再导入", async () => {
+  await read();
   expect(app.first).toEqual([{ t: "pair", token: "tok", name: "Urd Desktop", scope: "full" }]);
   expect(vault).toBe("key-1");
-  await restart();
+  app.first.length = 0;
+  app.calls.length = 0;
+  await read();
   expect(app.first).toEqual([{ t: "hello", key: "key-1" }]);
-  await vi.waitFor(() => expect(conn()).toBe("ready"), wait);
 });
 
-test("在官方里被移除了：丢掉旧 key，重新申请，等的时候说清楚去哪里点", async () => {
-  app.keys.clear(); app.answer = "later";
-  await restart();
-  await expect.element(page.getByText(/请在 C2 Cloud 的窗口里.*允许/), wait).toBeVisible();
-  await vi.waitFor(() => expect(app.first.map((m) => m.t)).toEqual(["hello", "pair"]), wait);
-  expect(vault).toBeNull();
-  // 没看到弹窗：重新申请一次
-  app.answer = "allow";
-  await page.getByRole("button", { name: "重新请求" }).click();
-  await vi.waitFor(() => expect(conn()).toBe("ready"), wait);
+test("官方撤销授权后，导入会丢掉旧 key 并重新配对", async () => {
+  app.keys.clear();
+  await read();
+  expect(app.first.map((m) => m.t)).toEqual(["hello", "pair"]);
   expect(app.keys.has(vault!)).toBe(true);
 });
 
-test("点了拒绝：不再自己去问，点「重新请求」才问", async () => {
-  app.keys.clear(); app.answer = "deny";
-  await restart();
-  await expect.element(page.getByText(/C2 Cloud 没有允许/), wait).toBeVisible();
-  const asked = app.first.length;
-  await new Promise((ok) => setTimeout(ok, 4500)); // 平时断线 2 秒就重连
-  expect(app.first.length).toBe(asked);
-  app.answer = "allow";
-  await page.getByRole("button", { name: "重新请求" }).click();
-  await vi.waitFor(() => expect(conn()).toBe("ready"), wait);
-  expect(ctl).toContain("window");
+test("官方拒绝配对时，导入失败且设置保持原样", async () => {
+  app.keys.clear();
+  app.answer = "deny";
+  const before = { ...fake.prefs };
+  await expect(importFromOfficial(0, () => {})).rejects.toThrow(/C2 Cloud 没有允许/);
+  expect(app.first.map((m) => m.t)).toEqual(["hello", "pair"]);
+  expect(app.calls).toEqual([]);
+  expect(fake.prefs).toEqual(before);
 });
 
-test("只能在官方窗口里改的：说清楚，把它的窗口叫出来，改完回来重读", async () => {
-  const before = useC2.getState().prefs.consent;
-  await useC2.getState().setConsentMode("all");
-  const said = useC2.getState().items.map((i) => ("text" in i ? i.text : "")).join("\n") + useC2.getState().error;
-  expect(said).toMatch(/只能在 C2 Cloud 的窗口里/);
-  expect(said).not.toMatch(/not allowed/);
-  expect(useC2.getState().prefs.consent).toBe(before);
-  await vi.waitFor(() => expect(ctl).toContain("window"), wait);
-  fake.prefs = { ...fake.prefs, consent: "all" };
-  window.dispatchEvent(new Event("focus"));
-  await vi.waitFor(() => expect(useC2.getState().prefs.consent).toBe("all"), wait);
-});
-
-test("本机操作的授权：这里不能代答，指到官方窗口；执行完卡片自己收起", async () => {
-  const ask = () => app.live!.say({ t: "event", name: "c2ly-consent", payload: { id: 7, tool: "exec", summary: "rm -rf build" } });
-  ask();
-  await expect.element(page.getByText("rm -rf build")).toBeVisible();
-  expect(page.getByRole("button", { name: "允许", exact: true }).elements()).toEqual([]);
-  await page.getByRole("button", { name: "打开 C2 Cloud 窗口" }).click();
-  await vi.waitFor(() => expect(ctl).toContain("window"), wait);
-  app.live!.say({ t: "event", name: "c2ly-chat", payload: JSON.stringify({ t: "event", session: "a", kind: "tool_result", text: "ok" }) });
-  await vi.waitFor(() => expect(page.getByText("rm -rf build").elements()).toEqual([]), wait);
-  expect(app.calls.some((c) => c.cmd === "consent_reply")).toBe(false);
-});
-
-test("0.1.47 的官方：照旧用 token 登录，授权在这里就能答", async () => {
+test("从 0.1.47 导入时用旧版握手", async () => {
   app.bridge = undefined;
-  await restart();
+  await read();
   expect(app.first).toEqual([{ t: "hello", token: "tok" }]);
-  await vi.waitFor(() => expect(conn()).toBe("ready"), wait);
-  app.live!.say({ t: "event", name: "c2ly-consent", payload: { id: 8, tool: "exec", summary: "ls" } });
-  await page.getByRole("button", { name: "允许", exact: true }).click();
-  await vi.waitFor(() => expect(app.calls.find((c) => c.cmd === "consent_reply")?.args).toEqual({ id: "8", allow: true }), wait);
 });

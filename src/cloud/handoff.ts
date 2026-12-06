@@ -74,9 +74,12 @@ export function onHandoffHistory(session: string, events: { kind: string; text: 
   while (i >= 0 && !(events[i].kind === "user" && events[i].text === HANDOFF_PROMPT)) i--;
   // 还没送到，等重发；找到的也可能是上一次接力的那条（两边的钟差一点，放宽 30 秒）
   if (i < 0 || (!job.seen && (events[i].at ?? 0) < job.at - 30)) return;
-  const after = events.slice(i + 1);
-  if (after.some((e) => e.kind === "stats")) finish(after.filter((e) => e.kind === "text").at(-1)?.text || "");
-  else if (after.some((e) => e.kind === "error")) finish("");
+  let summary = "";
+  for (const e of events.slice(i + 1)) {
+    if (["error", "budget", "locked", "user"].includes(e.kind)) { finish(""); return; }
+    if (e.kind === "text") summary = e.text;
+    if (e.kind === "stats" || (e.kind === "status" && e.text === "idle")) { finish(summary); return; }
+  }
 }
 onReconnect(() => { if (job) control({ t: "chat_history", session: job.session, before: null }).catch(() => {}); });
 

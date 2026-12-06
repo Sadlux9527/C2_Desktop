@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import { Header } from "../../src/components/Header";
 import { Sidebar } from "../../src/components/Sidebar";
 import { useC2 } from "../../src/store";
+import { useUiPrefs } from "../../src/ui-prefs";
 
 const rows = () => [...document.querySelectorAll(".conv .t")].map((x) => x.textContent);
 const row = (title: string) => page.getByText(title, { exact: true });
@@ -35,6 +36,38 @@ test("点一下打开那个对话，并标成当前", async () => {
   await expect.poll(() => document.querySelector(".conv.cur .t")?.textContent).toBe("工作 2");
   expect(useC2.getState().current).toBe("w2");
   expect(got("chat_history").map((m) => m.session)).toEqual(["w2"]);
+});
+
+test("手动排序可见对话时保留筛选隐藏项的相对位置", async () => {
+  const prefs = useUiPrefs.getState();
+  await list(
+    conv("a", "可见甲", { updated_at: 300 }),
+    conv("hidden", "隐藏项", { updated_at: 200, archived: true }),
+    conv("b", "可见乙", { updated_at: 100 }),
+  );
+  prefs.setSidebarSort("manual");
+  prefs.setSidebarFilter("active");
+  prefs.setConvOrder(["a", "hidden", "b"]);
+  await expect.element(row("可见甲")).toBeVisible();
+  await expect.element(row("可见乙")).toBeVisible();
+  const a = document.querySelector<HTMLElement>('[data-drag-conv="a"]')!;
+  const b = document.querySelector<HTMLElement>('[data-drag-conv="b"]')!;
+  const rect = b.getBoundingClientRect();
+  a.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+  window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: rect.left + 4, clientY: rect.bottom - 1 }));
+  window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: rect.left + 4, clientY: rect.bottom - 1 }));
+  await expect.poll(() => useUiPrefs.getState().convOrder).toEqual(["b", "hidden", "a"]);
+});
+
+test("窗口失焦取消拖拽且不保留重排状态", async () => {
+  useUiPrefs.getState().setSidebarSort("manual");
+  const a = document.querySelector<HTMLElement>('[data-drag-conv="w0"]')!;
+  a.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+  window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 30, clientY: 30 }));
+  expect(document.body.classList.contains("c2-reordering")).toBe(true);
+  window.dispatchEvent(new Event("blur"));
+  expect(document.body.classList.contains("c2-reordering")).toBe(false);
+  expect(document.querySelector('[data-dragging="true"]')).toBeNull();
 });
 
 test("右键改名：名字发给服务器，服务器回来后列表跟着变；取消就什么都不发", async () => {

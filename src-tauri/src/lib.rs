@@ -1,5 +1,5 @@
-//! Urd Desktop：可通过本机 bridge 连接官方窗口，也可手动接管到内置核心。
-//! 页面连 bridge 在 src/bridge.ts；页面要的本机能力走 native 命令（src-tauri/src/native）。
+//! Urd Desktop 使用内置核心连接服务器，可从官方客户端导入账号和设置。
+//! 页面要的本机能力走 native 命令（src-tauri/src/native）。
 
 mod c2;
 mod kernel;
@@ -23,15 +23,6 @@ async fn native(
 #[tauri::command]
 fn kernel_info() -> Value {
     kernel::info(&kernel::kernel_id())
-}
-
-/// 官方没在跑时拉起它。
-#[tauri::command]
-async fn kernel_launch(exe: Option<String>) -> Result<Value, String> {
-    let id = kernel::kernel_id();
-    tauri::async_runtime::spawn_blocking(move || kernel::launch(&id, exe))
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 /// 打开 / 叫出窗口 / 重启官方内核：action = open | window | hide | restart | quit
@@ -82,7 +73,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             native,
             kernel_info,
-            kernel_launch,
             kernel_ctl,
             relaunch,
             c2::core_prepare,

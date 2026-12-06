@@ -66,7 +66,11 @@ ${kv("CFBundleDevelopmentRegion", "zh_CN")}${kv("CFBundleDisplayName", o.title)}
 export async function hostBinary(step?: (s: string) => void): Promise<{ path: string; compiled: boolean }> {
   const h = await native.hello();
   if (!h) throw new Error("原生通道不可用");
-  const key = await sha12(hostSwift);
+  const machine = await native.runProc("/usr/bin/uname", ["-m"]);
+  const arch = machine.stdout.trim();
+  if (machine.code !== 0 || (arch !== "arm64" && arch !== "x86_64")) throw new Error("无法识别这台 Mac 的处理器架构");
+  const target = `${arch}-apple-macos13.0`;
+  const key = await sha12(`${target}\n${hostSwift}`);
   const dir = `${h.dataDir}/app-host/${key}`;
   const bin = `${dir}/C2Artifact`;
   const st = await native.stat(bin);
@@ -74,7 +78,7 @@ export async function hostBinary(step?: (s: string) => void): Promise<{ path: st
   if (!(await native.stat("/usr/bin/swiftc")).exists) throw new Error("没找到 swiftc：先在终端跑 xcode-select --install 装命令行工具");
   step?.("第一次装 App，正在编译外壳（十几秒）…");
   await native.writeData(`app-host/${key}/main.swift`, hostSwift);
-  const r = await native.runProc("/usr/bin/swiftc", ["-O", "-swift-version", "5", "-target", "arm64-apple-macos13.0", "main.swift", "-o", "C2Artifact.tmp"], { cwd: dir, timeoutMs: 300_000 });
+  const r = await native.runProc("/usr/bin/swiftc", ["-O", "-swift-version", "5", "-target", target, "main.swift", "-o", "C2Artifact.tmp"], { cwd: dir, timeoutMs: 300_000 });
   if (r.code !== 0) throw new Error("编译外壳失败：" + (r.stderr || r.stdout).slice(-1500));
   const mv = await native.runProc("/bin/mv", ["-f", `${dir}/C2Artifact.tmp`, bin]);
   if (mv.code !== 0) throw new Error("编译外壳失败：" + mv.stderr);

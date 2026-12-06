@@ -286,8 +286,9 @@ export async function installMcpb(
   const mergedForProbe: Record<string, string> = {};
 
   for (const [k, field] of Object.entries(m.userConfig || {})) {
-    const typed = userValues[k] !== undefined ? String(userValues[k]) : "";
-    const effective = typed !== ""
+    const supplied = Object.prototype.hasOwnProperty.call(userValues, k);
+    const typed = supplied ? String(userValues[k]) : "";
+    const effective = supplied
       ? typed
       : field.sensitive
         ? (oldSecrets[k] ?? (field.default !== undefined ? String(field.default) : ""))
@@ -309,13 +310,14 @@ export async function installMcpb(
   try {
     const written = await native.writeData(tmpCfgRel, JSON.stringify(mergedForProbe));
     probe = await runRunner(["probe", inspect.stagingAbs, written.path], 20_000);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   } finally {
     await native.call("fs.remove", { path: tmpCfgRel }).catch(() => {});
   }
 
   if (!probe?.ok) {
-    // 升级失败：清理暂存新版，旧版完全不受影响
-    await cancelInspectMcpb(inspect.stagingRel);
+    // Keep the unpacked directory so the configuration form can be retried.
     const keepNote = existing ? `（已保留上一版 v${existing.activeVersion} 继续运行）` : "";
     return {
       ok: false,

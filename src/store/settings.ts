@@ -1,4 +1,4 @@
-import { control, isCoreMode, isEmbedded, isShell, transport, writeParentPrefs } from "../bridge";
+import { control, isCoreMode, isEmbedded, transport, writeParentPrefs } from "../bridge";
 import { mcpForKernel, mcpKey, prepareMcp, sameMcp, saveOwnMcp, type McpRuntimeState, type McpServerCfg } from "../mcp";
 import { KERNEL_CMD, type PrefKey } from "../kernel-prefs";
 import { parseInvite } from "../core/invite";
@@ -22,7 +22,7 @@ type Slice = Pick<C2State,
   | "refreshMcp" | "toggleMcp" | "reconnectMcp" | "importMcp"
   | "addMcpServer" | "removeMcpServer" | "setPick">;
 
-export function createSettingsSlice(set: SetC2, get: GetC2, loadPrefsFromC2: () => void): Slice {
+export function createSettingsSlice(set: SetC2, get: GetC2): Slice {
   const { invoke } = transport;
   const changePref = async <K extends PrefKey>(key: K, value: Prefs[K]) => {
     const cmd = KERNEL_CMD[key]?.(value);
@@ -43,7 +43,6 @@ export function createSettingsSlice(set: SetC2, get: GetC2, loadPrefsFromC2: () 
     else await persistToC2(get, { mcp: next });
     await get().refreshMcp();
   };
-  const officialBridge = isShell && isEmbedded && !isCoreMode;
   return {
     settingsTab: null,
     ccValues: null, ccSaving: false,
@@ -68,7 +67,6 @@ export function createSettingsSlice(set: SetC2, get: GetC2, loadPrefsFromC2: () 
       void changePref("snippets", snippets);
     },
     openSettings(tab = "general") {
-      if (officialBridge && get().conn === "ready") void loadPrefsFromC2();
       set({ settingsTab: tab, cardNotice: null, instNotice: "" });
       if (tab === "mcp") get().refreshMcp();
       if (tab === "account" || tab === "cloud") get().fetchAccountInfo();
@@ -161,10 +159,7 @@ export function createSettingsSlice(set: SetC2, get: GetC2, loadPrefsFromC2: () 
     },
     setPick(p) {
       set(p);
-      if (officialBridge) {
-        const { folder, ...patch } = p;
-        void persistToC2(get, folder === undefined ? patch : { ...patch, lastFolder: folder });
-      } else save(p);
+      save(p);
     },
   };
 }

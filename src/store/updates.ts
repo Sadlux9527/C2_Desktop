@@ -1,4 +1,4 @@
-import { isCoreMode, isEmbedded, isShell, kernelCtl, readParentLastUpdate, transport } from "../bridge";
+import { isCoreMode, isEmbedded, readParentLastUpdate, transport } from "../bridge";
 import type { UpdateNotice, CtlJob, C2State, SetC2, GetC2 } from "./types";
 
 const LS_UPD_DISMISS = "c2-refresh-update-dismissed";
@@ -73,18 +73,6 @@ export function createUpdateSlice(set: SetC2, get: GetC2): Slice {
     },
 
     async c2Action(act) {
-      if (isShell) {
-        const label = { open: "正在打开 C2 Cloud…", window: "正在叫出 C2 Cloud 窗口…", restart: "正在重启 C2 Cloud…", pair: "正在重新请求…" }[act];
-        set({ ctlJob: { kind: act, phase: "run", detail: label } });
-        try {
-          await kernelCtl(act);
-          set({ ctlJob: { kind: act, phase: "done", detail: act === "window" ? "已叫出 C2 Cloud 窗口" : act === "pair" ? "已重新请求" : "已打开，马上连上", ok: true } });
-          setTimeout(() => { if (get().ctlJob?.ok) set({ ctlJob: null }); }, 5000);
-        } catch (e) {
-          set({ ctlJob: { kind: act, phase: "failed", detail: String((e as Error)?.message ?? e), ok: false } });
-        }
-        return;
-      }
       if (isEmbedded) return;
       const post = (p: string) => fetch(p, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       let r: Response;

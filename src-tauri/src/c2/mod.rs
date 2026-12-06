@@ -176,27 +176,40 @@ fn install_asker(app: AppHandle, generation: u64, consent: &Consent) {
     });
 }
 
+fn classify_report_line(line: String) -> (String, Value) {
+    match line.split_once(':') {
+        Some((
+            kind @ ("status" | "usage" | "member" | "endpoint" | "policy" | "chat" | "activity"
+            | "update"),
+            data,
+        )) => {
+            if kind == "update" {
+                match serde_json::from_str(data) {
+                    Ok(value) => ("c2ly-update".into(), value),
+                    Err(_) => ("c2ly-log".into(), Value::from(line)),
+                }
+            } else {
+                (
+                    format!("c2ly-{kind}"),
+                    if kind == "status" {
+                        Value::from(data)
+                    } else {
+                        serde_json::from_str(data).unwrap_or_else(|_| Value::from(data))
+                    },
+                )
+            }
+        }
+        _ => ("c2ly-log".into(), Value::from(line)),
+    }
+}
+
 fn report(app: &AppHandle, generation: u64, line: String) {
     let state = app.state::<Core>();
     let mut events = state.events.lock().unwrap();
     if events.generation != generation {
         return;
     }
-    let (name, value) = match line.split_once(':') {
-        Some((
-            kind @ ("status" | "usage" | "member" | "endpoint" | "policy" | "chat" | "activity"
-            | "update"),
-            data,
-        )) => (
-            format!("c2ly-{kind}"),
-            if kind == "status" {
-                Value::from(data)
-            } else {
-                serde_json::from_str(data).unwrap_or_else(|_| Value::from(data))
-            },
-        ),
-        _ => ("c2ly-log".into(), Value::from(line)),
-    };
+    let (name, value) = classify_report_line(line);
     if name == "c2ly-chat" && value["kind"] == "accepted" {
         if let Some(id) = value["text"].as_str() {
             events.outbox.remove(id);
@@ -261,7 +274,7 @@ pub async fn start(app: AppHandle, state: State<'_, Core>) -> Result<(), String>
     let task = tauri::async_runtime::spawn(async move {
         let log = |line| report(&app, generation, line);
         if let Some(invite) = conn.invite {
-            run_registration(&conn.url, invite, root, &signal, &changed, consent, &log).await;
+            run_registration(&conn.url, invite, root, signal, changed, consent, &log).await;
         } else {
             run_device_loop(&conn.url, None, root, signal, consent, &log).await;
         }
@@ -271,59 +284,58 @@ pub async fn start(app: AppHandle, state: State<'_, Core>) -> Result<(), String>
     Ok(())
 }
 
-// 官方 0.1.47 的 supervisor 会为每次重连复制激活码。登记连接用官方单次会话接口，
-// 保留第一次成功的会话，并在收到 online 时立即释放激活码，后续只用设备身份。
+// 登记和普通连接都使用官方 supervisor，由它生成带接管标志的首个握手。
+// 登记上线后退出带码的 supervisor，后续只用设备身份。
 async fn run_registration(
     url: &str,
     invite: String,
     root: PathBuf,
-    ctl: &Control,
-    changed: &Notify,
+    ctl: Arc<Control>,
+    changed: Arc<Notify>,
     consent: Arc<Consent>,
     log: &(dyn Fn(String) + Send + Sync),
 ) {
-    use std::time::Duration;
-    let invite = Mutex::new(Some(zeroize::Zeroizing::new(invite)));
-    let report = |line: String| {
-        if line == "status:online" {
-            invite.lock().unwrap().take();
-        }
-        log(line);
-    };
-    let mut backoff = 1;
-    while !ctl.is_stopped() {
-        if ctl.is_paused() {
-            log("status:paused".into());
-            changed.notified().await;
-            continue;
-        }
-
-        log("status:connecting".into());
-        let code = invite.lock().unwrap().as_deref().cloned();
-        let result = tokio::select! {
-            result = c2ly_core::run_m2_logged(url, code, root.clone(), consent.clone(), &report) => result,
-            _ = async {
-                while !ctl.is_stopped() && !ctl.is_paused() {
-                    changed.notified().await;
-                }
-            } => continue,
-        };
-        let wait = match result {
-            Ok(n) => {
-                log(format!("status:offline|session ended (served {n}); reconnecting"));
-                backoff = 1;
-                1
+    {
+        let registering = Control::new();
+        let first_log = |line: String| {
+            if line == "status:online" {
+                registering.stop();
             }
-            Err(e) => {
-                log(format!("status:error|{e}"));
-                let wait = backoff;
-                backoff = (backoff * 2).min(10);
-                wait
+            // 这里退出的是登记任务，最终连接仍由外层 ctl 控制。
+            if line != "status:stopped" {
+                log(line);
             }
         };
-        let _ = tokio::time::timeout(Duration::from_secs(wait), changed.notified()).await;
+        let first = run_device_loop(
+            url,
+            Some(invite),
+            root.clone(),
+            registering.clone(),
+            consent.clone(),
+            &first_log,
+        );
+        tokio::pin!(first);
+        loop {
+            if ctl.is_stopped() {
+                log("status:stopped".into());
+                return;
+            }
+            if ctl.is_paused() {
+                registering.pause();
+            } else {
+                registering.resume();
+            }
+            tokio::select! {
+                _ = changed.notified() => {},
+                _ = &mut first => break,
+            }
+        }
     }
-    log("status:stopped".into());
+    // The registration supervisor has exited, dropping its invite before this
+    // identity-only supervisor starts reconnecting.
+    if !ctl.is_stopped() {
+        run_device_loop(url, None, root, ctl.clone(), consent, log).await;
+    }
 }
 
 async fn official_running() -> bool {
@@ -506,7 +518,10 @@ pub fn core_prefs(
 ) -> Result<Value, String> {
     let path = settings::path(&app.config().identifier);
     let mut prefs = state.prefs.lock().unwrap();
-    let now = prefs.get_or_insert_with(|| settings::load(&path));
+    if prefs.is_none() {
+        *prefs = Some(settings::load(&path)?);
+    }
+    let now = prefs.as_mut().unwrap();
     if let Some(patch) = patch {
         let mut next = now.clone();
         let map = next.as_object_mut().unwrap();

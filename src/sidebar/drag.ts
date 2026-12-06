@@ -50,6 +50,7 @@ export function useSidebarDrag({
       removeEventListener("pointerup", onUp);
       removeEventListener("pointercancel", onCancel);
       removeEventListener("keydown", onKeyDown);
+      removeEventListener("blur", onCancel);
       document.body.classList.remove("c2-reordering");
       if (cleanupRef.current === cleanup) cleanupRef.current = null;
     };
@@ -100,6 +101,7 @@ export function useSidebarDrag({
     addEventListener("pointerup", onUp);
     addEventListener("pointercancel", onCancel);
     addEventListener("keydown", onKeyDown);
+    addEventListener("blur", onCancel);
   };
 
   const isClickSuppressed = () => Date.now() < suppressClickUntil.current;

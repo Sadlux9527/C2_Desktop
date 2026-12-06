@@ -7,30 +7,47 @@ import { NoView, type ViewProps } from "./load";
 type Watch = (el: Element, fn: (near: boolean) => void) => () => void;
 
 export default function PdfView({ path, rel, size, rev }: ViewProps) {
-  const [got, setGot] = useState<{ doc?: PDFDocumentProxy; ratio: number; err?: string }>({ ratio: 1 });
-  const cur = useRef<PDFDocumentProxy>(undefined);
+  const [got, setGot] = useState<{ seq: number; doc?: PDFDocumentProxy; ratio: number; err?: string }>({ seq: 0, ratio: 1 });
+  const seq = useRef(0);
+  const docs = useRef(new Map<number, PDFDocumentProxy>());
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [at, setAt] = useState(1);
   const [watch, setWatch] = useState<Watch>();
 
   useEffect(() => {
+    const id = ++seq.current;
     let dead = false;
     void (async () => {
+      let doc: PDFDocumentProxy | undefined;
       try {
-        const doc = await loadPdf(path);
-        if (dead) { void doc.loadingTask.destroy(); return; }
+        doc = await loadPdf(path);
+        if (dead) return;
         const vp = (await doc.getPage(1)).getViewport({ scale: 1 });
-        if (dead) { void doc.loadingTask.destroy(); return; }
-        const old = cur.current;
-        cur.current = doc;
-        setGot({ doc, ratio: vp.width / vp.height });
-        void old?.loadingTask.destroy();
-      } catch (e) { if (!dead) setGot({ ratio: 1, err: e instanceof Error ? e.message : String(e) }); }
+        if (dead) return;
+        docs.current.set(id, doc);
+        setGot({ seq: id, doc, ratio: vp.width / vp.height });
+        doc = undefined; // 已交给显示这份文档的页面
+      } catch (e) {
+        if (!dead) setGot({ seq: id, ratio: 1, err: e instanceof Error ? e.message : String(e) });
+      } finally {
+        void doc?.loadingTask.destroy().catch(() => {});
+      }
     })();
     return () => { dead = true; };
   }, [path, rev]);
-  useEffect(() => () => { void cur.current?.loadingTask.destroy(); cur.current = undefined; }, []);
+  useEffect(() => {
+    // 等旧 Page 的 effect 取消渲染和文字层，再销毁被换下的文档。
+    for (const [id, doc] of docs.current) if (id < got.seq) {
+      docs.current.delete(id);
+      void doc.loadingTask.destroy().catch(() => {});
+    }
+  }, [got.seq]);
+  useEffect(() => () => {
+    const old = [...docs.current.values()];
+    docs.current.clear();
+    queueMicrotask(() => { for (const doc of old) void doc.loadingTask.destroy().catch(() => {}); });
+  }, []);
 
   useEffect(() => {
     const el = box.current;
@@ -38,28 +55,36 @@ export default function PdfView({ path, rel, size, rev }: ViewProps) {
     const fns = new Map<Element, (near: boolean) => void>();
     const io = new IntersectionObserver((list) => { for (const e of list) fns.get(e.target)?.(e.isIntersecting); }, { root: el, rootMargin: "100% 0px" });
     setWatch(() => (page: Element, fn: (near: boolean) => void) => { fns.set(page, fn); io.observe(page); return () => { fns.delete(page); io.unobserve(page); }; });
+    const measure = () => setWidth(el.querySelector(".fv-page")?.clientWidth ?? 0);
+    measure();
     // 拖宽面板时先跟着缩放，停下来再按新宽度重画
     let t = 0;
-    const ro = new ResizeObserver(() => { clearTimeout(t); t = window.setTimeout(() => setWidth(el.querySelector(".fv-page")?.clientWidth ?? 0), width ? 150 : 0); });
+    const ro = new ResizeObserver(() => { clearTimeout(t); t = window.setTimeout(measure, 150); });
     ro.observe(el);
     return () => { io.disconnect(); ro.disconnect(); clearTimeout(t); };
   }, [!!got.doc]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (got.err) return <NoView rel={rel} size={size} why={got.err} />;
-  if (!got.doc) return <div className="p-empty">读取中…</div>;
-  const count = got.doc.numPages;
+  const count = got.doc?.numPages ?? 0;
   const onScroll = () => {
-    const el = box.current!, mid = el.scrollTop + el.clientHeight / 2, list = el.children;
-    let lo = 0, hi = count - 1;
+    const el = box.current;
+    if (!el || !count) return;
+    const mid = el.scrollTop + el.clientHeight / 2, list = el.children;
+    let lo = 0, hi = list.length - 1;
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if ((list[m] as HTMLElement).offsetTop <= mid) lo = m; else hi = m - 1; }
     setAt(el.scrollTop + el.clientHeight >= el.scrollHeight - 2 ? count : lo + 1);
   };
+  useEffect(() => {
+    const raf = requestAnimationFrame(onScroll);
+    return () => cancelAnimationFrame(raf);
+  }, [got.doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (got.err) return <NoView rel={rel} size={size} why={got.err} />;
+  if (!got.doc) return <div className="p-empty">读取中…</div>;
   return (
     <>
       <div className="fv-scroll fv-pdf" ref={box} onScroll={onScroll} tabIndex={0} aria-label={rel}>
-        {Array.from({ length: count }, (_, i) => <Page key={i} doc={got.doc!} no={i + 1} width={width} ratio={got.ratio} watch={watch} />)}
+        {Array.from({ length: count }, (_, i) => <Page key={`${got.seq}:${i}`} doc={got.doc!} no={i + 1} width={width} ratio={got.ratio} watch={watch} />)}
       </div>
-      <div className="fv-foot">{at} / {count}</div>
+      <div className="fv-foot">{Math.min(at, count)} / {count}</div>
     </>
   );
 }

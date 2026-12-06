@@ -2,15 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { C2Info, C2Transport, ConnState } from "../bridge";
 
-export const modeKey = "c2desk-core-mode";
-export const runningModeKey = `${modeKey}-running`;
-export const selectedMode = () => localStorage.getItem(modeKey) || "builtin";
-/** Keep the running mode on a WebView reload. A new process gets a fresh session. */
-export function runningMode() {
-  const mode = sessionStorage.getItem(runningModeKey) || selectedMode();
-  sessionStorage.setItem(runningModeKey, mode);
-  return mode;
-}
 type Prefs = Record<string, any>;
 let prefs: Prefs | null = null;
 export const readCorePrefs = () => prefs;
@@ -20,7 +11,7 @@ export async function writeCorePrefs(patch: Prefs) {
 }
 
 /** 壳自己的 Tauri 事件（拖放文件 tauri://drag-drop 等）直接听本窗口。每种只订一次，收到后由 emit 分给各处。 */
-export function tauriEvents(emit: (name: string, payload: unknown) => void) {
+function tauriEvents(emit: (name: string, payload: unknown) => void) {
   const subs = new Set<string>();
   return (name: string) => {
     if (!name.startsWith("tauri://") || subs.has(name)) return;

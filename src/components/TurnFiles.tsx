@@ -56,11 +56,14 @@ export function TurnFiles({ session, span }: { session: string; span: TurnSpan }
   const files = found?.files ?? [];
   const sum = (i: 0 | 1) => files.reduce((n, f) => n + (f.lines?.[i] ?? 0), 0);
 
+  const showChanges = (f: ShownFile) => {
+    const ask = splitMessage(span.user.text).rest.trim().split("\n")[0].slice(0, 80) || "这条消息";
+    useC2.getState().showTurn({ ...found!, session, title: ask, open: f.path, seq: Date.now() });
+  };
   const show = (f: ShownFile) => {
     // 图片、PDF 这类没法逐行比的，直接看文件
     if (found!.range && !f.lines && f.status !== "D") { void useC2.getState().openPanelFile(f.path); return; }
-    const ask = splitMessage(span.user.text).rest.trim().split("\n")[0].slice(0, 80) || "这条消息";
-    useC2.getState().showTurn({ ...found!, session, title: ask, open: f.path, seq: Date.now() });
+    showChanges(f);
   };
   return (
     <div className="turn-files" ref={box}>
@@ -79,7 +82,7 @@ export function TurnFiles({ session, span }: { session: string; span: TurnSpan }
               {f.doubt && <span className="p-muted">{DOUBT}</span>}
             </button>
           ))}
-          {files.length > LIST_MAX && <button type="button" onClick={() => show(files[LIST_MAX])}>还有 {files.length - LIST_MAX} 个，去改动页看</button>}
+          {files.length > LIST_MAX && <button type="button" onClick={() => showChanges(files[LIST_MAX])}>还有 {files.length - LIST_MAX} 个，去改动页看</button>}
           {!found!.range && <p className="p-muted">这一轮没有文件快照，只列了 Claude 直接编辑的，不含命令改的。</p>}
         </div>
       )}

@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { transport } from "../bridge";
 import * as native from "../native";
-import { b64bytes, cloudAsk, newId, sha256hex } from "./files";
+import { accountWorkSignal, b64bytes, cloudAsk, newId, sha256hex } from "./files";
 
 export const UP_CHUNK = 512 * 1024;
 
@@ -29,6 +29,7 @@ const patch = (id: string, p: Partial<Upload>) =>
   useUploads.setState((s) => ({ list: s.list.map((u) => (u.id === id ? { ...u, ...p } : u)) }));
 const get = (id: string) => useUploads.getState().list.find((u) => u.id === id);
 
+const inFlight = new Map<string, AbortController>();
 let chain: Promise<void> = Promise.resolve();
 let onError: (name: string, error: string) => void = () => {};
 /** store 告诉这里出错时怎么提示（避免 cloud/ 反过来依赖 store）。 */
@@ -63,15 +64,18 @@ async function run(id: string) {
   const up0 = get(id);
   if (!up0 || up0.state !== "waiting") return;
   patch(id, { state: "sending", sent: 0 });
-  const live = () => get(id)?.state === "sending";
+  const ctrl = new AbortController();
+  inFlight.set(id, ctrl);
+  const live = () => !ctrl.signal.aborted && get(id)?.state === "sending";
   try {
     for (let offset = 0, seq = 0; ; seq++) {
       const bytes = await readPart(up0, offset);
       if (!live()) return;
       const last = offset + bytes.length >= up0.size;
       const msg: any = { t: "file_put", id, seq, data: native.bytesToB64(bytes), sum: await sha256hex(bytes), last };
+      if (!live()) return;
       if (seq === 0) { msg.name = up0.name; msg.size = up0.size; }
-      const a = await cloudAsk(msg, ["file_part", "file_done"], (x, kind) => kind === "file_done" || x.seq === seq);
+      const a = await cloudAsk(msg, ["file_part", "file_done"], (x, kind) => kind === "file_done" || x.seq === seq, ctrl.signal);
       if (!live()) return;
       offset += bytes.length;
       if (a.kind === "file_done") {
@@ -87,11 +91,14 @@ async function run(id: string) {
     const error = e instanceof Error ? e.message : String(e);
     patch(id, { state: "error", error });
     onError(up0.name, error);
+  } finally {
+    inFlight.delete(id);
   }
 }
 
 /** 加一个要传的文件：本机路径或拖进来的 File。返回 upload id；读不到文件信息时提示并返回 null。 */
 export async function addUpload(scope: string, src: { path?: string; file?: File }, panel = false): Promise<string | null> {
+  const account = accountWorkSignal();
   let name = "", size = 0;
   try {
     if (src.file) { name = src.file.name; size = src.file.size; }
@@ -108,9 +115,11 @@ export async function addUpload(scope: string, src: { path?: string; file?: File
       }
     } else return null;
   } catch (e) {
+    if (account.aborted) return null;
     onError(name || "文件", e instanceof Error ? e.message : String(e));
     return null;
   }
+  if (account.aborted) return null;
   const id = newId("f");
   useUploads.setState((s) => ({ list: [...s.list, { id, scope, path: src.path, file: src.file, name, size, sent: 0, state: "waiting", panel }] }));
   chain = chain.then(() => run(id));
@@ -128,8 +137,16 @@ export function retryUpload(id: string) {
 export function dropUpload(id: string) {
   const up = get(id);
   if (!up) return;
-  if (up.state === "sending" || up.state === "waiting") transport.invoke("control", { msg: { t: "file_cancel", id } }).catch(() => {});
+  inFlight.get(id)?.abort();
+  if (up.state === "sending") transport.invoke("control", { msg: { t: "file_cancel", id } }).catch(() => {});
   useUploads.setState((s) => ({ list: s.list.filter((u) => u.id !== id) }));
+}
+
+export function resetUploads() {
+  for (const ctrl of inFlight.values()) ctrl.abort();
+  inFlight.clear();
+  chain = Promise.resolve();
+  useUploads.setState((s) => ({ list: [], landed: s.landed + 1 }));
 }
 
 export const scopeUploads = (list: Upload[], scope: string) => list.filter((u) => u.scope === scope && !u.panel);

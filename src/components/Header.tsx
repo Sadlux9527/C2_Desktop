@@ -49,6 +49,10 @@ function PrBadge({ folder }: { folder: string }) {
   const [pr, setPr] = useState<PrInfo | null>(null);
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const currentFolder = () => {
+    const state = useC2.getState();
+    return state.sessions.find((session) => session.id === state.current)?.folder;
+  };
   const btn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -125,7 +129,10 @@ function PrBadge({ folder }: { folder: string }) {
           <div className="pr-pop-acts">
             <button type="button" className="p-btn" disabled={refreshing} onClick={async () => {
               setRefreshing(true);
-              try { setPr(await fetchPrInfo(folder, true)); } finally { setRefreshing(false); }
+              try {
+                const info = await fetchPrInfo(folder, true);
+                if (currentFolder() === folder) setPr(info);
+              } finally { if (currentFolder() === folder) setRefreshing(false); }
             }}>{refreshing ? "刷新中…" : <><RefreshIcon size={12} /> 刷新</>}</button>
             {pr.url && <button type="button" className="p-btn" onClick={() => { setOpen(false); openExternal(); }}>浏览器打开</button>}
             {pr.summary === "fail" && (
@@ -137,7 +144,7 @@ function PrBadge({ folder }: { folder: string }) {
             {pr.state === "OPEN" && (
               <button type="button" className="p-btn" onClick={async () => {
                 setOpen(false);
-                if (await ask({ title: `让 Claude 合并 PR #${pr.number}？`, body: `会向 Claude 发送指令检查状态并通过 gh pr merge 合并「${pr.title}」。`, ok: "确认发送" })) {
+                if (await ask({ title: `让 Claude 合并 PR #${pr.number}？`, body: `会向 Claude 发送指令检查状态并通过 gh pr merge 合并「${pr.title}」。`, ok: "确认发送" }) && currentFolder() === folder) {
                   useC2.getState().send(`请确认 PR #${pr.number} 状态正常后用 gh pr merge 合并它。`, []).catch(() => {});
                 }
               }}>合并 PR</button>
@@ -287,7 +294,7 @@ export function Header({
           </Popover>
           {s.session?.local && <span className="meta folder-tag" title="保存在这台电脑上，发消息时会自动送回云端"><LaptopIcon size={12} />本机</span>}
           {folder && <span className="meta folder-tag" title={folder}><FolderIcon size={12} />{baseName(folder)}</span>}
-          {folder && <PrBadge folder={folder} />}
+          {folder && <PrBadge key={folder} folder={folder} />}
           {CONSENT_SHORT[s.consent] && (
             <button
               type="button"

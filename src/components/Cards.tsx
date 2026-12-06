@@ -43,7 +43,7 @@ export const CardView = memo(function CardView({ item }: { item: Card }) {
 
 function Question({ data, answer, disabled, send }: { data: any; answer?: any; disabled: boolean; send: (a: unknown) => void }) {
   const qs: any[] = data.questions || [];
-  const chosen: string[] = answer?.answers ? Object.values(answer.answers).join(", ").split(", ") : [];
+  const chosen = answer?.answers as Record<string, string> | undefined;
   const [picks, setPicks] = useState<string[][]>(() => qs.map(() => []));
   const [others, setOthers] = useState<string[]>(() => qs.map(() => ""));
   const single = qs.length === 1 && !qs[0].multiSelect;
@@ -63,7 +63,9 @@ function Question({ data, answer, disabled, send }: { data: any; answer?: any; d
           </div>
           <div className="opts" role={q.multiSelect ? "group" : "radiogroup"}>
             {q.options.map((o: any) => {
-              const on = answer ? chosen.includes(o.label) : picks[i].includes(o.label);
+              const value = chosen?.[q.question] ?? "";
+              const recorded = q.options.some((option: any) => option.label === value) ? [value] : value.split(", ");
+              const on = answer ? recorded.includes(o.label) : picks[i].includes(o.label);
               return (
                 <button
                   key={o.label}
@@ -99,7 +101,7 @@ function Question({ data, answer, disabled, send }: { data: any; answer?: any; d
       ))}
       {!disabled && (
         <div className="qfoot qrow">
-          {!single && <button type="button" className="primary" disabled={!ready} onClick={() => send(collect())}>提交</button>}
+          <button type="button" className="primary" disabled={!ready} onClick={() => send(collect())}>提交</button>
           <button type="button" className="ghost" onClick={() => send({ skipped: true })}>不回答</button>
           <span className="hint">也可以直接在下方输入框回复</span>
         </div>

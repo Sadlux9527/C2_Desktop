@@ -25,6 +25,7 @@ export function onComputer(s: PlaceS): boolean {
 }
 /** 当前对话在云端容器里跑：文件要上传，改动和输出从步骤里来。 */
 export const convCloud = (s: PlaceS) => cloudOn(s) && !onComputer(s);
+export const cloudFiles = (s: PlaceS & Pick<C2State, "prefs">) => cloudOn(s) && (s.prefs.filesPlace ? s.prefs.filesPlace === "cloud" : convCloud(s));
 /** 侧栏分组：云端对话（不是搬到本机的、也不是在本机跑的）。 */
 export const sessionInCloud = (s: Pick<C2State, "usage" | "accountInfo">, c: Session) => cloudOn(s) && !c.local && !c.on_computer;
 /** 吉祥物现在该是什么样：临时状态（完成 / 出错）优先，其次权限和提问，再看最近的事件。 */

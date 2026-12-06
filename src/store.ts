@@ -6,7 +6,7 @@ import { createSessionList } from "./store/session-list";
 import { createExports } from "./store/exports";
 import { create } from "zustand";
 import { control, isCoreMode, isEmbedded, readParentPrefs, readParentUsage, transport } from "./bridge";
-import { Timeline, emptyStats, type ChatEvent } from "./timeline";
+import { Timeline, emptyStats, type ChatEvent, type Item } from "./timeline";
 import { reportAttention } from "./attention";
 import { splitMessage } from "./attach/format";
 import { bootMark, peekPage, readPage, readSessionsCache, samePage, savePage } from "./history-cache";
@@ -49,7 +49,9 @@ const loadRewind = () => (rewindModP ??= import("./rewind"));
 const { invoke, on, start } = transport;
 
 let tl: Timeline | null = null;
-const pendingSessionNotes = new Map<string, { text: string; tone?: "err" | "warn"; handoff?: boolean }[]>();
+type PendingSessionNote = { text: string; tone?: "err" | "warn"; handoff?: boolean };
+const pendingSessionNotes = new Map<string, PendingSessionNote[]>();
+let cachedNotesApplied: { session: string; notes: PendingSessionNote[] } | null = null;
 function flushSessionNotes(sid: string) {
   if (!tl || tl.session !== sid) return;
   const queued = pendingSessionNotes.get(sid);
@@ -59,8 +61,10 @@ function flushSessionNotes(sid: string) {
 }
 let splitTl: Timeline | null = null;
 let splitOldestId: number | undefined;
-let splitEchoText: string | null = null;
+let splitPending: Extract<Item, { k: "user" }>[] = [];
+let splitPendingId = 0;
 let wantNew = false;
+let deskCreationListener: ((session: string) => void) | undefined;
 let echoText: string | null = null;
 let pendingSendSnap: { folder: string; snapId: string } | null = null;
 // null 表示本轮未保存快照，结束时不把这一轮的改动记到上一轮。
@@ -86,7 +90,15 @@ export const useC2 = create<C2State>((set, get, api) => {
       set(extra);
     }
   };
-  const syncSplit = () => { if (splitTl && splitTl.session === get().splitSession) set({ splitItems: splitTl.items }); };
+  const syncSplit = () => {
+    if (splitTl && splitTl.session === get().splitSession) {
+      set({ splitItems: splitPending.length ? splitTl.items.concat(splitPending) : splitTl.items });
+    }
+  };
+  const removeSplitEcho = (text: string, at?: number) => {
+    const i = splitPending.findIndex((item) => item.text === text && (!at || at >= item.at - 60));
+    if (i >= 0) splitPending.splice(i, 1);
+  };
   const flash = (m: MascotMood, ms = 2600) => { clearTimeout(flashTimer); set({ flash: m }); flashTimer = window.setTimeout(() => set({ flash: null }), ms); };
   const touch = (kind: string) => set({ lastActivity: Date.now(), lastKind: kind });
 
@@ -147,21 +159,24 @@ export const useC2 = create<C2State>((set, get, api) => {
   /** 没连上，但正在重连：消息先留着，连上自动发 */
   const reconnecting = () => ["offline", "connecting", "error"].includes(get().status);
   /** 发消息都走这里。Cloud 的服务器会回确认，没确认的重连后重发；desk 照旧。 */
-  const chatSend = (msg: any, typed: string, from: SentFrom) => {
+  const chatSend = (msg: any, typed: string, from: SentFrom, onCreated?: (session: string) => void) => {
     const s = get();
-    if (!cloudOn(s)) return control({ t: "chat_send", ...msg });
-    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, reconnecting());
+    if (!cloudOn(s)) {
+      if (!msg.session) deskCreationListener = onCreated;
+      return control({ t: "chat_send", ...msg });
+    }
+    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, reconnecting(), onCreated);
   };
   if (isCoreMode) on("core-outbox", (entries: any) => restoreUnacked(entries));
   /** 没办成的消息把字和图还给人：还停在原处就放回输入框，不然写成提示。why 空着表示原因已经显示过了。 */
   const giveBack = (u: Waiting, why: string) => {
     const s = get(), session = whereOf(u);
-    if ((!session || u.rewind) && echoText === u.msg.text) { wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null; }
     if (u.account !== s.prefs.active) return; // 另一个账号写的，不放到这边
+    if ((!session || u.rewind) && echoText === u.msg.text) { wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null; }
     if (u.msg.text === HANDOFF_PROMPT && session === s.handoff) { dropHandoff(); set({ handoff: null }); }
     const images: { media_type: string; data: string }[] = u.msg.images || [];
     const line = `${why || "有一条消息没有发出"}${images.length ? "（图片要重新添加）" : ""}，请再发一次：\n${u.typed}`;
-    if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); splitTl.note(line, "err"); syncSplit(); return; }
+    if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); removeSplitEcho(u.typed); splitTl.note(line, "err"); syncSplit(); return; }
     if (u.from === "main" && session === s.current && (u.typed || images.length)) {
       // 重来的字由 rewind 那一路放进输入框
       if (u.rewind && !s.rewind) {
@@ -189,8 +204,9 @@ export const useC2 = create<C2State>((set, get, api) => {
     },
   });
   const { account, isLocal, loadLocal } = sessionList;
-  const localPage = async (id: string, before?: number) => {
+  const localPage = async (id: string, before: number | undefined, isCurrent: () => boolean) => {
     const all = await localEvents(account(), id);
+    if (!isCurrent()) return;
     const end = before ? before - 1 : all.length, from = Math.max(0, end - 400);
     onChat({ t: "history", session: id, before, events: all.slice(from, end), more: from > 0 });
   };
@@ -199,21 +215,47 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (id && isLocal(id) && !(await get().sendConvBack(id))) throw new Error("对话没能送回云端");
   };
 
+  const historyRequests = new WeakMap<Timeline, { before?: number }>();
   const loadHistory = (id: string, before?: number) => {
-    set(id === get().current ? { loading: true } : { splitLoading: true });
-    (isLocal(id) ? localPage(id, before) : control({ t: "chat_history", session: id, before: before ?? null })).catch((e) => {
-      set({ loading: false, splitLoading: false });
+    cancelExportForHistory(id);
+    const s = get();
+    const main = id === s.current ? tl : null;
+    const split = id === s.splitSession ? splitTl : null;
+    const ticket = { before };
+    if (main) historyRequests.set(main, ticket);
+    if (split) historyRequests.set(split, ticket);
+    if (main || split) set({ ...(main ? { loading: true } : {}), ...(split ? { splitLoading: true } : {}) });
+    const stillMain = () => main && tl === main && get().current === id && historyRequests.get(main) === ticket;
+    const stillSplit = () => split && splitTl === split && get().splitSession === id && historyRequests.get(split) === ticket;
+    const source = isLocal(id)
+      ? localPage(id, before, () => !!(stillMain() || stillSplit()))
+      : control({ t: "chat_history", session: id, before: before ?? null });
+    source.catch((e) => {
       const why = `对话没有加载出来：${e?.message || e}`;
-      if (id === get().current) { tl?.note(why, "err"); sync(); } else { splitTl?.note(why, "err"); syncSplit(); }
+      if (main && stillMain()) { historyRequests.delete(main); main.note(why, "err"); sync({ loading: false }); }
+      if (split && stillSplit()) { historyRequests.delete(split); split.note(why, "err"); set({ splitLoading: false }); syncSplit(); }
     });
   };
+  const finishHistory = (timeline: Timeline, before?: number) => {
+    const current = historyRequests.get(timeline);
+    if (current && (current.before ?? null) !== (before ?? null)) return false;
+    historyRequests.delete(timeline);
+    return true;
+  };
 
+  let resetChatExports = () => {};
+  let cancelExportForHistory = (_id: string) => {};
   const accountState = bindAccount(set, get, {
     cacheAfterLogin: sessionList.cacheAfterLogin, loadLocal,
-    resetSessionState() { turnSnapshots.clear(); sessionList.reset(); resetConnectionQuota(); },
+    resetSessionState() {
+      turnSnapshots.clear(); pendingSessionNotes.clear();
+      oldestId = undefined;
+      deskCreationListener = undefined;
+      sessionList.reset(); resetConnectionQuota(); resetChatExports();
+    },
   });
   const { loadPrefsFromC2 } = accountState;
-  const resetConnectionQuota = bindConnection(set, get, { mark, isLocal, loadHistory, loadPrefsFromC2, giveBack, account, loadLocal });
+  const resetConnectionQuota = bindConnection(set, get, { mark, isLocal, loadHistory, loadPrefsFromC2, giveBack, account, loadLocal, cancelExports: () => resetChatExports() });
   const updates = createUpdateSlice(set, get);
   // 刷新后补读原版记着的最近一次额度，不然左下角额度要等 C2 下一次推送才出来
   if (isEmbedded) setTimeout(() => { const u = readParentUsage(); if (u && typeof u === "object" && !get().usage) set({ usage: u }); }, 0);
@@ -243,6 +285,8 @@ export const useC2 = create<C2State>((set, get, api) => {
     });
   });
   const chatExports = createExports(set, get, isLocal, account, (event) => onChat(event));
+  resetChatExports = chatExports.reset;
+  cancelExportForHistory = chatExports.cancelForHistory;
   const onChat = (v: any) => {
     if (!v || typeof v !== "object") return;
     if (consumePrivateReply(v, get().localNote)) return;
@@ -271,7 +315,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     }
     if (chatExports.consumeTranscript(v)) return;
     if (v.t === "history") {
-      if (!v.before) { onHandoffHistory(v.session, v.events || []); onHistoryUsers(v.session, v.events || []); }
+      if (!v.before) { onHandoffHistory(v.session, v.events || []); onHistoryUsers(s.prefs.active, v.session, v.events || []); }
       if (chatExports.consumeHistory(v)) return;
       if (v.session === s.splitSession && splitTl) {
         if (!v.before) resetSplitStream();
@@ -280,7 +324,8 @@ export const useC2 = create<C2State>((set, get, api) => {
         splitTl.loadPage(v.events || [], !!v.before, !!curSplit?.running, !!v.more);
         if (v.events?.length) splitOldestId = v.events[0].id;
         if (!v.before && !curSplit?.running) splitTl.expireCards();
-        set({ splitHasMore: !!v.more, splitLoading: false });
+        if (!v.before) for (const e of v.events || []) if (e.kind === "user") removeSplitEcho(e.text, e.at);
+        set({ splitHasMore: !!v.more, ...(finishHistory(splitTl, v.before) ? { splitLoading: false } : {}) });
         syncSplit();
         if (v.session !== s.current) return;
       }
@@ -289,9 +334,18 @@ export const useC2 = create<C2State>((set, get, api) => {
       const evs: ChatEvent[] = v.events || [];
       let same = false;
       if (!v.before) {
-        savePage(v.session, evs, !!v.more);
+        savePage(v.session, evs, !!v.more, s.prefs.active);
         // 缓存先画的那一页和服务器的一样（对话没在跑、没新内容）：不重画，省得整列闪一下
         same = !!cacheShown && cacheShown.session === v.session && !cur?.running && samePage(cacheShown.events, evs);
+        if (cachedNotesApplied && cachedNotesApplied.session === v.session) {
+          if (same) {
+            const shownNotes = new Set(cachedNotesApplied.notes);
+            const remaining = (pendingSessionNotes.get(v.session) || []).filter((note) => !shownNotes.has(note));
+            if (remaining.length) pendingSessionNotes.set(v.session, remaining);
+            else pendingSessionNotes.delete(v.session);
+          }
+          cachedNotesApplied = null;
+        }
         if (openedAt) mark(`历史回来 ${evs.length} 条，点开后 ${Math.round(performance.now() - openedAt)}ms${cacheShown?.session === v.session ? (same ? "（缓存已先画，一致）" : "（缓存已先画，有变化，重画）") : ""}`);
         openedAt = 0; cacheShown = null;
       }
@@ -309,29 +363,37 @@ export const useC2 = create<C2State>((set, get, api) => {
         const idleMsg = checkIdleAdvice(v.session, tl.context, !!cur?.running, cloudOn(get()), get().handoff === v.session);
         if (idleMsg) tl.note(idleMsg, "warn", true);
       }
-      sync({ hasMore: !!v.more, loading: false }); return;
+      sync({ hasMore: !!v.more, ...(finishHistory(tl, v.before) ? { loading: false } : {}) }); return;
     }
     if (v.t !== "event") return;
     const kind: string = v.kind;
-    // 官方窗口里答过了、那一步也做完了：这边只看不答的授权卡片收起来（官方不另外通知）
-    if ((kind === "tool_result" || kind === "tool_error") && s.c2?.windowOnly && s.consents.length) set({ consents: [] });
     if (consumeServiceReply(kind, v.text)) return;
     if (v.session) onHandoffEvent(v.session, kind, String(v.text ?? ""));
-    if (kind === "user") onLanded(v.session, String(v.text ?? ""));
+    if (kind === "user") onLanded(s.prefs.active, v.session, String(v.text ?? ""));
     if (kind === "status" && v.text === "idle") onIdle(v.session);
     if (kind === "error" && chatExports.consumeError(v.session, v.text)) return;
     if (kind === "created") {
-      const opened = onCreated();
+      const opened = onCreated(s.prefs.active, v.session);
+      if (!opened && wantNew && deskCreationListener) deskCreationListener(v.session);
+      deskCreationListener = undefined;
       if (wantNew && opened) echoText = opened.msg.text; // 断线时连着写了几条新对话：对上是哪一条
-      if (wantNew || !s.current) {
+      if (wantNew || rewinding || !s.current) {
         const sentHere = wantNew;
         wantNew = false;
         resetStream();
         tl = new Timeline(v.session, rewinding ? undefined : null);
         rewinding = false;
         if (echoText != null) { tl.apply("user", echoText); tl.note("正在启动 Claude…", "starting"); }
+        oldestId = undefined;
+        openedAt = 0;
+        cacheShown = null;
+        cachedNotesApplied = null;
         set((st) => ({
           current: v.session,
+          hasMore: false,
+          loading: false,
+          panelFile: null,
+          panelTurn: null,
           planBy: { ...st.planBy, [v.session]: st.planBy[""] || false, "": false },
           items: tl!.items, todos: tl!.todos, context: tl!.context, compactedFrom: tl!.compactedFrom, stats: tl!.stats,
         }));
@@ -369,8 +431,8 @@ export const useC2 = create<C2State>((set, get, api) => {
         if (v.session === s.splitSession) { flushSplitStream(); splitTl?.expireCards(); syncSplit(); }
         const dir = target?.folder || (v.session === s.current ? folderOf(get()) : "");
         const snapId = turnSnapshots.get(v.session);
+        turnSnapshots.delete(v.session);
         if (snapId !== null) {
-          turnSnapshots.delete(v.session);
           if (dir) {
             set((st) => ({ turnSaving: { ...st.turnSaving, [v.session]: true } }));
             void loadRewind().then((rw) => rw.markTurnEnd(dir, v.session, snapId)).catch(() => {})
@@ -429,16 +491,11 @@ export const useC2 = create<C2State>((set, get, api) => {
       } else {
         flushSplitStream();
         splitTl.removeStarting();
-        if (kind === "user" && splitEchoText != null && v.text === splitEchoText) {
-          splitEchoText = null;
-          syncSplit();
-        } else {
-          if (kind === "user") splitEchoText = null;
-          const was = splitTl.context;
-          splitTl.apply(kind, v.text);
-          if (v.session !== s.current) adviseContext(splitTl, was);
-          syncSplit();
-        }
+        if (kind === "user") removeSplitEcho(String(v.text ?? ""));
+        const was = splitTl.context;
+        splitTl.apply(kind, v.text);
+        if (v.session !== s.current) adviseContext(splitTl, was);
+        syncSplit();
       }
       if (v.session !== s.current) return;
     }
@@ -580,7 +637,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     splitItems: [],
     splitHasMore: false,
     splitLoading: false,
-    ...createSettingsSlice(set, get, loadPrefsFromC2),
+    ...createSettingsSlice(set, get),
     searchOpen: false,
     searchTab: "all",
     shortcutsOpen: false,
@@ -611,11 +668,13 @@ export const useC2 = create<C2State>((set, get, api) => {
 
     open(id) {
       if (id === get().current && tl) return;
+      cachedNotesApplied = null;
       resetStream();
       tl = new Timeline(id); oldestId = undefined; echoText = null; wantNew = false; rewinding = false;
       openedAt = performance.now(); cacheShown = null;
       const t0 = openedAt;
-      const memHit = peekPage(id);
+      const accountId = get().prefs.active;
+      const memHit = peekPage(id, accountId);
       const running = !!get().sessions.find((c) => c.id === id)?.running;
       if (memHit) {
         // 内存命中（已打开过或侧栏按下已预取）：同步直接画出，0ms 无空白帧
@@ -627,6 +686,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       const queued = pendingSessionNotes.get(id);
       if (queued?.length) {
         for (const n of queued) tl.note(n.text, n.tone, n.handoff);
+        if (memHit) cachedNotesApplied = { session: id, notes: queued.slice() };
       }
       set((st) => {
         const unreadSessions = st.unreadSessions[id]
@@ -652,9 +712,9 @@ export const useC2 = create<C2State>((set, get, api) => {
         mark(`内存缓存瞬画 ${memHit.events.length} 条，0ms`);
         return;
       }
-      void readPage(id).then((page) => {
+      void readPage(id, accountId).then((page) => {
         // 服务器已经回了、或者已经切走了，就不用缓存
-        if (!page || !tl || tl.session !== id || get().current !== id || openedAt !== t0) return;
+        if (!page || !tl || tl.session !== id || get().current !== id || get().prefs.active !== accountId || openedAt !== t0) return;
         const stillRunning = !!get().sessions.find((c) => c.id === id)?.running;
         tl.loadPage(page.events, false, stillRunning, page.more);
         if (!stillRunning) tl.expireCards();
@@ -665,14 +725,14 @@ export const useC2 = create<C2State>((set, get, api) => {
       });
     },
     newChat() { resetStream(); tl = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); },
-    async send(typed, images, expectedSession) {
+    async send(typed, images, expectedSession, directRewind, onSession) {
       const s = get();
       const cur = s.current;
       if (expectedSession !== undefined && cur !== expectedSession) {
         get().localNoteFor(expectedSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
         throw new Error("session changed");
       }
-      const rw = s.rewind;
+      const rw = directRewind ? { ...directRewind, text: typed } : s.rewind;
       if (isLocal(rw ? rw.session : cur)) {
         await ensureOnServer(rw ? rw.session : cur);
         if (get().current !== cur) { get().localNoteFor(cur, "对话已送回云端；期间切换了会话，这条消息没有发出", "warn"); throw new Error("session changed"); }
@@ -710,7 +770,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         }
       }
       // ! 跑过的命令和输出放在前面（格式同 Claude Code 和原版 cli.js）
-      const done = s.shell.filter((r) => !r.running);
+      const done = directRewind ? [] : s.shell.filter((r) => !r.running);
       // 没跑起来的（云端服务器拒绝、没回应）不告诉 Claude，发出后一起清掉
       const notes = done.filter((r) => !r.never).map((r) => `<bash-input>${r.command}</bash-input>\n<bash-stdout>${r.out}</bash-stdout>` + (r.code ? `\n<bash-exit-code>${r.code}</bash-exit-code>` : "")).join("\n\n");
       const text = notes ? notes + "\n\n" + typed : typed;
@@ -723,15 +783,17 @@ export const useC2 = create<C2State>((set, get, api) => {
         if (rw) {
           rewinding = true;
           set((st) => ({ planBy: { ...st.planBy, "": !!st.planBy[cur || ""] } })); // 新对话沿用计划模式
-          await sendRewind({ t: "chat_rewind", session: rw.session, at: rw.at || undefined, text, model: s.model || null, effort: s.effort || null, images, plan: !!s.planBy[cur || ""] }, typed, s.prefs.active, rw);
-          set({ rewind: null });
+          await sendRewind({ t: "chat_rewind", session: rw.session, at: rw.at || undefined, text, model: s.model || null, effort: s.effort || null, images, plan: !!s.planBy[cur || ""] }, typed, s.prefs.active, rw, directRewind ? "other" : "main", onSession);
+          if (!directRewind && get().rewind === rw) set({ rewind: null });
         } else {
           await chatSend({ session: cur, text, model: s.model || null, effort: s.effort || null, images,
-            folder: !cur ? s.folder || null : null, plan: !!s.planBy[cur || ""] }, typed, "main");
+            folder: !cur ? s.folder || null : null, plan: !!s.planBy[cur || ""] }, typed, "main", createsNewSession ? onSession : undefined);
+          if (cur) onSession?.(cur);
         }
         if (done.length) set((st) => ({ shell: st.shell.filter((r) => !done.includes(r)) }));
       } catch (e) {
         wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null;
+        if (deskCreationListener === onSession) deskCreationListener = undefined;
         if (snapshotSession) {
           if (previousSnap === undefined) turnSnapshots.delete(snapshotSession);
           else turnSnapshots.set(snapshotSession, previousSnap);
@@ -775,6 +837,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         const id = ++shellSeq, conv = get().current || "";
         set((s) => ({ shell: [...s.shell, { id, command, folder: "", cloud: true, running: true, code: null, out: "" }] }));
         const a = await cloudShell(command);
+        if (!get().shell.some((x) => x.id === id)) return;
         const never = !!a.error;
         const out = never ? String(a.error) : (String(a.out || "") + (a.timed_out ? "\n（超过 2 分钟，已停止）" : "")).replace(/\s+$/, "");
         const code = never ? null : a.code ?? -1;
@@ -866,7 +929,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       resetSplitStream();
       splitTl = new Timeline(id);
       splitOldestId = undefined;
-      splitEchoText = null;
+      splitPending = [];
       set((s) => {
         const unreadSessions = s.unreadSessions[id!]
           ? (() => { const { [id!]: _d, ...r } = s.unreadSessions; return r; })()
@@ -879,7 +942,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       resetSplitStream();
       splitTl = null;
       splitOldestId = undefined;
-      splitEchoText = null;
+      splitPending = [];
       set({ splitSession: null, splitItems: [], splitHasMore: false, splitLoading: false });
     },
     swapSplit() {
@@ -905,18 +968,23 @@ export const useC2 = create<C2State>((set, get, api) => {
       const sid = st.splitSession;
       const text = typed.trim();
       if (!sid || !text || !splitTl) return false;
-      await ensureOnServer(sid);
-      if (get().splitSession !== sid || !splitTl) return false;
-      splitEchoText = text;
-      splitTl.apply("user", text);
+      const target = splitTl;
+      try { await ensureOnServer(sid); } catch { return false; }
+      const stillHere = () => get().splitSession === sid && splitTl === target && get().prefs.active === st.prefs.active;
+      if (!stillHere()) return false;
+      flushSplitStream();
+      const pending = { k: "user" as const, id: --splitPendingId, text, at: Date.now() / 1000, fresh: true };
+      splitPending.push(pending);
       syncSplit();
       try {
         await chatSend({ session: sid, text, model: st.model || null, effort: st.effort || null, images: [], plan: false }, text, "split");
         return true;
       } catch (e: any) {
-        splitEchoText = null;
-        splitTl.note(`发送失败：${e?.message || e}`, "err");
-        syncSplit();
+        if (stillHere()) {
+          splitPending = splitPending.filter((item) => item !== pending);
+          target.note(`发送失败：${e?.message || e}`, "err");
+          syncSplit();
+        }
         return false;
       }
     },

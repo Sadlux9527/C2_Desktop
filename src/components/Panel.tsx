@@ -4,6 +4,7 @@ import { usePresence } from "../motion";
 import { useShallow } from "zustand/react/shallow";
 import { transport } from "../bridge";
 import { PANEL_TABS, cloudOn, convCloud, folderOf, useC2, type PanelTab } from "../store";
+import { cloudFiles } from "../store/selectors";
 import { crawl, forgetFiles, matchFiles } from "../cli";
 import { openDefault } from "../localpath";
 import { AgentIcon, Caret, CheckIcon, ChevronLeftIcon, CloseIcon, DiffIcon, ExternalIcon, FileKindIcon, FilesIcon, FolderOpenIcon, GlobeIcon, InfoIcon, NoteIcon, OutputIcon, PackageIcon, PlusIcon, RefreshIcon, TerminalIcon, type Icon } from "./icons";
@@ -12,7 +13,7 @@ import { isChangeRecord, type ActivityRecord } from "../activity";
 import { contextScale, dur, timeRows, tokenRows } from "../ctx-stats";
 import { draftRels } from "../file-save";
 import * as native from "../native";
-import { FILE_MANAGER, IS_WIN, baseName, keys } from "../paths";
+import { atPath, FILE_MANAGER, IS_WIN, baseName, keys } from "../paths";
 import { PANEL_TITLES, POPPABLE, closeSelf, dock, popOut, popoutSupported, usePopouts } from "../popout";
 import { ChangesTab, clock } from "./ChangesTab";
 import { EDITOR_NAME, FileView } from "./FileView";
@@ -153,7 +154,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
             {!ctxMenu.isDir && <PopItem onClick={() => { void openDefault(ctxMenu.rel); setCtxMenu(null); }}>用默认程序打开</PopItem>}
             <PopItem onClick={() => { revealInFinder(ctxMenu.rel); setCtxMenu(null); }}>在 {FILE_MANAGER} 中显示</PopItem>
             <PopItem onClick={() => { navigator.clipboard.writeText(ctxMenu.rel).catch(() => {}); setCtxMenu(null); }}>复制相对路径</PopItem>
-            <PopItem onClick={() => { insertDraft(`@${ctxMenu.rel} `); setCtxMenu(null); }}>加到输入框（@路径）</PopItem>
+            <PopItem onClick={() => { insertDraft(`${atPath(root, ctxMenu.rel)} `); setCtxMenu(null); }}>加到输入框（@路径）</PopItem>
           </div>
         )}
       </Popover>
@@ -489,7 +490,7 @@ function usePanelData() {
 /** 文件页：开了云端就多一个「本机 | 云端」开关（记在 prefs.filesPlace，没动过时跟着当前对话）。 */
 function FilesPage({ d }: { d: ReturnType<typeof usePanelData> }) {
   const on = useC2(cloudOn);
-  const inCloud = useC2((st) => (st.prefs.filesPlace ? st.prefs.filesPlace === "cloud" : convCloud(st)));
+  const inCloud = useC2(cloudFiles);
   if (!on) return <FilesTab root={d.root} touched={d.touched} />;
   const head = (
     <Segments<"pc" | "cloud">

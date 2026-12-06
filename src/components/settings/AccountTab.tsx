@@ -56,7 +56,7 @@ export function AccountTab() {
         {usage?.label && <div className="sp-row"><span className="sp-k">员工编号</span><span className="sp-v mono">{usage.label}</span></div>}
         <div className="sp-row">
           <span className="sp-k">C2 账号有效期至</span>
-          {usage?.expires_at ? (() => {
+          {!usage ? <span className="sp-v"><WaitDots /></span> : usage.expires_at ? (() => {
             const left = expiryLeft(usage.expires_at);
             const color = left.tone === "bad" ? "var(--bad)" : left.tone === "warn" ? "var(--warn)" : undefined;
             return <span className="sp-v mono" style={color ? { color } : undefined}>{fmtWhen(usage.expires_at)} · {left.text}</span>;

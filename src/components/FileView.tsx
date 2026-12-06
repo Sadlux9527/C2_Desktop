@@ -10,7 +10,7 @@ import { highlight } from "../highlight";
 import { getDraft } from "../file-save";
 import { md } from "../markdown";
 import * as native from "../native";
-import { FILE_MANAGER, extOf, isAbs, joinPath, parentDir } from "../paths";
+import { atPath, FILE_MANAGER, extOf, isAbs, joinPath, parentDir } from "../paths";
 import { ChevronLeftIcon } from "./icons";
 import { useLocalLinks } from "./LocalLinks";
 import { Loaded, NoView, useLoaded, type ViewProps } from "./files/load";
@@ -44,7 +44,10 @@ export function FileView({ root, rel }: { root: string; rel: string }) {
     transport.invoke<string>("read_text", { root, rel }).then((t) => { setEditErr(""); setBase(t); }, (e) => setEditErr(`不能编辑：${e?.message || e}`));
   }, [root, rel]);
   // 打开一个有草稿的文件时直接进编辑
-  useEffect(() => { if (getDraft(root, rel)) edit(); }, [root, rel, edit]);
+  useEffect(() => {
+    const draft = getDraft(root, rel);
+    setBase(draft?.base);
+  }, [root, rel]);
 
   // 文件变没变：打开时、Claude 干了点什么、一轮开始或结束、窗口重新获得焦点时看一眼，变了才重读。正在编辑时不看，保存时会比。
   const editing = base !== undefined;
@@ -112,7 +115,7 @@ export function FileView({ root, rel }: { root: string; rel: string }) {
         {kind === "image" && !asText && <button type="button" className="p-btn" onClick={() => setActual(!actual)}>{actual ? "适应宽度" : "原尺寸"}</button>}
         {(asText || kind === "md") && canEdit && <button type="button" className="p-btn" onClick={edit}>编辑</button>}
         <span className="grow" />
-        <button type="button" className="p-btn" onClick={() => insertDraft(`@${rel} `)} title="插入到输入框">@</button>
+        <button type="button" className="p-btn" onClick={() => insertDraft(`${atPath(root, rel)} `)} title="插入到输入框">@</button>
         <button type="button" className="p-btn" onClick={() => revealInFinder(rel)} title={`在 ${FILE_MANAGER} 中显示`}>{FILE_MANAGER}</button>
         <button type="button" className="p-btn" onClick={() => void openDefault(rel)} title="用系统默认的程序打开">默认程序</button>
         <button type="button" className="p-btn" onClick={() => openInEditor(rel, 1)}>{EDITOR_NAME[editor] || editor}</button>
@@ -171,16 +174,16 @@ function Code({ text, rel, line }: { text: string; rel: string; line?: number | 
 }
 
 /** docs/说明.md 里写的 ../a.md → a.md */
-function beside(rel: string, to: string): string {
+export function beside(rel: string, to: string): string {
   const out: string[] = [];
-  for (const s of `${parentDir(rel)}/${to}`.split("/")) if (s === "..") out.pop(); else if (s && s !== ".") out.push(s);
+  for (const s of `${parentDir(rel)}/${to.replace(/\\/g, "/")}`.split("/")) if (s === "..") out.pop(); else if (s && s !== ".") out.push(s);
   return out.join("/");
 }
 
 function Pretty({ text, rel }: { text: string; rel: string }) {
   const box = useRef<HTMLDivElement>(null);
   const local = useLocalLinks();
-  const html = useMemo(() => md(text, true, { bare: true }), [text]);
+  const html = useMemo(() => md(text, false, { bare: true }), [text]);
   useLayoutEffect(() => {
     // 相对的图片地址从这个文件所在的文件夹算起
     for (const el of box.current!.querySelectorAll<HTMLElement>(".local-img:not([data-at])")) {

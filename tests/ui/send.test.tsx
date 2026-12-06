@@ -2,6 +2,8 @@
 import { chat, conv, fake, got, history, list, push, show } from "./mount";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Chat } from "../../src/components/Chat";
+import { mark, seal, stats, text, user } from "../unit/events";
 import { Composer } from "../../src/components/Composer";
 import { useC2 } from "../../src/store";
 import type { ChatEvent } from "../../src/timeline";
@@ -140,6 +142,47 @@ test("「从这里重来」发出时断了线：字放回来，还停在重来",
   expect(notes().join()).toContain("不确定");
   useC2.getState().cancelRewind();
   await userEvent.fill(box, "");
+});
+
+async function showRewindActions() {
+  useC2.getState().open("a");
+  await history("a", seal([user("第一问"), text("第一答"), mark("previous"), stats(), user("第二问"), text("第二答"), stats()]));
+  await show(<div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}><Chat /><Composer /></div>);
+  await userEvent.fill(box, "底部还有一份草稿");
+}
+
+test("行内编辑发送失败，保留行内改动和底部草稿", async () => {
+  await showRewindActions();
+  fake.on.control = ({ msg }) => {
+    if (msg.t === "chat_rewind") throw new Error("回退请求未送达");
+    fake.sent.push(msg);
+  };
+  await userEvent.click(page.getByRole("button", { name: "编辑", exact: true }).last());
+  const inline = page.getByRole("textbox");
+  await userEvent.fill(inline, "编辑后的问题");
+  await userEvent.click(page.getByRole("button", { name: "保存并重来" }));
+  await expect.element(page.getByText(/没有发出.*回退请求未送达/)).toBeVisible();
+  await expect.element(inline).toHaveValue("编辑后的问题");
+  expect((box.element() as HTMLTextAreaElement).value).toBe("底部还有一份草稿");
+  expect(useC2.getState().rewind).toBeNull();
+});
+
+test("重跑等待发送和发送后断线都保留底部草稿", async () => {
+  await showRewindActions();
+  let finishSend!: () => void;
+  const held = new Promise<void>((resolve) => { finishSend = resolve; });
+  fake.on.control = ({ msg }) => { fake.sent.push(msg); if (msg.t === "chat_rewind") return held; };
+  await userEvent.click(page.getByRole("button", { name: "重跑这一轮" }).last());
+  await userEvent.click(page.getByRole("button", { name: "重跑", exact: true }));
+  try {
+    await expect.poll(() => got("chat_rewind").at(-1)).toMatchObject({ session: "a", at: "previous", text: "第二问" });
+    expect((box.element() as HTMLTextAreaElement).value).toBe("底部还有一份草稿");
+    expect(useC2.getState().rewind).toBeNull();
+  } finally { finishSend(); }
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await expect.element(page.getByText(/不确定.*请再发一次/s)).toBeVisible();
+  await expect.element(box).toHaveValue("底部还有一份草稿");
+  expect(useC2.getState().rewind).toBeNull();
 });
 
 test("@ 后面没有匹配的文件，或者路径已经打全：一次 Enter 就发出", async () => {

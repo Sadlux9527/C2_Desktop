@@ -265,8 +265,12 @@ function CloudFileView({ path, onBack, onRemove }: { path: string; onBack: () =>
       if (IMG[ext]) { setV({ empty: `图片太大（${sz(f.size)}），请下载后查看。` }); return; }
       if (f.bytes.subarray(0, 8000).includes(0)) { setV({ empty: `这不是文本文件（${sz(f.size)}），请下载后查看。` }); return; }
       // 一块可能断在一行（甚至一个字）中间：最后半行不要
-      let text = new TextDecoder("utf-8").decode(f.bytes), note: string | undefined;
-      if (!f.last) { text = text.slice(0, Math.max(0, text.lastIndexOf("\n"))); note = `只显示了开头 ${sz(f.bytes.length)}，整个文件 ${sz(f.size)}。下载可看全部。`; }
+      let text = new TextDecoder("utf-8").decode(f.bytes, { stream: !f.last }), note: string | undefined;
+      if (!f.last) {
+        const newline = text.lastIndexOf("\n");
+        if (newline >= 0) text = text.slice(0, newline);
+        note = `只显示了开头 ${sz(f.bytes.length)}，整个文件 ${sz(f.size)}。下载可看全部。`;
+      }
       let lines = text.replace(/\n$/, "").split("\n");
       if (lines.length > MAX_LINES) { lines = lines.slice(0, MAX_LINES); note = `只显示了开头 ${MAX_LINES} 行，整个文件 ${sz(f.size)}。下载可看全部。`; }
       setV({ lines, note });

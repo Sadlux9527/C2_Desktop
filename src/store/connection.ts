@@ -17,14 +17,24 @@ interface ConnectionHooks {
   giveBack(u: Waiting, why: string): void;
   account(): string;
   loadLocal(): void;
+  cancelExports(): void;
 }
 
 export const REWIND_LOST = "「从这里重来」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）";
 
 export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
-  const { mark, isLocal, loadHistory, loadPrefsFromC2, giveBack, account, loadLocal } = hooks;
+  const { mark, isLocal, loadHistory, loadPrefsFromC2, giveBack, account, loadLocal, cancelExports } = hooks;
   const { on, onConn, onInfo, invoke } = transport;
   let resetsAsked = false;
+  const refreshHistory = () => {
+    const { current, splitSession } = get();
+    const requested = new Set<string>();
+    for (const id of new Set([current, splitSession])) if (id && !isLocal(id)) {
+      requested.add(id);
+      loadHistory(id);
+    }
+    return requested;
+  };
   onConn((conn, connDetail) => {
     set({ conn, connDetail });
     mark(`conn ${conn}`);
@@ -45,10 +55,8 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
       control({ t: "chat_list" }).catch(() => {});
       get().fetchCCSettings(); // 上下文圆环要按自动压缩阈值算
       loadPrefsFromC2();
-      const cur = get().current;
       setOnline(true);
-      resendUnacked(get().prefs.active);
-      if (cur && !isLocal(cur)) loadHistory(cur); // 重连后补上断开期间的内容
+      resendUnacked(get().prefs.active, refreshHistory()); // 重连后补上断开期间的内容
       if (get().applying === "working") set({ applying: "" }); // C2 装完重启后又连上了
       if (!isEmbedded) get().refreshUpdate();
     }
@@ -61,19 +69,19 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     const next = raw.split("|")[0] || raw;
     const prev = get().status;
     set({ status: next });
+    if (next !== "online") cancelExports();
     setOnline(next === "online");
     if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
     if (prev === "online" && next !== "online") for (const u of lostRewinds()) giveBack(u, REWIND_LOST);
-    if (next === "online" && prev !== "online") resendUnacked(isCoreMode ? readParentPrefs()?.active : get().prefs.active);
     // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
       control({ t: "chat_list" }).catch(() => {});
       get().fetchCCSettings();
       if (cloudOn(get())) { resetsAsked = true; fetchResets(); }
       loadPrefsFromC2();
-      const cur = get().current;
-      if (cur && !isLocal(cur)) loadHistory(cur);
+      const refreshing = refreshHistory();
+      if (prev !== "online") resendUnacked(isCoreMode ? readParentPrefs()?.active : get().prefs.active, refreshing);
     }
   });
   on("c2ly-member", (p: any) => set({ member: p?.name || "" }));

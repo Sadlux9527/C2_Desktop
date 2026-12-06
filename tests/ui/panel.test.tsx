@@ -102,3 +102,18 @@ test("文件页：按名字找到文件夹里的文件，顶上是完整路径",
   await userEvent.click(page.getByText("App.tsx"));
   await expect.poll(() => st().panelFile).toBe("src/App.tsx");
 });
+
+test.each(["手动选择", "跟随对话"])("文件页在云端（%s）时，点本机文件链接会切回本机", async (source) => {
+  await push("c2ly-usage", { me: "m1", cloud: true });
+  if (source === "跟随对话") await list(conv("a", "甲", { folder: "/work", on_computer: false }));
+  useC2.setState((s) => ({ prefs: { ...s.prefs, filesPlace: source === "跟随对话" ? "" : "cloud" } }));
+  await userEvent.click(tab("文件"));
+  await expect.element(page.getByRole("radio", { name: "云端" })).toHaveAttribute("aria-checked", "true");
+  await st().openPanelFile("README.md");
+  // 打开的是本机文件页：顶上是这个文件，能回到本机文件树
+  await expect.element(page.getByRole("button", { name: "返回" })).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "云端" })).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "返回" }));
+  await expect.element(page.getByRole("radio", { name: "本机" })).toHaveAttribute("aria-checked", "true");
+  expect(st().prefs.filesPlace).toBe("pc");
+});

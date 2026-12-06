@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useC2 } from "../store";
-import { hostNative, isCoreMode, isShell, kernelCtl, transport } from "../bridge";
+import { hostNative, isCoreMode, transport } from "../bridge";
 import { sz } from "../cloud/steps";
 import { autoMoveOn, setAutoMove } from "../cloud/local";
 import {
@@ -184,11 +184,7 @@ function LocalSec() {
   }));
   const [autoMove, setAutoMoveState] = useState(autoMoveOn);
   const change = async (v: boolean) => {
-    if (await setAutoMove(v)) { setAutoMoveState(v); return; }
-    if (isShell && await ask({
-      title: "这一项要在 C2 Cloud 的窗口里改", ok: "打开 C2 Cloud",
-      body: "移动对话的是 C2 Cloud，它现在这个版本不能从这里改。打开它的设置，找到「自动移到这台电脑」。",
-    })) void kernelCtl("window").catch(() => undefined);
+    if (await setAutoMove(v)) setAutoMoveState(v);
   };
   return (
     <section data-cloud="local">

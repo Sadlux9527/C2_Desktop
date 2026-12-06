@@ -16,17 +16,15 @@ export type ConnState =
   | "restarting" // 正在打开或重启 C2
   | "pairing" // 等用户在官方窗口里允许 Urd 连接（官方 0.1.48 起）
   | "denied"; // 没被允许。不自己重试，等用户点「重新请求」
-import { BridgeDenied, openBridge, type BridgeInfo, type Hello } from "./bridge-pair";
-import { askHost, isPopout } from "./popout-link";
-import { invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core";
+import { askHost, isPopout, onHost } from "./popout-link";
+import { isTauri } from "@tauri-apps/api/core";
 
-import { createCoreTransport, runningMode, readCorePrefs, tauriEvents, writeCorePrefs } from "./core/transport";
+import { createCoreTransport, readCorePrefs, writeCorePrefs } from "./core/transport";
 
 type Handler = (payload: unknown) => void;
 type ConnListener = (s: ConnState, detail?: string) => void;
-/** 转发服务在 ready 时带来的 C2 信息：bridge.json 里的版本号，以及这个版本核对过没有。
- *  windowOnly：官方 0.1.48 起，安全设置、文件夹、MCP 和本机操作的授权只能在它自己的窗口里点。 */
-export interface C2Info { version: string; tested: boolean; windowOnly?: boolean }
+/** 当前核心或转发服务报告的版本信息。 */
+export interface C2Info { version: string; tested: boolean }
 
 export interface C2Transport {
   start(): void;
@@ -64,6 +62,7 @@ function parsePayload(p: unknown) {
   if (s.startsWith("{") || s.startsWith("[")) { try { return JSON.parse(s); } catch { /* 原样 */ } }
   return p;
 }
+
 
 function connect() {
   setState("connecting");
@@ -148,13 +147,14 @@ function getParentTauri(): any {
 
 /** 老做法：直接运行在 C2.app 的同源 iframe 里。 */
 export const isFrame = !!getParentTauri();
-/** 新做法：自己的 Tauri 壳，经官方的 bridge.json 连 C2 Cloud 内核。 */
+/** Urd 的 Tauri 外壳。 */
 export const isShell = !isFrame && isTauri();
+/** 桌面端始终使用内置核心。 */
+export const isCoreMode = isShell;
 /**
  * 直连 C2（不经 Node 转发服务）：老 iframe 或壳的主窗口。很多地方拿它判断“有没有 /api 本地服务”，
  * 壳里同样没有，所以算进来；碰 window.parent 的地方在壳里 parent 就是自己，都会自然落空。
  */
-export const isCoreMode = isShell && runningMode() === "builtin";
 export const isEmbedded = isFrame || (isShell && !isPopout);
 
 interface ParentPrefsApi { get(): any; save(): boolean }
@@ -203,7 +203,6 @@ export function readParentUsage(): unknown {
 /** 原版 C2 窗口内存里的 prefs 对象（只读用途）；拿不到时返回 null。 */
 export function readParentPrefs(): any | null {
   if (isCoreMode) return readCorePrefs();
-  if (isShell) return shellPrefs;
   try {
     const p = parentPrefsApi()?.get();
     return p && typeof p === "object" ? p : null;
@@ -220,7 +219,6 @@ export function readParentPrefs(): any | null {
  */
 export async function writeParentPrefs(patch: Record<string, unknown>): Promise<boolean> {
   if (isCoreMode) return writeCorePrefs(patch);
-  if (isShell) return writeShellPrefs(patch);
   const api = parentPrefsApi();
   if (!api) return false;
   try {
@@ -359,209 +357,24 @@ function createFrameTransport(): C2Transport {
 /**
  * 弹出窗口里的实现：子窗口没有 __TAURI__，组件直接调的几个只读命令（list_dir、read_text 等）经主窗口转办。
  * 连接状态永远停在 connecting：这样 store 初始化时不会自己去拉会话列表，所有状态都由主窗口推过来（popout.ts）。
- * 事件也不转发，同样因为状态是主窗口推的。
+ * CloudPanel 所需的异步回包经主窗口转发；其他状态仍由主窗口镜像。
  */
 const popoutTransport: C2Transport = {
   start() {},
   invoke: <T = unknown>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 60000) =>
     askHost<T>({ t: "invoke", cmd, args, timeoutMs }, timeoutMs + 5000),
-  on: () => () => {},
+  on: (name, h) => onHost((m) => { if (m.t === "event" && m.name === name) h(m.payload); }),
   onConn: (f) => { f("connecting"); return () => {}; },
   onInfo: () => () => {},
   state: () => "connecting",
 };
 
-// ---------------------------------------------------------------------------
-// 壳里的实现：直接连官方内核的 bridge（协议见官方仓 apps/desktop/src-tauri/src/bridge.rs）。
-//   连接、配对、登录在 bridge-pair.ts，登录完回 {t:"hello",version,state:[{name,payload}]}；之后 {t:"invoke",id,cmd,args} / {t:"reply"} / {t:"event"}。
-//   bridge.json 由 Rust 读（kernel_info），token 只在内存里。每次重连重新读，官方重启后端口和 token 都会变。
-//   官方没在跑就拉起一次（kernel_launch）；保持官方窗口自己的显示与后台设置。
-// ---------------------------------------------------------------------------
-
-let shellPrefs: any = null;
-interface KernelInfo extends BridgeInfo { id: string; found: boolean; alive: boolean; pid?: number; version?: string }
-
-/** 刚把用户带去官方窗口改设置：切回来时要重读一遍（store.ts） */
-export const officialEdit = { pending: false };
-
-/** 官方的 __setPrefs：写进它窗口里的 prefs 并立刻生效。0.1.47 还没有这个命令，会失败。 */
-async function writeShellPrefs(patch: Record<string, unknown>): Promise<boolean> {
-  try { await shellTransport.invoke("__setPrefs", { prefs: patch }, 10000); }
-  catch { return false; }
-  shellPrefs = { ...(shellPrefs || {}), ...JSON.parse(JSON.stringify(patch)) };
-  return true;
-}
-
-function createShellTransport(): C2Transport & { pair(): void } {
-  const sHandlers = new Map<string, Set<Handler>>();
-  const sConn = new Set<ConnListener>();
-  const sInfo = new Set<(i: C2Info) => void>();
-  const sPending = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void; timer: number }>();
-  let sock: WebSocket | null = null;
-  let st: ConnState = "connecting";
-  let sInfoV: C2Info | null = null;
-  let id = 1;
-  let started = false;
-  let launchTried = false;
-  let launchErr = "";
-  let probeTimer = 0;
-  let opening: AbortController | null = null;
-
-  const setSt = (s: ConnState, detail?: string) => { st = s; sConn.forEach((f) => f(s, detail)); };
-  const emitS = (name: string, payload: unknown) => {
-    sHandlers.get(name)?.forEach((h) => { try { h(payload); } catch (e) { console.error(name, e); } });
-  };
-  const later = (ms: number) => window.setTimeout(connect, ms);
-
-  /** 发一个 invoke；force 为 true 时不管当前状态（探窗口、就绪后的初始化用）。 */
-  const send = <T,>(cmd: string, args: Record<string, unknown>, timeoutMs: number, force = false): Promise<T> => new Promise((ok, fail) => {
-    if (!force && st === "window_closed") { fail(new Error("C2 的窗口被关了，命令发不出去")); return; }
-    if (!sock || sock.readyState !== WebSocket.OPEN || (!force && st !== "ready")) { fail(new Error("还没连上 C2")); return; }
-    const n = id++;
-    const timer = window.setTimeout(() => { sPending.delete(n); fail(new Error(`${cmd} 超时`)); }, timeoutMs);
-    sPending.set(n, { ok: ok as (v: unknown) => void, fail, timer });
-    sock.send(JSON.stringify({ t: "invoke", id: n, cmd, args }));
-  });
-
-  const WINDOW_CLOSED = /window is not open/i;
-  const WINDOW_ONLY = /^not allowed over the bridge/;
-  /**
-   * 用 __version 探官方窗口在不在：在就 ready，不在就 window_closed。
-   * 官方窗口的 bridge.js 还没加载完时，发过去的调用会被直接丢掉、没有回音，所以要一直问到有回音为止。
-   */
-  const startProbe = (ms: number) => {
-    if (!probeTimer) probeTimer = window.setInterval(() => void probe(), ms);
-  };
-  const probe = async () => {
-    try {
-      await send("__version", {}, 8000, true);
-      clearInterval(probeTimer); probeTimer = 0;
-      if (st !== "ready") setSt("ready");
-    } catch (e) {
-      if (WINDOW_CLOSED.test(String((e as Error)?.message))) {
-        if (st !== "window_closed") setSt("window_closed", String((e as Error).message));
-        startProbe(3000);
-      }
-    }
-  };
-
-  async function connect() {
-    if (sock || opening) return;
-    let k: KernelInfo;
-    try { k = await tauriInvoke<KernelInfo>("kernel_info"); }
-    catch (e) { setSt("c2_not_running", String(e)); later(3000); return; }
-    if (!k.found || !k.alive || !k.port) {
-      if (!launchTried) {
-        launchTried = true;
-        setSt("restarting", "正在打开 C2 Cloud…");
-        try { await tauriInvoke("kernel_launch"); launchErr = ""; }
-        catch (e) { launchErr = String(e); setSt("c2_not_running", launchErr); later(3000); return; }
-        later(1000);
-        return;
-      }
-      if (st !== "restarting") setSt("c2_not_running", launchErr || (k.found ? `C2 进程 ${k.pid} 不在` : "没找到 bridge.json（C2 Cloud 没在运行）"));
-      later(st === "restarting" ? 1000 : 3000);
-      return;
-    }
-    if (st !== "restarting" && st !== "switching") setSt("connecting");
-    opening = new AbortController();
-    let ws: WebSocket, hello: Hello;
-    try { ({ ws, hello } = await openBridge(k, () => setSt("pairing"), opening.signal)); }
-    catch (e) {
-      if (e instanceof BridgeDenied) { setSt("denied", e.message); return; }
-      // 多半是 bridge.json 过期了（官方在重启），重读即可
-      if (st !== "restarting" && st !== "switching") setSt("disconnected");
-      later(st === "switching" || st === "restarting" ? 1000 : 2000);
-      return;
-    } finally { opening = null; }
-    sock = ws;
-    ws.onmessage = (e) => {
-      let m: any;
-      try { m = JSON.parse(String(e.data)); } catch { return; }
-      if (m.t === "event") { const p = parsePayload(m.payload); emitS(m.name, p); return; }
-      if (m.t === "reply") {
-        const p = sPending.get(m.id);
-        if (!p) return;
-        sPending.delete(m.id);
-        clearTimeout(p.timer);
-        if (m.ok) { p.ok(m.value); return; }
-        const msg = String(m.value);
-        if (WINDOW_CLOSED.test(msg) && st === "ready") { setSt("window_closed", msg); startProbe(3000); }
-        if (WINDOW_ONLY.test(msg)) {
-          officialEdit.pending = true;
-          void tauriInvoke("kernel_ctl", { action: "window" }).catch(() => undefined);
-          p.fail(new Error("这一项只能在 C2 Cloud 的窗口里操作，已把它叫出来"));
-          return;
-        }
-        p.fail(new Error(WINDOW_CLOSED.test(msg) ? "C2 的窗口被关了，命令发不出去" : msg));
-      }
-    };
-    ws.onclose = () => {
-      if (sock !== ws) return;
-      sock = null;
-      clearInterval(probeTimer); probeTimer = 0;
-      for (const [n, p] of sPending) { clearTimeout(p.timer); p.fail(new Error("与 C2 的连接断开了")); sPending.delete(n); }
-      if (st !== "restarting" && st !== "switching") setSt("disconnected");
-      later(st === "switching" || st === "restarting" ? 1000 : 2000);
-    };
-    launchTried = false;
-    launchErr = "";
-    sInfoV = { version: String(hello.version || k.version || ""), tested: true, windowOnly: !!hello.scope };
-    sInfo.forEach((f) => f(sInfoV!));
-    for (const x of hello.state ?? []) emitS(x.name, parsePayload(x.payload));
-    void probe();
-    startProbe(1500);
-  }
-
-  const subTauri = tauriEvents(emitS);
-
-  return {
-    start() { if (started) return; started = true; void connect(); },
-    /** 重新请求配对：正等着的那次作废，断线重连会再问；被拒了的从这里重新开始 */
-    pair() { if (opening) opening.abort(); else void connect(); },
-    invoke<T = unknown>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 60000): Promise<T> {
-      // 打开链接不必经官方窗口，壳自己开
-      if (cmd === "open_url") return tauriInvoke<T>("plugin:opener|open_url", { url: args.url });
-      if (cmd === "__prefs") return send<Record<string, string>>(cmd, args, timeoutMs).then((v) => {
-        shellPrefs = JSON.parse(v["c2ly-prefs"] || "{}");
-        return v as T;
-      });
-      return send<T>(cmd, args, timeoutMs);
-    },
-    on(name: string, h: Handler) {
-      if (!sHandlers.has(name)) sHandlers.set(name, new Set());
-      sHandlers.get(name)!.add(h);
-      subTauri(name);
-      return () => { sHandlers.get(name)?.delete(h); };
-    },
-    onConn(f: ConnListener) { sConn.add(f); f(st); return () => { sConn.delete(f); }; },
-    onInfo(f: (i: C2Info) => void) { sInfo.add(f); if (sInfoV) f(sInfoV); return () => { sInfo.delete(f); }; },
-    state: () => st,
-  };
-}
-
-const shellTransport = createShellTransport();
-
-/** 壳里：打开 / 叫出官方窗口 / 重启官方内核 / 重新请求配对。叫出窗口优先走 bridge 的 show_window（不影响 Dock 以外的状态）。 */
-export async function kernelCtl(action: "open" | "window" | "restart" | "pair"): Promise<void> {
-  if (isCoreMode) throw new Error("当前使用内置核心，请到设置管理连接");
-  if (action === "pair") { // 官方窗口关着时它会直接当成拒绝，先叫出来
-    await tauriInvoke("kernel_ctl", { action: "window" });
-    shellTransport.pair();
-    return;
-  }
-  if (action === "window" && shellTransport.state() === "ready") {
-    try { await shellTransport.invoke("show_window", {}, 5000); return; } catch { /* 没合进后台模式的官方没有这个命令，退到再启动一次 */ }
-  }
-  await tauriInvoke("kernel_ctl", { action });
-}
-
 /** 经本地转发服务 /c2 的实现（token 留在服务里）。 */
 export const relayTransport: C2Transport = { start, invoke, on, onConn, onInfo, state: () => state };
 /** 在 C2.app 同源 iframe 内直连 parent.__TAURI__ 的实现。 */
 export const frameTransport: C2Transport = createFrameTransport();
-/** 页面用的通道：壳的主窗口直连 bridge；弹出窗口里经主窗口转办；老 iframe 直连原生；浏览器 pnpm dev 时走转发服务。 */
-export const transport: C2Transport = isPopout ? popoutTransport : isFrame ? frameTransport : isCoreMode ? createCoreTransport() : isShell ? shellTransport : relayTransport;
+/** 页面用的通道：壳的主窗口使用内置核心；弹出窗口里经主窗口转办；老 iframe 直连原生；浏览器 pnpm dev 时走转发服务。 */
+export const transport: C2Transport = isPopout ? popoutTransport : isFrame ? frameTransport : isCoreMode ? createCoreTransport() : relayTransport;
 /** 能不能让 C2 做本机动作（open_url 等）：内嵌或弹出窗口里都行。 */
 export const hostNative = isEmbedded || isPopout;
 /** 发给 C2 后端的 control 消息（chat_send / chat_list / chat_history …）。 */

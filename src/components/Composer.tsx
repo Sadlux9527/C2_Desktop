@@ -88,7 +88,7 @@ const helpFor = (cloud: boolean) => slashFor(cloud).map(([c, d]) => `${c}  ${d}`
   "\n\n! 开头：在项目文件夹里跑命令，输出附在下一条消息里\n@ 文件名：提到项目里的文件\n; 片段名：插入 C2 设置里的片段\n↑↓ 翻历史 · Ctrl+R 搜历史 · Shift+Tab 计划模式 · Esc 停止";
 
 type Opt = { v: string | null; n: string; d: string };
-type Pop = { kind: "slash" | "at" | "snip" | "hist"; start: number; word: string; items: Opt[]; idx: number };
+type Pop = { kind: "slash" | "at" | "snip" | "hist"; start: number; word: string; items: Opt[]; idx: number; navigated?: boolean };
 
 function ctxNote(n: number, compactedFrom: number | null) {
   const k = (x: number) => (x >= 1_000_000 ? (x / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M" : Math.round(x / 1000) + "k");
@@ -181,13 +181,14 @@ export function Composer({ home }: { home?: boolean }) {
   const ups = useUploads(useShallow((st) => scopeUploads(st.list, draftScope)));
   const upState = uploadsState(ups);
   const reading = atts.some((a) => a.status === "reading");
-  const holdFor = useRef<string | null>(null); // 点了发送但文件还没传完、附件还没提取完：好了自动发
+  const holdFor = useRef<{ scope: string; ocr: boolean } | null>(null); // 等上传、附件提取或 OCR 完成再发
   const ocring = atts.some(ocrPending);
-  const holdOcr = useRef(false); // 选了「识别完再发」
   const [held, setHeld] = useState(0); // 选的时候可能刚好识别完了，再看一遍
   // 项目卡片：新对话带上约定和决定，打字时检索固定资料（阶段 3）
   const pc = useProjectCards(s.where, !s.current && !s.rewind, text);
   const projBlocks = pc.cards.map((c) => ({ text: c.raw }));
+  const hasCards = hasAtt || pc.cards.length > 0;
+  const hasContent = !!text.trim() || imgs.length > 0 || hasCards || ups.length > 0;
   const [drop, setDrop] = useState(false);
   const [sending, setSending] = useState(false);
   const [rwSnap, setRwSnap] = useState<{ rec: SnapshotRecord; skipSummary: string } | null>(null);
@@ -216,11 +217,17 @@ export function Composer({ home }: { home?: boolean }) {
   const histBefore = useRef("");
   const caret = useRef<number | [number, number] | null>(null); // 下一次渲染后把光标或选区放到这里
   const popSeq = useRef(0);
+  const popBlur = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const plan = !!s.planBy[s.current || ""];
   const bang = text.startsWith("!") && !imgs.length && !hasAtt && !ups.length;
 
   useEffect(() => { const el = ta.current; if (!el) return; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 260) + "px"; }, [text]);
-  useEffect(() => { histAt.current = -1; ta.current?.focus(); }, [s.current]);
+  useLayoutEffect(() => {
+    setPop(null);
+    histAt.current = -1;
+    return () => { popSeq.current++; clearTimeout(popBlur.current); };
+  }, [draftScope, s.where]);
+  useEffect(() => { ta.current?.focus(); }, [draftScope]);
   useLayoutEffect(() => {
     const el = ta.current;
     if (el && caret.current != null) {
@@ -289,10 +296,11 @@ export function Composer({ home }: { home?: boolean }) {
       el?.focus();
       return;
     }
-    const pos = el ? el.selectionStart : text.length;
-    const end = el ? el.selectionEnd : text.length;
-    const next = text.slice(0, pos) + ins + text.slice(end);
-    put(next, pos + ins.length);
+    if (ins) {
+      const pos = el ? el.selectionStart : text.length;
+      const end = el ? el.selectionEnd : text.length;
+      put(text.slice(0, pos) + ins + text.slice(end), pos + ins.length);
+    }
     el?.focus();
   }, [s.draftInsert?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
   // 内嵌在 C2.app 里时，Tauri 默认原生拖放会拦截 HTML5 onDrop，改为听 tauri://drag-drop + read_attachment
@@ -334,8 +342,12 @@ export function Composer({ home }: { home?: boolean }) {
     if (a.path && curAtts.some((x) => x.path === a.path)) return; // 同一个文件不重复加
     setAttsFor(scope, (arr) => [...arr, a]);
     extract(a, src).then((done) => {
+      if (!useDrafts.getState().buckets[scope]?.atts.some((x) => x.id === a.id)) {
+        dropData(a.id);
+        return;
+      }
       // 读不出来（有密码、损坏、没有文字）：不留一张发不出去的卡片，改成路径
-      if (done.status === "failed" && a.path && useDrafts.getState().buckets[scope]?.atts.some((x) => x.id === a.id)) {
+      if (done.status === "failed" && a.path) {
         dropData(a.id);
         setAttsFor(scope, (arr) => arr.filter((x) => x.id !== a.id));
         addRef(a.path, scope);
@@ -499,7 +511,7 @@ export function Composer({ home }: { home?: boolean }) {
   // ---- 发送 ----
   /** 文件还在传：记下来传完再发；有没传上去的：不发。返回 true 就是这次先不发。 */
   const holdForUploads = () => {
-    if (upState === "busy") { holdFor.current = draftScope; localNote("文件还在上传，传完后会自动发送。"); return true; }
+    if (upState === "busy") { holdFor.current = { scope: draftScope, ocr: false }; localNote("文件还在上传，传完后会自动发送。"); return true; }
     if (upState === "error") { localNote(UP_HELD, "err"); return true; }
     return false;
   };
@@ -511,7 +523,7 @@ export function Composer({ home }: { home?: boolean }) {
   const go = async () => {
     const sentRaw = text;
     const t = sentRaw.trim();
-    if ((!t && !imgs.length && !hasAtt && !ups.length) || sending) return;
+    if (!hasContent || sending) return;
     if (s.conn !== "ready") { localNote("还没连上 C2，这条没有发。连上后再按一次发送。", "warn"); return; }
     setPop(null);
     if (ups.length && holdForUploads()) return;
@@ -680,8 +692,7 @@ export function Composer({ home }: { home?: boolean }) {
     const sentCarried = carried;
     const sentPicked = picked;
     const sentUpIds = ups.map((u) => u.id);
-    if (sentAtts.some((a) => a.status === "reading")) { holdFor.current = draftScope; localNote("附件还在提取，提取完会自动发送。"); return; }
-    holdOcr.current = false;
+    if (sentAtts.some((a) => a.status === "reading")) { holdFor.current = { scope: draftScope, ocr: false }; localNote("附件还在提取，提取完会自动发送。"); return; }
     // 没识别完、也没附图的页，Claude 什么都看不到
     const blind = sentAtts.filter(ocrPending).map((a) => ({ a, ns: ocrTodo(a).filter((n) => !picPlan.pages[a.id]?.includes(n)) })).filter((x) => x.ns.length);
     if (blind.length) {
@@ -691,17 +702,24 @@ export function Composer({ home }: { home?: boolean }) {
         ok: "识别完再发", extra: "现在就发",
       });
       if (v === "cancel") return;
-      if (v === "ok") { holdOcr.current = true; holdFor.current = startDraftScope; setHeld((n) => n + 1); return; }
+      if (v === "ok") {
+        if (draftScopeRef.current === startDraftScope) {
+          holdFor.current = { scope: startDraftScope, ocr: true };
+          setHeld((n) => n + 1);
+        }
+        return;
+      }
     }
     let built = sentAtts.map((a) => ({ a, b: buildBlock(a, picPlan.pages[a.id]) }));
     const empty = built.filter((x) => !x.b.text);
+    const otherContent = !!t || !!(sentCarried.length || sentPicked.length || sentImgs.length || sentUpIds.length || projBlocks.length);
     if (empty.length) {
       const ok = await ask({
-        title: empty.length === sentAtts.length && !sentCarried.length && !t ? "附件里没有可发的文字" : "有附件不会发出去",
-        body: empty.map((x) => `${x.a.name}：${x.b.error}`).join("\n") + (empty.length < sentAtts.length || sentCarried.length || t ? "\n\n其余内容照常发送。" : ""),
+        title: empty.length === sentAtts.length && !otherContent ? "附件里没有可发的文字" : "有附件不会发出去",
+        body: empty.map((x) => `${x.a.name}：${x.b.error}`).join("\n") + (empty.length < sentAtts.length || otherContent ? "\n\n其余内容照常发送。" : ""),
         ok: "照常发送",
       });
-      if (!ok || (empty.length === sentAtts.length && !sentCarried.length && !t)) return;
+      if (!ok || (empty.length === sentAtts.length && !otherContent)) return;
     }
     const compose = () => joinMessage(t, [
       ...projBlocks,
@@ -760,10 +778,11 @@ export function Composer({ home }: { home?: boolean }) {
 
   // 等文件的那次发送：文件都到了就发；有没传上去的就不发，说怎么办（照原版 uploadsSettled）
   useEffect(() => {
-    if (!holdFor.current || upState === "busy" || reading || (holdOcr.current && ocring)) return;
-    const mine = holdFor.current === draftScope;
+    const queued = holdFor.current;
+    if (!queued) return;
+    if (queued.scope !== draftScope) { holdFor.current = null; return; }
+    if (upState === "busy" || reading || (queued.ocr && ocring)) return;
     holdFor.current = null;
-    if (!mine) return;
     if (upState === "error") { localNote(UP_HELD, "err"); return; }
     void go();
   }, [upState, reading, ocring, held, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -778,16 +797,17 @@ export function Composer({ home }: { home?: boolean }) {
       else { histBefore.current = text; openHist(text); }
       return;
     }
+    if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); setPop(null); togglePlan(); return; }
     if (pop) {
       const n = pop.items.length;
       if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n) {
         e.preventDefault();
-        setPop({ ...pop, idx: (pop.idx + (e.key === "ArrowDown" ? 1 : n - 1)) % n }); return;
+        setPop({ ...pop, navigated: true, idx: (pop.idx + (e.key === "ArrowDown" ? 1 : n - 1)) % n }); return;
       }
       if (e.key === "Escape") { e.preventDefault(); if (pop.kind === "hist") put(histBefore.current); setPop(null); return; }
       if (e.key === "Enter" && !e.shiftKey && (pop.items[pop.idx]?.v === null
-        || (pop.kind === "slash" && pop.items.some((it) => it.n.toLowerCase() === pop.word.toLowerCase()))
-        || (pop.kind === "at" && pop.idx === 0 && pop.items.some((it) => it.d === pop.word.slice(1))))) {
+        || (!pop.navigated && ((pop.kind === "slash" && pop.items.some((it) => it.n.toLowerCase() === pop.word.toLowerCase()))
+        || (pop.kind === "at" && pop.items.some((it) => it.d === pop.word.slice(1))))))) {
         // 没有匹配的，或者命令、路径已经打全了：Enter 直接发，不再补一遍
         setPop(null);
       } else if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pick(pop.idx); return; }
@@ -795,7 +815,6 @@ export function Composer({ home }: { home?: boolean }) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); return; }
     if (e.key === "Escape" && bang) { e.preventDefault(); put(text.slice(1), 0); return; }
     if (e.key === "Escape" && s.running) { e.preventDefault(); stop(); return; }
-    if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); togglePlan(); return; }
     if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     // ↑ 在第一行（或空框）往回翻；↓ 在最后一行往前，翻过最新一条回到原来打的字
     if (e.key === "ArrowUp" && !text.slice(0, el.selectionStart).includes("\n") && hist.current.length) {
@@ -853,7 +872,7 @@ export function Composer({ home }: { home?: boolean }) {
           {cloudAcct && <PlaceChip />}
         </div>
       )}
-      <div className={"composer inline" + (home ? " is-home" : "") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasAtt ? " has-imgs" : "") + (!text.trim() && !imgs.length && !hasAtt ? " draft-empty" : "") + (launching ? " launching" : "")}
+      <div className={"composer inline" + (home ? " is-home" : "") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasCards || ups.length ? " has-imgs" : "") + (!hasContent ? " draft-empty" : "") + (launching ? " launching" : "")}
         onDragOver={(e) => { e.preventDefault(); setDrop(true); }} onDragLeave={() => setDrop(false)}
         onDrop={(e) => { e.preventDefault(); setDrop(false); [...e.dataTransfer.files].forEach((f) => addFile(f)); }}>
         <Mascot />
@@ -930,7 +949,7 @@ export function Composer({ home }: { home?: boolean }) {
               : s.where ? `! 这条会作为命令在你的电脑上运行（文件夹 ${base(s.where)}）· Esc 取消` : "先选一个项目文件夹，命令会在那里运行。"}
           </div>
         )}
-        {hasAtt && (() => {
+        {hasCards && (() => {
           const total = joinMessage(text.trim(), [...projBlocks, ...carried.map((c) => ({ text: c.raw })), ...picked.map((p) => ({ text: buildPickBlock(p).raw })), ...atts.map((a) => buildBlock(a, picPlan.pages[a.id]))]).length;
           // 最长的那份最可能是该改的
           const [longest] = cloudConv ? [] : atts.filter((a) => a.path).sort((x, y) => buildBlock(y, picPlan.pages[y.id]).chars - buildBlock(x, picPlan.pages[x.id]).chars);
@@ -942,7 +961,7 @@ export function Composer({ home }: { home?: boolean }) {
           ) : null;
         })()}
         <div className="composer-stage">
-          {(imgs.length > 0 || hasAtt || pc.cards.length > 0 || ups.length > 0) && (
+          {(imgs.length > 0 || hasCards || ups.length > 0) && (
             <div className="thumbs">
               {ups.map((u) => <UploadChip key={u.id} u={u} />)}
               {pc.cards.length > 0 && <SentAttachments list={pc.cards} onRemove={pc.remove} note="项目资料，会随这条消息发出；点 × 去掉" />}
@@ -999,17 +1018,22 @@ export function Composer({ home }: { home?: boolean }) {
                 if (pop?.kind === "hist") openHist(v); else refresh(v, e.target.selectionStart);
               }}
               onKeyDown={onKey}
-              onBlur={() => setTimeout(() => setPop(null), 150)}
+              onFocus={() => clearTimeout(popBlur.current)}
+              onBlur={() => {
+                const blurred = ++popSeq.current;
+                clearTimeout(popBlur.current);
+                popBlur.current = setTimeout(() => { if (blurred === popSeq.current) setPop(null); }, 150);
+              }}
               onPaste={pasteFiles} />
             <div className="inline-actions">
               {s.running && !bang && (
                 <button type="button" className="inline-stop" onClick={stop} title="停止（Esc）" aria-label="停止" />
               )}
-              {(!s.running || bang || !!text.trim() || imgs.length > 0 || hasAtt || ups.length > 0) && (
+              {(!s.running || hasContent) && (
                 <button
                   type="button"
                   className={"inline-send" + (bang ? " run" : "")}
-                  disabled={(!text.trim() && !imgs.length && !hasAtt && !ups.length) || sending || s.conn !== "ready"}
+                  disabled={!hasContent || sending || s.conn !== "ready"}
                   onClick={go}
                   title={bang ? "运行（Enter）" : s.running ? "排队插话（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
                   aria-label="发送"

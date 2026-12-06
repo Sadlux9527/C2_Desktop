@@ -1,7 +1,7 @@
 // 顶部的 C2 状态横条：没连上、窗口被关、正在重启、版本没核对过，各给一句话和能点的按钮。
 import { useEffect, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isCoreMode, isFrame, isShell } from "../bridge";
+import { isCoreMode, isFrame } from "../bridge";
 import { useC2 } from "../store";
 import { CoreBar } from "./CoreConn";
 import { ask } from "./ui";
@@ -11,7 +11,7 @@ export function ConnBar() {
 }
 
 function OfficialBar() {
-  const s = useC2(useShallow((s) => ({ conn: s.conn, detail: s.connDetail, c2: s.c2, job: s.ctlJob, status: s.status,
+  const s = useC2(useShallow((s) => ({ conn: s.conn, detail: s.connDetail, c2: s.c2, job: s.ctlJob,
     running: s.sessions.filter((c) => c.running).length })));
   const st = useC2.getState();
   const busy = !!s.job && s.job.ok === undefined;
@@ -23,15 +23,6 @@ function OfficialBar() {
     const t = setTimeout(() => setStuck(true), 8000);
     return () => clearTimeout(t);
   }, [s.conn]);
-
-  // 壳里：连上了官方但它一直不在线（第一次用要在它的窗口里同意隐私条款、登录），给个叫出窗口的按钮
-  const [offline, setOffline] = useState(false);
-  useEffect(() => {
-    setOffline(false);
-    if (!isShell || s.conn !== "ready" || s.status === "online") return;
-    const t = setTimeout(() => setOffline(true), 6000);
-    return () => clearTimeout(t);
-  }, [s.conn, s.status]);
 
   const restart = async () => {
     const warn = s.running ? `有 ${s.running} 个对话还在运行，重启会把它们打断。\n` : "";
@@ -45,10 +36,6 @@ function OfficialBar() {
   let actions: ReactNode = null;
   switch (s.conn) {
     case "ready":
-      if (offline) {
-        text = `C2 Cloud 已连上但没有在线（${s.status || "状态未知"}）。第一次用要在它自己的窗口里同意隐私条款并登录。`;
-        actions = btn("打开 C2 Cloud 窗口", () => st.c2Action("window"), "叫出官方窗口；关掉它后会回到后台", true);
-      }
       break;
     case "connecting":
       text = "正在连接 C2…"; break;

@@ -21,6 +21,7 @@ function useReview() {
   const [draftKey, setDraftKey] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
 
   const commentList = useMemo(() => Object.values(comments).filter((c) => c.text.trim()), [comments]);
 
@@ -42,20 +43,23 @@ function useReview() {
     setDraftText("");
   };
 
-  const sendAllComments = async () => {
-    if (!commentList.length || sending) return;
+  const sendComments = async (all: DiffComment[]) => {
+    if (!all.length || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     const body = "请按以下文件行审查意见修改：\n\n" +
-      commentList.map((c) => `- \`${c.file}:${c.line}\` — ${c.text}`).join("\n");
+      all.map((c) => `- \`${c.file}:${c.line}\` — ${c.text}`).join("\n");
     try {
       await send(body, []);
       setComments({});
       setDraftKey(null);
       setDraftText("");
     } catch { /* store 已提示 */ } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
+  const sendAllComments = () => sendComments(commentList);
 
   const diff = (id: string, file: string, ops: DiffOp[]) => {
     const rows = buildDiffRows(ops);
@@ -93,15 +97,13 @@ function useReview() {
                       else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                         e.preventDefault();
                         const nextVal = draftText.trim();
-                        const merged = nextVal
-                          ? { ...comments, [cKey]: { key: cKey, file, line: lineNo, text: nextVal } }
-                          : comments;
+                        const merged = { ...comments };
+                        if (nextVal) merged[cKey] = { key: cKey, file, line: lineNo, text: nextVal };
+                        else delete merged[cKey];
                         const all = Object.values(merged).filter((c) => c.text.trim());
                         if (!all.length) return;
                         setComments(merged); setDraftKey(null); setDraftText("");
-                        setSending(true);
-                        send("请按以下文件行审查意见修改：\n\n" + all.map((c) => `- \`${c.file}:${c.line}\` — ${c.text}`).join("\n"), [])
-                          .then(() => setComments({})).catch(() => {}).finally(() => setSending(false));
+                        void sendComments(all);
                       } else if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
                         commitDraft(cKey, file, lineNo, draftText);
@@ -133,7 +135,7 @@ function useReview() {
     <div className="p-cmt-bar">
       <span>已写 {commentList.length} 条评论</span>
       <span className="grow" />
-      <button type="button" className="p-btn" onClick={() => setComments({})}>清空</button>
+      <button type="button" className="p-btn" onClick={() => { setComments({}); setDraftKey(null); setDraftText(""); }}>清空</button>
       <button type="button" className="p-btn primary" disabled={sending} onClick={sendAllComments}>
         {sending ? "发送中…" : "一并发送给 Claude"}
       </button>

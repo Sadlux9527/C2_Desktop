@@ -1,5 +1,5 @@
 # 在真 Windows 上跑冒烟测试（tests/smoke）：编一个 debug 版，打开冒烟页，把 smoke.json 打到日志里。
-# 最后装上官方 C2 Cloud 试连接，不登录任何账号。只能手动跑。
+# 同时验证内置核心的启动、刷新和双窗口。只能手动跑。
 name: smoke-windows
 
 on:
@@ -90,34 +90,6 @@ jobs:
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           if (-not $done) { throw "冒烟测试没跑完" }
 
-      # 装官方 C2 Cloud（不登录）：壳要能自己找到它、拉起、连上，重启它之后自动连回来
-      - name: 连官方内核
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          C2DESK_START: tests/smoke/link.html#restart
-        run: |
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          gh release download -R c2lycloud/c2-cloud -p C2-Cloud-setup.exe -O c2setup.exe
-          Start-Process -Wait -FilePath .\c2setup.exe -ArgumentList "/S"
-          reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall" /s /f "C2 Cloud" 2>$null | Select-String "DisplayIcon|DisplayVersion|InstallLocation"
-          Get-Process | Where-Object { $_.ProcessName -match "c2" } | Format-Table Id, ProcessName, Path -AutoSize
-          $p = Start-Process -FilePath src-tauri\target\debug\urd-desktop.exe -PassThru
-          Start-Sleep 70
-          $f = "$env:APPDATA\C2Refresh\test\link.json"
-          if (Test-Path $f) { Get-Content $f -Raw -Encoding utf8 | Tee-Object link.json }
-          Get-Process | Where-Object { $_.ProcessName -match "c2" } | Format-Table Id, ProcessName, Path -AutoSize
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD\link.png")
-          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          $ready = if (Test-Path link.json) { ([regex]::Matches((Get-Content link.json -Raw), '"conn": "ready"')).Count } else { 0 }
-          "连上 $ready 次"
-          if ($ready -lt 2) { throw "没有连上，或重启后没连回来" }
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -126,8 +98,6 @@ jobs:
             smoke.json
             screen.png
             main.png
-            link.json
-            link.png
           if-no-files-found: ignore
 
   core-embed:

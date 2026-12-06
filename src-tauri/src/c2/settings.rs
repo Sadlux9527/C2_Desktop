@@ -22,10 +22,12 @@ pub fn path(identifier: &str) -> PathBuf {
 /// `http://名字:密码@主机:端口` → 不带密码的地址 + 密码。写法和核心的 through_proxy 一致：最后一个 @ 前是账号，第一个 : 后是密码。
 pub fn split_proxy(proxy: &str) -> (String, Option<Zeroizing<String>>) {
     let proxy = proxy.trim();
-    let (scheme, rest) = match proxy.strip_prefix("http://") {
-        Some(rest) => ("http://", rest),
-        None => ("", proxy),
-    };
+    let (scheme, rest) = proxy.split_once("://")
+        .filter(|(prefix, _)| {
+            prefix.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && prefix.bytes().all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+        })
+        .map_or(("", proxy), |(prefix, rest)| (&proxy[..prefix.len() + 3], rest));
     match rest.rsplit_once('@') {
         Some((auth, host)) => match auth.split_once(':') {
             Some((user, pass)) => (
@@ -100,15 +102,18 @@ pub fn clean(prefs: &mut Map<String, Value>) {
 }
 
 /// 没有文件是空设置；文件坏了挪到一边留着，不悄悄盖掉。
-pub fn load(path: &Path) -> Value {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return json!({});
+pub fn load(path: &Path) -> Result<Value, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(e) => return Err(format!("设置没能读取：{e}")),
     };
-    match serde_json::from_str::<Value>(&text) {
-        Ok(v) if v.is_object() => v,
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) if v.is_object() => Ok(v),
         _ => {
-            let _ = std::fs::rename(path, path.with_extension("broken.json"));
-            json!({})
+            std::fs::rename(path, path.with_extension("broken.json"))
+                .map_err(|e| format!("损坏的设置没能移走：{e}"))?;
+            Ok(json!({}))
         }
     }
 }
@@ -140,6 +145,10 @@ mod tests {
     #[test]
     fn proxy_password_never_reaches_the_file() {
         for (full, plain, pass) in [
+            ("HTTP://u:p@h:1", "HTTP://u@h:1", Some("p")),
+            ("https://u:p@h:1", "https://u@h:1", Some("p")),
+            ("socks5://u:p@h:1", "socks5://u@h:1", Some("p")),
+            ("u:a://b@h:1", "u@h:1", Some("a://b")),
             ("http://u:p:w@h:1", "http://u@h:1", Some("p:w")),
             ("u:a@b@h:1", "u@h:1", Some("a@b")),
             ("http://u@h:1", "http://u@h:1", None),
@@ -156,6 +165,15 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_preferences_are_not_treated_as_an_empty_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("core-prefs.json");
+        std::fs::create_dir(&file).unwrap();
+        // 打不开的设置项须让上层停止保存，避免之后用空对象覆盖它。
+        assert!(load(&file).is_err());
+    }
+
+    #[test]
     fn saved_file_has_no_codes_and_survives_a_reload() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("core-prefs.json");
@@ -168,7 +186,7 @@ mod tests {
         store(&file, &prefs).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("SECRET"), "{text}");
-        let back = load(&file);
+        let back = load(&file).unwrap();
         assert_eq!(back, prefs);
         assert_eq!(back["connections"][0]["url"], "wss://x");
         assert_eq!(back["proxy"], "http://u@h:1");
@@ -178,7 +196,7 @@ mod tests {
             assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         }
         std::fs::write(&file, "{").unwrap();
-        assert_eq!(load(&file), json!({}));
+        assert_eq!(load(&file).unwrap(), json!({}));
         assert!(dir.path().join("core-prefs.broken.json").exists());
     }
 }

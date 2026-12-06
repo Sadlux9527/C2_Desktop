@@ -41,6 +41,8 @@ interface Entry extends TermView {
   host: HTMLDivElement;
   opened: boolean;
   pending: Uint8Array[]; // xterm 还没建好时先到的输出
+  outputTail: string;
+  termPromise: Promise<XTerm> | null;
   killTimer: number;
   spawning: boolean;
   /** 关闭标签时立即置位，防止 pty.open 在途返回后漏出孤儿 shell */
@@ -62,7 +64,12 @@ function sub<F>(m: Map<string, Set<F>>, key: string, fn: F): () => void {
   return () => { s!.delete(fn); if (!s!.size) m.delete(key); };
 }
 /** 订阅某个终端的输出（已解码的文字，含终端控制符）。开发服务器靠它从日志里认端口。 */
-export const onTerminalOutput = (key: string, fn: OutFn) => sub(outSubs, key, fn);
+export const onTerminalOutput = (key: string, fn: OutFn) => {
+  const off = sub(outSubs, key, fn);
+  const entry = entries.get(key);
+  if (entry?.outputTail) { try { fn(entry.outputTail); } catch { /* */ } }
+  return off;
+};
 /** 订阅某个终端的 shell 退出。 */
 export const onTerminalExit = (key: string, fn: ExitFn) => sub(exitSubs, key, fn);
 
@@ -193,10 +200,10 @@ function hookEvents() {
     if (!e) return;
     const bytes = native.b64ToBytes(ev.b64);
     if (e.term) e.term.write(bytes); else e.pending.push(bytes);
-    const fns = outSubs.get(e.key);
-    if (fns?.size) {
-      const text = e.decoder.decode(bytes, { stream: true });
-      if (text) for (const f of [...fns]) { try { f(text); } catch { /* */ } }
+    const text = e.decoder.decode(bytes, { stream: true });
+    if (text) {
+      e.outputTail = (e.outputTail + text).slice(-65536);
+      for (const f of [...(outSubs.get(e.key) ?? [])]) { try { f(text); } catch { /* */ } }
     }
   });
   native.on("pty.exit", (ev) => {
@@ -225,7 +232,7 @@ function makeEntry(folder: string, n: number, key = `t${Date.now().toString(36)}
   host.className = "term-host";
   const e: Entry = {
     key, folder, n, label: "", status: "starting", code: null, error: "", fixed, run, cwd: cwd || folder, env, decoder: new TextDecoder(),
-    id: null, pid: 0, oscTitle: "", term: null, fit: null, host, opened: false, pending: [], killTimer: 0, spawning: false, closed: false, replaying: false,
+    id: null, pid: 0, oscTitle: "", term: null, fit: null, host, opened: false, pending: [], outputTail: "", termPromise: null, killTimer: 0, spawning: false, closed: false, replaying: false,
   };
   e.label = labelOf(e);
   return e;
@@ -275,25 +282,28 @@ export function refreshXtermTheme(term: XTerm) { term.options.theme = theme(); }
 
 async function ensureTerm(e: Entry): Promise<XTerm> {
   if (e.term) return e.term;
-  const { Terminal, FitAddon } = await libs();
-  if (e.term) return e.term;
-  hookTheme();
-  const term = new Terminal(xtermOptions());
-  winCopyPaste(term);
-  const fit = new FitAddon();
-  term.loadAddon(fit);
-  term.onData((text) => { if (e.id != null && e.status === "live" && !e.replaying) void native.call("pty.write", { id: e.id, text }).catch(() => {}); });
-  term.onBinary((bin) => {
-    if (e.id == null || e.status !== "live" || e.replaying) return;
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0) & 0xff);
-    void native.call("pty.write", { id: e.id, b64: native.bytesToB64(bytes) }).catch(() => {});
-  });
-  term.onResize(({ cols, rows }) => { if (e.id != null && e.status === "live") void native.call("pty.resize", { id: e.id, rows, cols }).catch(() => {}); });
-  term.onTitleChange((t) => { e.oscTitle = t; const l = labelOf(e); if (l !== e.label) { e.label = l; changed(); } });
-  e.term = term;
-  e.fit = fit;
-  for (const b of e.pending.splice(0)) term.write(b);
-  return term;
+  if (!e.termPromise) e.termPromise = (async () => {
+    const { Terminal, FitAddon } = await libs();
+    const term = new Terminal(xtermOptions());
+    if (e.closed || !entries.has(e.key)) { term.dispose(); throw new Error("terminal closed"); }
+    hookTheme();
+    winCopyPaste(term);
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.onData((text) => { if (e.id != null && e.status === "live" && !e.replaying) void native.call("pty.write", { id: e.id, text }).catch(() => {}); });
+    term.onBinary((bin) => {
+      if (e.id == null || e.status !== "live" || e.replaying) return;
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0) & 0xff);
+      void native.call("pty.write", { id: e.id, b64: native.bytesToB64(bytes) }).catch(() => {});
+    });
+    term.onResize(({ cols, rows }) => { if (e.id != null && e.status === "live") void native.call("pty.resize", { id: e.id, rows, cols }).catch(() => {}); });
+    term.onTitleChange((t) => { e.oscTitle = t; const l = labelOf(e); if (l !== e.label) { e.label = l; changed(); } });
+    e.term = term;
+    e.fit = fit;
+    for (const b of e.pending.splice(0)) term.write(b);
+    return term;
+  })();
+  return e.termPromise;
 }
 
 async function spawn(e: Entry) {
@@ -302,9 +312,9 @@ async function spawn(e: Entry) {
   e.status = "starting";
   e.error = "";
   changed();
-  const term = await ensureTerm(e);
-  if (e.closed || !entries.has(e.key)) { e.spawning = false; return; }
   try {
+    const term = await ensureTerm(e);
+    if (e.closed || !entries.has(e.key)) return;
     const r = await native.call<{ id: number; pid: number }>("pty.open", {
       cwd: e.cwd || e.folder || undefined, rows: term.rows, cols: term.cols, ...(e.env ? { env: e.env } : {}),
     });
@@ -325,7 +335,7 @@ async function spawn(e: Entry) {
     if (e.closed || !entries.has(e.key)) return;
     e.status = "failed";
     e.error = err instanceof Error ? err.message : String(err);
-    term.write(`\x1b[31m终端没有打开：${e.error}\x1b[0m\r\n`);
+    e.term?.write(`\x1b[31m终端没有打开：${e.error}\x1b[0m\r\n`);
   } finally {
     e.spawning = false;
   }
@@ -432,6 +442,8 @@ export function closeTerminal(key: string) {
   }
   if (e.id != null) byId.delete(e.id);
   e.term?.dispose();
+  e.term = null;
+  e.fit = null;
   e.host.remove();
   entries.delete(key);
   if (active[e.folder] === key) {

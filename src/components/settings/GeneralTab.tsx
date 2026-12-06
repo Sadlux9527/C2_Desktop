@@ -6,7 +6,7 @@ import { useUiPrefs, type ThinkMode, type TurnNavPosition } from "../../ui-prefs
 import { useAttentionPrefs } from "../Mascot";
 import { playCue, saveAttentionPrefs, sendTestNotification, type MascotPos, type SoundLevel } from "../../attention";
 import { Segments, Switch } from "../ui";
-import { CoreMode } from "../CoreMode";
+import { CoreImport } from "../CoreImport";
 import { VscodeExtRow } from "../Cloud";
 import { SettingRow } from "./SettingRow";
 
@@ -168,7 +168,7 @@ export function GeneralTab() {
         </SettingRow>
       )}
 
-      {isShell && <CoreMode />}
+      {isShell && <CoreImport />}
     </div>
   );
 }

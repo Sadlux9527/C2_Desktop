@@ -16,6 +16,10 @@ export function onShellDone(text: string) {
   if (w) { waits.delete(a.id); w(a); }
 }
 
+export function resetCloudShell() {
+  for (const end of waits.values()) end({ error: "已切换账号" });
+}
+
 export function cloudShell(command: string): Promise<ShellAnswer> {
   const id = newId("s");
   return new Promise((resolve) => {

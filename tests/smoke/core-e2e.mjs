@@ -31,12 +31,16 @@ test('激活：同意条款前不连，乱填有提示，码属于另一台服�
   await js(`app.useTestHome(${q(A.url)}, ${q(pin)})`);
   A.refuse = () => `unknown device — this invite is for another server: ${long({ u: B.url, p: pin, c: 'CODE-FOR-B' })}`;
   await js(`app.fill("激活码或加入码", "C2TS-TEST")`); await click('激活并连接');
+  await until('登记后转成设备身份连接', () => B.hellos.length >= 2 && B.hellos.at(-1).invite === undefined && B.live?.readyState === 1);
   await online();
-  assert.deepEqual([A.hellos.map((h) => h.invite), B.hellos.map((h) => h.invite)], [['C2TS-TEST'], ['CODE-FOR-B']]);
+  assert.deepEqual([A.hellos[0]?.invite, B.hellos[0]?.invite], ['C2TS-TEST', 'CODE-FOR-B']);
+  assert.equal(B.hellos[0].takeover, true);
+  assert.equal(B.hellos[0].device_id, B.hellos[1].device_id);
   const c = (await until('记下已登记', async () => (await prefs()).connections[0].joined && await prefs())).connections[0];
   assert.deepEqual([c.url, c.joined], [B.url, true]);
   // 自动重连、断开再连都不再带码
-  B.kick(); await until('重连', () => B.hellos.length === 2 && B.live); await online();
+  const registered = B.hellos.length;
+  B.kick(); await until('重连', () => B.hellos.length > registered && B.live?.readyState === 1); await online();
   await js('await app.conn.disconnect()'); await js('await app.conn.connect()'); await online();
   assert.ok(B.hellos.slice(1).every((h) => !h.invite));
   assert.deepEqual(leaks(home1, ['C2TS-TEST', 'CODE-FOR', 'c2ly1.']), []);
@@ -118,11 +122,18 @@ test('停连原因：逐个触发，停下不再试，中文说清楚，手动�
   await click('重新连接'); await online();
   // 登记没了：要新的激活码；取消后停着，填了新码用原来的身份登记回来
   const id = B.hellos.at(-1).device_id;
-  B.refuse = (h) => (h.invite === 'CODE-AGAIN' ? null : h.invite ? 'unknown device — already used on 2026-11-02, by employee Ann' : 'unknown device — an invite is required to register'); B.kick();
+  let registeredAgain = false;
+  B.refuse = (h) => {
+    if (h.invite === 'CODE-AGAIN') { registeredAgain = true; return null; }
+    if (h.invite) return 'unknown device — already used on 2026-11-02, by employee Ann';
+    return registeredAgain ? null : 'unknown device — an invite is required to register';
+  };
+  B.kick();
   await dialog(/登记已失效/);
   await js(`app.fill("激活码或加入码", ${q(long({ u: B.url, p: pin, c: 'CODE-OLD' }))})`); await click('激活并连接');
   await dialog(/2026-11-02 已经被 ID「Ann」用过/);
   await js(`app.fill("激活码或加入码", ${q(long({ u: B.url, p: pin, c: 'CODE-AGAIN' }))})`); await click('激活并连接');
+  await until('重新登记后用原设备身份连接', () => registeredAgain && !B.hellos.at(-1)?.invite && B.live?.readyState === 1);
   await online();
   assert.equal(B.hellos.at(-1).device_id, id);
   B.refuse = () => null;
@@ -165,7 +176,7 @@ test('账号：加错了切回原来的；加成功后来回切换，各用各�
   A.refuse = () => null;
   await js('app.conn.askKey("add")'); await dialog(/添加账号/);
   await js(`app.fill("激活码或加入码", ${q(long({ u: A.url, p: pin, c: 'CODE-TWO' }))})`); await click('添加并连接');
-  await until('连到 A', () => A.hellos.at(-1)?.invite === 'CODE-TWO' && A.live); await online();
+  await until('新账号用登记的设备身份连到 A', () => A.hellos.at(-2)?.invite === 'CODE-TWO' && !A.hellos.at(-1)?.invite && A.live?.readyState === 1); await online();
   const two = (await prefs()).active, second = A.hellos.at(-1).device_id;
   assert.notEqual(second, first);
   for (let i = 0; i < 2; i++) {

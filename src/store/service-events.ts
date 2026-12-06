@@ -1,8 +1,8 @@
 import { isConvEvent, onConvAnswer } from "../cloud/convs";
-import { isFileEvent, onFileAnswer } from "../cloud/files";
-import { isUndoEvent, onUndoAnswer } from "../cloud/panel";
-import { isShellEvent, onShellDone } from "../cloud/shell";
-import { isTermEvent, onTermEvent } from "../cloud/term";
+import { cancelAccountWork, isFileEvent, onFileAnswer } from "../cloud/files";
+import { isUndoEvent, onUndoAnswer, resetCloudUndo } from "../cloud/panel";
+import { isShellEvent, onShellDone, resetCloudShell } from "../cloud/shell";
+import { isTermEvent, onTermEvent, resetCloudTerms } from "../cloud/term";
 import { resetCloudSet } from "../cloud/settings";
 import { isBilling, onBilling, resetBilling } from "../cloud/billing";
 import { resetHandoff } from "../cloud/handoff";
@@ -11,6 +11,7 @@ import { isBackup, onBackup, resetBackup } from "../cloud/backup";
 import { isLocalBackup, onLocalBackup, resetLocalBackup } from "../core/local-backup";
 import { resetNet } from "../cloud/net";
 import { isResetEvent, onResetEvent, resetResets } from "../cloud/resets";
+import { resetUploads } from "../cloud/upload";
 import { onAccepted } from "../cloud/send";
 import type { C2State } from "./types";
 
@@ -40,6 +41,11 @@ export function consumeServiceReply(kind: string, text: unknown): boolean {
 }
 
 export function resetAccountServices() {
+  cancelAccountWork();
+  resetUploads();
+  resetCloudUndo();
+  resetCloudShell();
+  resetCloudTerms();
   resetCloudSet();
   resetBilling();
   resetHandoff();

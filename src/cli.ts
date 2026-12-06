@@ -90,7 +90,7 @@ export async function expandCustom(text: string, root: string): Promise<string |
   const args = (m[2] || "").trim();
   if (it.kind === "skill") return `请使用「${it.name}」技能。` + (args ? "\n\n" + args : "");
   const pos = args.split(/\s+/).filter(Boolean);
-  let body = it.body.replace(/\$ARGUMENTS/g, args).replace(/\$([1-9])/g, (_, k) => pos[+k - 1] || "");
+  let body = it.body.replace(/\$ARGUMENTS|\$([1-9])/g, (_, k) => k ? pos[+k - 1] || "" : args);
   if (args && !/\$ARGUMENTS|\$[1-9]/.test(it.body)) body += "\n\n" + args;
   return body.trim();
 }

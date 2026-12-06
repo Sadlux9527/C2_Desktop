@@ -254,3 +254,9 @@ test("点回答里的文件：项目里的在右侧打开，项目外的用默�
   await userEvent.click(page.getByText("用默认程序打开"));
   await expect.poll(() => opened).toEqual(["/tmp/外面.pdf", "/work/报告.pdf"]);
 });
+
+test("Markdown 文件里的未闭合强调符号按原文显示", async () => {
+  put("/work/符号.md", "已完成 *后续说明");
+  await open("符号.md");
+  await expect.element(page.getByText("已完成 *后续说明", { exact: true })).toBeVisible();
+});

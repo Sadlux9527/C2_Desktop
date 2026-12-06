@@ -7,6 +7,7 @@ use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, Master
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, WebviewWindow};
 
@@ -16,7 +17,7 @@ struct Pty {
     cwd: String,
     /// Windows 上 shell 退出后就拿走（见 wait_exit）
     master: Option<Box<dyn MasterPty + Send>>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    writer: Option<Sender<Vec<u8>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     /// 事件发给哪个窗口；attach 时换成新的
     owner: Arc<Mutex<String>>,
@@ -26,10 +27,37 @@ struct Pty {
 
 static PTYS: Mutex<Option<HashMap<u32, Pty>>> = Mutex::new(None);
 static NEXT: Mutex<u32> = Mutex::new(0);
+const EXITED_PTY_LIMIT: usize = 32;
+
+fn writer_queue(writer: Box<dyn Write + Send>) -> Sender<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut writer = writer;
+        for data in receiver {
+            if writer
+                .write_all(&data)
+                .and_then(|()| writer.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    sender
+}
 
 fn with<T>(f: impl FnOnce(&mut HashMap<u32, Pty>) -> T) -> T {
     let mut g = PTYS.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(HashMap::new))
+}
+
+fn retain_recent_exited<T>(m: &mut HashMap<u32, T>, is_exited: impl Fn(&T) -> bool, limit: usize) {
+    let mut exited: Vec<u32> = m.iter().filter_map(|(id, p)| is_exited(p).then_some(*id)).collect();
+    exited.sort_unstable();
+    let excess = exited.len().saturating_sub(limit);
+    for id in exited.into_iter().take(excess) {
+        m.remove(&id);
+    }
 }
 
 fn default_argv() -> Vec<String> {
@@ -82,10 +110,10 @@ fn open(app: &AppHandle, w: &WebviewWindow, a: &Value) -> R {
     let owner = Arc::new(Mutex::new(w.label().to_string()));
     let ring = Arc::new(Mutex::new(VecDeque::with_capacity(PTY_RING)));
     let exit = Arc::new(Mutex::new(None));
-    let writer = Arc::new(Mutex::new(writer));
+    let writer = writer_queue(writer);
     with(|m| m.insert(id, Pty {
         pid, argv0: argv[0].clone(), cwd: shown(&cwd), master: Some(pair.master),
-        writer: writer.clone(), killer, owner: owner.clone(), ring: ring.clone(), exit: exit.clone(),
+        writer: Some(writer.clone()), killer, owner: owner.clone(), ring: ring.clone(), exit: exit.clone(),
     }));
 
     let app = app.clone();
@@ -104,9 +132,7 @@ fn open(app: &AppHandle, w: &WebviewWindow, a: &Value) -> R {
                         if let Some(i) = out.windows(4).position(|x| x == b"\x1b[6n") {
                             ask = false;
                             out.drain(i..i + 4);
-                            let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
-                            let _ = w.write_all(b"\x1b[1;1R");
-                            let _ = w.flush();
+                            let _ = writer.send(b"\x1b[1;1R".to_vec());
                         }
                     }
                     if out.is_empty() {
@@ -124,7 +150,20 @@ fn open(app: &AppHandle, w: &WebviewWindow, a: &Value) -> R {
             }
         }
         let code = wait();
-        *exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(code);
+        drop(writer);
+        let (master, writer) = with(|m| {
+            if let Some(pty) = m.get_mut(&id) {
+                *pty.exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(code);
+                let master = pty.master.take();
+                let writer = pty.writer.take();
+                retain_recent_exited(m, |p| exited(p).0, EXITED_PTY_LIMIT);
+                (master, writer)
+            } else {
+                (None, None)
+            }
+        });
+        drop(master);
+        drop(writer);
         let to = owner.lock().unwrap_or_else(|e| e.into_inner()).clone();
         emit_to(&app, &to, json!({ "type": "pty.exit", "id": id, "code": code }));
     });
@@ -192,13 +231,12 @@ pub fn handle(app: &AppHandle, w: &WebviewWindow, op: &str, a: &Value) -> R {
                 }
                 let data = super::payload(a)?;
                 let n = data.len();
-                // 对方不读时写会卡住，放到别的线程
-                let wr = p.writer.clone();
-                std::thread::spawn(move || {
-                    let mut w = wr.lock().unwrap_or_else(|e| e.into_inner());
-                    let _ = w.write_all(&data);
-                    let _ = w.flush();
-                });
+                // 对方不读时 worker 会卡住；后续输入留在该 PTY 的 FIFO 队列里。
+                p.writer
+                    .as_ref()
+                    .ok_or("pty 写入通道已关闭")?
+                    .send(data)
+                    .map_err(|_| "pty 写入线程已结束")?;
                 Ok(json!({ "written": n }))
             }
             "pty.resize" => Ok(json!({ "ok": !ex && p.master.as_ref().is_some_and(|x| x.resize(size(a)).is_ok()) })),
@@ -221,4 +259,88 @@ pub fn kill_all() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    struct RecordingWriter {
+        seen: Arc<Mutex<Vec<(std::thread::ThreadId, Vec<u8>)>>>,
+        started: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+        recorded: mpsc::Sender<()>,
+        first: bool,
+    }
+
+    impl Write for RecordingWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.first {
+                self.first = false;
+                let _ = self.started.send(());
+                let _ = self.release.recv();
+            }
+            self.seen
+                .lock()
+                .unwrap()
+                .push((std::thread::current().id(), bytes.to_vec()));
+            let _ = self.recorded.send(());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn queued_writes_preserve_order_on_one_worker_even_while_writer_is_blocked() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (recorded_tx, recorded_rx) = mpsc::channel();
+        let queue = writer_queue(Box::new(RecordingWriter {
+            seen: seen.clone(),
+            started: started_tx,
+            release: release_rx,
+            recorded: recorded_tx,
+            first: true,
+        }));
+        queue.send(b"first".to_vec()).unwrap();
+        started_rx.recv().unwrap();
+        queue.send(b"second".to_vec()).unwrap();
+        queue.send(b"third".to_vec()).unwrap();
+        release_tx.send(()).unwrap();
+        for _ in 0..3 {
+            recorded_rx.recv().unwrap();
+        }
+        drop(queue);
+
+        let records = seen.lock().unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(|(_, bytes)| bytes.clone())
+                .collect::<Vec<_>>(),
+            vec![b"first".to_vec(), b"second".to_vec(), b"third".to_vec()]
+        );
+        assert!(records.iter().all(|(thread, _)| *thread == records[0].0));
+    }
+
+    #[test]
+    fn retention_keeps_only_recent_exited_sessions_and_allows_recent_attach() {
+        let mut sessions: HashMap<u32, bool> = (1..=EXITED_PTY_LIMIT as u32 + 3)
+            .map(|id| (id, true))
+            .collect();
+        sessions.insert(999, false);
+        retain_recent_exited(&mut sessions, |exited| *exited, EXITED_PTY_LIMIT);
+
+        assert_eq!(sessions.len(), EXITED_PTY_LIMIT + 1);
+        assert!(!sessions.contains_key(&1));
+        assert!(!sessions.contains_key(&2));
+        assert!(!sessions.contains_key(&3));
+        assert!(sessions.contains_key(&(EXITED_PTY_LIMIT as u32 + 3)));
+        assert!(sessions.contains_key(&999));
+    }
 }

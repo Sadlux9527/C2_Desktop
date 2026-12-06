@@ -1,5 +1,5 @@
 // Word 显示排好版的正文，PPT 显示每页的文字、备注和图片。都不还原原来的版式。
-import { useEffect, useMemo } from "react";
+import { useEffect, useState } from "react";
 import DOMPurify from "dompurify";
 import { loadOffice } from "../../attach/extract";
 import { IMAGE_MIME } from "../../attach/image";
@@ -29,15 +29,16 @@ export function PptxView({ path, rel, size, rev }: ViewProps) {
 }
 
 function Slides({ deck }: { deck: Deck }) {
-  const urls = useMemo(() => {
+  const [urls, setUrls] = useState<Map<string, string>>(() => new Map());
+  useEffect(() => {
     const out = new Map<string, string>();
     for (const i of deck.slides.flatMap((s) => s.images)) {
       const bytes = deck.files.get(i.path), type = IMAGE_MIME[i.ext];
       if (bytes && type && !out.has(i.path)) out.set(i.path, URL.createObjectURL(new Blob([bytes as BlobPart], { type })));
     }
-    return out;
+    setUrls(out);
+    return () => { for (const url of out.values()) URL.revokeObjectURL(url); };
   }, [deck]);
-  useEffect(() => () => { for (const u of urls.values()) URL.revokeObjectURL(u); }, [urls]);
   if (!deck.slides.length) return <div className="p-empty">演示文稿里没有幻灯片。</div>;
   return (
     <div className="fv-scroll fv-deck" tabIndex={0}>
@@ -46,7 +47,7 @@ function Slides({ deck }: { deck: Deck }) {
         return (
           <section key={s.n} className="fv-slide" aria-label={`第 ${s.n} 页`}>
             <div className="fv-slide-n">第 {s.n} 页{s.hidden ? "（隐藏）" : ""}</div>
-            {s.md ? <div className="prose" dangerouslySetInnerHTML={{ __html: md(s.md, true, { bare: true }) }} /> : !s.images.length && <div className="p-muted">这一页没有文字。</div>}
+            {s.md ? <div className="prose" dangerouslySetInnerHTML={{ __html: md(s.md, false, { bare: true }) }} /> : !s.images.length && <div className="p-muted">这一页没有文字。</div>}
             {s.images.map((i) => urls.has(i.path) && <img key={i.path} src={urls.get(i.path)} alt="" loading="lazy" />)}
             {lost > 0 && <div className="p-muted">还有 {lost} 张图这里显示不了。</div>}
             {s.notes && <div className="fv-notes"><b>备注</b>{s.notes}</div>}

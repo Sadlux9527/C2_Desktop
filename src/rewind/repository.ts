@@ -1,4 +1,5 @@
 import * as native from "../native";
+import { collectGitCandidates, needsFullCandidateScan, requireCompleteGitCandidates } from "./git-candidates";
 import type { SkippedLargeFile, ProtectedConflict, RestoreJournal, SnapshotMetaFile } from "./types";
 
 // 每个项目串行执行快照与恢复，避免并发修改同一个 c2-index
@@ -157,7 +158,7 @@ function escapeGitExclude(rel: string): string {
 
 /**
  * 找出工作区里超过 maxFileBytes 且未被 .gitignore 忽略的普通文件。
- * 首次建索引时全目录快扫一次；已有索引时先用 git status 找变动路径 + 上次大文件清单逐个 stat，避免拖慢增量拍摄。
+ * 首次建索引时全目录快扫一次；已有索引时用 diff-files / ls-files 找候选 + 上次大文件清单逐个 stat。
  */
 async function findLargeNonIgnored(
   workTree: string,
@@ -174,21 +175,22 @@ async function findLargeNonIgnored(
     return list.filter((x) => !ignoredSet.has(x.path));
   }
 
-  // 增量：只检查本次 git status 报告改动/新增的路径 + 上次已知的大文件路径
-  const stRes = await native.runGit(["status", "--porcelain", "-z", "-uall"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 });
-  const candidates = new Set<string>(prevLarge);
-  if (stRes.code === 0 && stRes.stdout) {
-    const tokens = stRes.stdout.split("\0");
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      if (!tok || tok.length < 4) continue;
-      const xy = tok.slice(0, 2);
-      const p = tok.slice(3);
-      if (p) candidates.add(p);
-      if (xy.includes("R") || xy.includes("C")) i++; // 跳过 rename 原路径
-    }
+  // 增量：比较索引与工作区，并枚举未跟踪文件；不让 unborn HEAD 把所有索引项变成候选
+  const [diffRes, otherRes] = await Promise.all([
+    native.runGit(["diff-files", "--name-only", "-z"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
+    native.runGit(["ls-files", "--others", "--exclude-standard", "-z"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
+  ]);
+  if (diffRes.code !== 0 || otherRes.code !== 0) {
+    requireCompleteGitCandidates(diffRes.code !== 0 ? diffRes : otherRes, "读取增量大文件候选失败");
   }
-  const toCheck = [...candidates].filter((rel) => rel && !ignoredSet.has(rel) && !rel.startsWith(".git/"));
+  if (needsFullCandidateScan(diffRes, otherRes)) {
+    const { files } = await native.call<{ files: SkippedLargeFile[] }>("fs.large", { path: workTree, minBytes: maxFileBytes });
+    return files.filter((file) => !ignoredSet.has(file.path));
+  }
+  const diffOutput = diffRes.stdout;
+  const otherOutput = otherRes.stdout;
+  const toCheck = collectGitCandidates(diffOutput, otherOutput, prevLarge)
+    .filter((rel) => rel && !ignoredSet.has(rel) && !rel.startsWith(".git/"));
   const large: SkippedLargeFile[] = [];
   for (let i = 0; i < toCheck.length; i += 32) {
     checkDeadline?.();
@@ -302,6 +304,10 @@ export async function captureWorktree(
       ? native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: workTree, env: { GIT_OPTIONAL_LOCKS: "0" }, maxOutput: 4 * 1024 * 1024 })
       : Promise.resolve(null),
   ]);
+  requireCompleteGitCandidates(ignRes, "读取快照忽略清单失败");
+  if (realIgn && (realIgn.code !== 0 || realIgn.truncated)) {
+    requireCompleteGitCandidates(realIgn, "读取项目忽略清单失败");
+  }
   const snapIgnored = ignRes.code === 0 && ignRes.stdout ? ignRes.stdout.split("\0").filter(Boolean) : [];
   let realLocalOnlyIgnored: string[] = [];
   const ignoredSet = new Set<string>(snapIgnored);
@@ -342,6 +348,7 @@ export async function captureWorktree(
   const tree = treeRes.stdout.trim();
   checkDeadline?.();
   const lsRes = await native.runGit(["ls-files", "-z"], { cwd: workTree, env, maxOutput: 8 * 1024 * 1024 });
+  requireCompleteGitCandidates(lsRes, "读取快照文件清单失败");
   const fileCount = lsRes.code === 0 && lsRes.stdout ? lsRes.stdout.split("\0").filter(Boolean).length : 0;
 
   return {

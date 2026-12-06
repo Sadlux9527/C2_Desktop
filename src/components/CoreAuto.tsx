@@ -55,6 +55,7 @@ const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 
 export function SchedulesTab() {
   const [list, setList] = useState<Schedule[]>(schedules);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const folders = useC2((s) => s.prefs.folders), online = useOnline();
   const save = (fn: (all: Schedule[]) => Schedule[]) => void saveSchedules(fn(schedules())).then(() => setList(schedules()));
   const edit = (id: string, patch: Partial<Schedule>) => save((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)));
@@ -71,15 +72,23 @@ export function SchedulesTab() {
             <input type="time" className="set-input core-num" aria-label="时间" defaultValue={s.at} onChange={(e) => { if (e.target.value) edit(s.id, { at: e.target.value, last: "" }); }} />
             <Segments<Schedule["days"]> small label="哪几天" value={s.days} onChange={(days) => edit(s.id, { days })} options={[{ value: "daily", label: "每天" }, { value: "weekdays", label: "工作日" }]} />
           </div>
-          <textarea className="set-textarea" rows={3} aria-label="要发送的提示" placeholder="要发送的提示，例如：检查昨天的提交，列出风险" defaultValue={s.v}
-            onBlur={(e) => { if (e.target.value !== s.v) edit(s.id, { v: e.target.value }); }} />
+          <textarea className="set-textarea" rows={3} aria-label="要发送的提示" placeholder="要发送的提示，例如：检查昨天的提交，列出风险" value={drafts[s.id] ?? s.v}
+            onChange={(e) => setDrafts((all) => ({ ...all, [s.id]: e.target.value }))}
+            onBlur={(e) => { if (e.target.value !== s.v) { edit(s.id, { v: e.target.value }); setDrafts((all) => { const next = { ...all }; delete next[s.id]; return next; }); } }} />
           <div className="core-task-top">
             <select className="set-sel core-grow" aria-label="文件夹" value={s.folder || ""} onChange={(e) => edit(s.id, { folder: e.target.value })}>
               <option value="">当时选着的文件夹</option>
               {[...new Set([s.folder, ...folders].filter(Boolean) as string[])].map((f) => <option key={f} value={f}>{base(f)}</option>)}
             </select>
             {s.last && <small className="set-d">上次运行：{s.last}</small>}
-            <button type="button" className="p-btn" disabled={!online || !s.v.trim()} onClick={() => { useC2.getState().closeSettings(); const now = schedules().find((x) => x.id === s.id); if (now) void runSchedule(now); }}>立即运行</button>
+            <button type="button" className="p-btn" disabled={!online || !(drafts[s.id] ?? s.v).trim()} onClick={async () => {
+              const prompt = drafts[s.id] ?? s.v;
+              const now = schedules().map((x) => x.id === s.id ? { ...x, v: prompt } : x);
+              if (drafts[s.id] !== undefined) { await saveSchedules(now); setList(now); setDrafts((all) => { const next = { ...all }; delete next[s.id]; return next; }); }
+              useC2.getState().closeSettings();
+              const task = now.find((x) => x.id === s.id);
+              if (task) void runSchedule(task);
+            }}>立即运行</button>
             <button type="button" className="p-btn danger" onClick={async () => { if (!s.v.trim() || await ask({ title: `删除定时任务「${s.n}」？`, ok: "删除", danger: true })) save((all) => all.filter((x) => x.id !== s.id)); }}>删除</button>
           </div>
         </fieldset>

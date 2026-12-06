@@ -1,7 +1,6 @@
 // 更新测试的页面部分，由 update.mjs 打包并启动。
 // 旧版里：自己查到新版 → 点更新，第一次给的是坏包，要被签名核对拦下 → 再点，装好重启。新版里：确认版本、没有再提示。
 // 结果在数据目录的 test/update.json，截图是 test/update-*.png。
-import "./official-mode";
 import "../../src/main";
 import { getVersion } from "@tauri-apps/api/app";
 import * as native from "../../src/native";

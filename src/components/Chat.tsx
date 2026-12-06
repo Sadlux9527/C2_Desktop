@@ -144,9 +144,7 @@ const UserMsg = memo(function UserMsg({
     if (!canRewind || busy || saving || !next) return;
     setSaving(true);
     try {
-      const st = useC2.getState();
-      st.startRewind(session!, item.mark!, next, item.at * 1000);
-      await st.send(next, []);
+      await useC2.getState().send(next, [], session, { session: session!, at: item.mark!, atMs: item.at * 1000 });
       setEditing(false);
     } catch { /* store 已提示 */ } finally {
       setSaving(false);
@@ -275,9 +273,7 @@ const AiMsg = memo(function AiMsg({
       ok: "重跑",
     });
     if (!ok) return;
-    const st = useC2.getState();
-    st.startRewind(session!, turnUser.mark!, turnUser.text, turnUser.at * 1000);
-    await st.send(turnUser.text, []).catch(() => {});
+    await useC2.getState().send(turnUser.text, [], session, { session: session!, at: turnUser.mark!, atMs: turnUser.at * 1000 }).catch(() => {});
   };
 
   const ts = item.turnStats;
@@ -380,28 +376,22 @@ function scheduleRowMeasure(el: HTMLDivElement) {
   if (!rowMeasureRaf) rowMeasureRaf = requestAnimationFrame(flushRowMeasures);
 }
 
-/** 选区碰到的 row-skip 行：从起点那行顺着兄弟走到终点那行 */
-function selectedRows(): Set<HTMLElement> {
-  const out = new Set<HTMLElement>(), sel = getSelection();
-  if (!sel?.rangeCount) return out;
-  const r = sel.getRangeAt(0);
-  const rowOf = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>(".row-skip") ?? null;
-  const a = rowOf(r.startContainer), b = rowOf(r.endContainer);
-  for (let el: Element | null = a; el; el = el.nextElementSibling) {
-    if (el.classList.contains("row-skip")) out.add(el as HTMLElement);
-    if (el === b || !b) break;
-  }
-  if (b) out.add(b);
-  return out;
-}
-
 /** WebKit：选区离开 content-visibility: auto 的行以后，重新打开过的对话里它会把这一行当成屏幕外，整段不画，
  *  明明就在屏幕上，等多久也不回来。摘掉 data-laid-out 一帧再加回，让它重新算一次。 */
-function useRowSkipSelectionFix() {
+function useRowSkipSelectionFix(col: React.RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     let held = new Set<HTMLElement>();
     const onSel = () => {
-      const now = selectedRows();
+      const now = new Set<HTMLElement>();
+      const selection = getSelection(), root = col.current;
+      if (root && selection?.rangeCount && !selection.isCollapsed) {
+        const range = selection.getRangeAt(0);
+        if (range.intersectsNode(root)) {
+          for (const row of root.querySelectorAll<HTMLElement>(".row-skip")) {
+            if (range.intersectsNode(row)) now.add(row);
+          }
+        }
+      }
       for (const el of held) {
         if (now.has(el) || !el.isConnected || el.dataset.laidOut !== "1") continue;
         delete el.dataset.laidOut;
@@ -411,7 +401,7 @@ function useRowSkipSelectionFix() {
     };
     document.addEventListener("selectionchange", onSel);
     return () => document.removeEventListener("selectionchange", onSel);
-  }, []);
+  }, [col]);
 }
 
 /** row-skip：屏幕外已测过真实高度的非用户、非流式行启用 content-visibility: auto，避免长对话卡顿与滚动条跳动。 */
@@ -544,12 +534,12 @@ export function Chat() {
     chatAnchor: s.chatAnchor,
   })));
   const box = useRef<HTMLDivElement>(null);
-  useRowSkipSelectionFix();
   const follow = useRef(true);
   /** DSH chat-anchor：回答首行定位（发新消息后把该轮锚在视口顶部，长提问则贴近回答起点，长回答往下自然展开不被推走） */
   const anchorTurnId = useRef<number | null>(null);
   const anchoredUsers = useRef<Set<number>>(new Set());
   const col = useRef<HTMLDivElement>(null);
+  useRowSkipSelectionFix(col);
   /** .col-clip 的高度下限，比内容高出来的就是底部留白（pad）。平时等于内容高度：换 DOM 的瞬间内容会短暂塌下去，
    *  有下限顶着，浏览器就不会把滚动位置往回夹。直接写样式，和滚动位置同一帧生效。 */
   const pad = useRef(0);
@@ -778,7 +768,7 @@ export function Chat() {
               busy={running}
             />
           ))}
-          {running && <Working />}
+          {running && <Working key={current} />}
           <LocalNote id={current} />
         </div>
         </div>
@@ -1021,7 +1011,7 @@ const TurnNav = memo(function TurnNav({ scroller, onJump }: { scroller: React.Re
   useEffect(() => {
     const rail = railRef.current;
     if (!rail) return;
-    const measure = () => setRailH(rail.getBoundingClientRect().height);
+    const measure = () => setRailH(rail.clientHeight);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(rail);
@@ -1050,15 +1040,16 @@ const TurnNav = memo(function TurnNav({ scroller, onJump }: { scroller: React.Re
     const cs = getComputedStyle(card);
     const bw = parseFloat(cs.borderTopWidth) || 0;
     const pad = parseFloat(cs.paddingTop) || 0;
+    const zoom = r.height / rail.offsetHeight || 1;
     if (right) {
       card.style.left = "auto";
-      card.style.right = `${f.right - r.right - frame.clientLeft - bw - pad}px`;
+      card.style.right = `${(f.right - r.right) / zoom - frame.clientLeft - bw - pad}px`;
     } else {
       card.style.right = "auto";
-      card.style.left = `${r.left - f.left - frame.clientLeft - bw - pad}px`;
+      card.style.left = `${(r.left - f.left) / zoom - frame.clientLeft - bw - pad}px`;
     }
-    card.style.top = `${r.top - f.top - frame.clientTop - bw - pad}px`;
-    list.style.height = `${r.height}px`;
+    card.style.top = `${(r.top - f.top) / zoom - frame.clientTop - bw - pad}px`;
+    list.style.height = `${r.height / zoom}px`;
     list.scrollTop = offsetRef.current;
   }, [open, right, railH]);
 
@@ -1101,7 +1092,8 @@ const TurnNav = memo(function TurnNav({ scroller, onJump }: { scroller: React.Re
     if (!rail || !list || most <= 0) return;
     const r = rail.getBoundingClientRect();
     if (right ? e.clientX < r.left : e.clientX > r.right) return;
-    const share = Math.min(Math.max((e.clientY - r.top - TURN_STEER_INSET) / (r.height - TURN_STEER_INSET * 2), 0), 1);
+    const inset = TURN_STEER_INSET * (r.height / rail.offsetHeight || 1);
+    const share = Math.min(Math.max((e.clientY - r.top - inset) / (r.height - inset * 2), 0), 1);
     list.scrollTop = Math.round(share * most);
   };
 

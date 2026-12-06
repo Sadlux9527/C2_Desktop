@@ -1,6 +1,7 @@
 // .worktreeinclude 支持：new_worktree 成功后，按源项目根目录的 .worktreeinclude（gitignore 语法）
 // 挑出被 git 忽略的匹配文件复制到新 worktree。目标已存在则跳过并列出，绝不覆盖。
 import * as native from "./native";
+import { requireCompleteGitCandidates } from "./rewind/git-candidates";
 
 export interface WorktreeIncludeReport {
   hasInclude: boolean;
@@ -65,7 +66,7 @@ function negPatternToRegExp(pat: string): RegExp | null {
     }
   }
   const prefix = anchored ? "^" : "(?:^|/)";
-  const suffix = dirOnly ? "(?:/.*)?$" : "(?:/.*)?$";
+  const suffix = dirOnly ? "/.*$" : "(?:/.*)?$";
   try { return new RegExp(prefix + re + suffix); } catch { return null; }
 }
 
@@ -118,9 +119,8 @@ export async function applyWorktreeInclude(sourceRoot: string, targetRoot: strin
     ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"],
     { cwd: srcReal, maxOutput: 4 * 1024 * 1024 },
   );
-  if (ignRes.code !== 0) {
-    return EMPTY_REPORT(true, `读取 git 忽略清单失败：${ignRes.stderr.trim() || `exit ${ignRes.code}`}`);
-  }
+  try { requireCompleteGitCandidates(ignRes, "读取 git 忽略清单失败"); }
+  catch (e) { return EMPTY_REPORT(true, e instanceof Error ? e.message : String(e)); }
   const ignoredSet = new Set(parseZeroList(ignRes.stdout));
 
   // 2. 按 .worktreeinclude 拿匹配清单
@@ -128,9 +128,8 @@ export async function applyWorktreeInclude(sourceRoot: string, targetRoot: strin
     ["ls-files", "-z", "--others", "--ignored", "--exclude-from=.worktreeinclude"],
     { cwd: srcReal, maxOutput: 4 * 1024 * 1024 },
   );
-  if (incRes.code !== 0) {
-    return EMPTY_REPORT(true, `解析 .worktreeinclude 失败：${incRes.stderr.trim() || `exit ${incRes.code}`}`);
-  }
+  try { requireCompleteGitCandidates(incRes, "解析 .worktreeinclude 失败"); }
+  catch (e) { return EMPTY_REPORT(true, e instanceof Error ? e.message : String(e)); }
   const incList = parseZeroList(incRes.stdout);
 
   // 3. 只保留同时被 git 忽略的文件，并兜底应用嵌套目录的 ! 排除项

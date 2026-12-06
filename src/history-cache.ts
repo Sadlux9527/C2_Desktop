@@ -14,6 +14,7 @@ const SESSIONS_KEY = "c2-refresh-sessions-v1";
 
 const mem = new Map<string, CachedPage>();
 const inflight = new Map<string, Promise<CachedPage | null>>();
+const pageKey = (session: string, account: string) => account ? JSON.stringify([account, session]) : session;
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openDb(): Promise<IDBDatabase | null> {
@@ -39,43 +40,46 @@ export function warmHistoryDb() {
 }
 
 /** 同步读内存缓存（已打开过或悬停/按下预取过时直接命中，0ms 无白屏闪烁）。 */
-export function peekPage(session: string): CachedPage | null {
-  return mem.get(session) ?? null;
+export function peekPage(session: string, account = ""): CachedPage | null {
+  return mem.get(pageKey(session, account)) ?? null;
 }
 
 /** 先查内存，没有再读盘（并发调用合并成一次读盘）。读不到就是 null，不报错。 */
-export async function readPage(session: string): Promise<CachedPage | null> {
-  const hit = mem.get(session);
+export async function readPage(session: string, account = ""): Promise<CachedPage | null> {
+  const key = pageKey(session, account);
+  const hit = mem.get(key);
   if (hit) return hit;
-  let p = inflight.get(session);
+  let p = inflight.get(key);
   if (!p) {
     p = (async () => {
       const db = await openDb();
       if (!db) return null;
       return new Promise<CachedPage | null>((resolve) => {
         try {
-          const req = db.transaction(STORE, "readonly").objectStore(STORE).get(session);
+          const req = db.transaction(STORE, "readonly").objectStore(STORE).get(key);
           req.onsuccess = () => {
             const v = req.result as CachedPage | undefined;
-            if (v && Array.isArray(v.events)) {
-              mem.set(session, v);
+            if (inflight.get(key) === p && v && Array.isArray(v.events)) {
+              const page = { ...v, session };
+              mem.set(key, page);
               if (mem.size > MAX_SESSIONS) mem.delete(mem.keys().next().value!);
-              resolve(v);
+              resolve(page);
             } else resolve(null);
           };
           req.onerror = () => resolve(null);
         } catch { resolve(null); }
       });
-    })().finally(() => { inflight.delete(session); });
-    inflight.set(session, p);
+    })().finally(() => { if (inflight.get(key) === p) inflight.delete(key); });
+    inflight.set(key, p);
   }
   return p;
 }
 
 /** 侧栏按下（pointerdown）时提前把该会话首页从 IndexedDB 拉进内存，等 click 触发时已 0ms 命中。 */
-export function prefetchPage(session: string) {
-  if (!session || mem.has(session) || inflight.has(session)) return;
-  void readPage(session);
+export function prefetchPage(session: string, account = "") {
+  const key = pageKey(session, account);
+  if (!session || mem.has(key) || inflight.has(key)) return;
+  void readPage(session, account);
 }
 
 /** 会话列表按账号缓存到 localStorage：冷启 / Cmd+R 后立刻画出侧栏与首页热力图，不必空等 0.5–1.3s 远端 chat_list。 */
@@ -100,10 +104,12 @@ export function readSessionsCache<T>(active?: string): T[] | null {
 }
 
 /** 服务器回来的首页存一份。写盘在后台做，失败就算了。 */
-export function savePage(session: string, events: ChatEvent[], more: boolean) {
+export function savePage(session: string, events: ChatEvent[], more: boolean, account = "") {
+  const key = pageKey(session, account);
+  inflight.delete(key);
   const page: CachedPage = { session, events, more, at: Date.now() };
-  mem.delete(session); // 重新放到最后：先丢的是最久没打开的，不是最早放进来的
-  mem.set(session, page);
+  mem.delete(key); // 重新放到最后：先丢的是最久没打开的，不是最早放进来的
+  mem.set(key, page);
   if (mem.size > MAX_SESSIONS) mem.delete(mem.keys().next().value!);
   let size = 0;
   for (const e of events) { size += (e.text?.length || 0) + 40; if (size > MAX_PAGE_CHARS) return; }
@@ -112,7 +118,7 @@ export function savePage(session: string, events: ChatEvent[], more: boolean) {
     try {
       const tx = db.transaction(STORE, "readwrite");
       const st = tx.objectStore(STORE);
-      st.put(page);
+      st.put({ ...page, session: key });
       // 超过上限把最久没打开的删掉
       const keys: string[] = [];
       const cur = st.index("at").openKeyCursor();
@@ -125,9 +131,11 @@ export function savePage(session: string, events: ChatEvent[], more: boolean) {
   });
 }
 
-export function dropPage(session: string) {
-  mem.delete(session);
-  void openDb().then((db) => { try { db?.transaction(STORE, "readwrite").objectStore(STORE).delete(session); } catch { /* */ } });
+export function dropPage(session: string, account = "") {
+  const key = pageKey(session, account);
+  mem.delete(key);
+  inflight.delete(key);
+  void openDb().then((db) => { try { db?.transaction(STORE, "readwrite").objectStore(STORE).delete(key); } catch { /* */ } });
 }
 
 /** 缓存的这一页和服务器回来的是不是同一份：条数、首尾 id 都一样就当一样，不再重画。 */

@@ -47,18 +47,16 @@ const mathBlockExt = {
   name: "mathBlock",
   level: "block" as const,
   start(src: string) {
-    const a = src.indexOf("$$");
-    const b = src.indexOf("\\[");
-    if (a === -1) return b;
-    if (b === -1) return a;
-    return Math.min(a, b);
+    // Marked 传的是 src.slice(1)。段落里的块只从真实换行后开始。
+    const next = /\n(?= {0,3}(?:\$\$|\\\[))/.exec(src);
+    return next ? next.index + 1 : undefined;
   },
   tokenizer(src: string) {
-    const m1 = /^\$\$\s*\n([\s\S]+?)\n\$\$(?:[ \t]*(?:\n|$))/.exec(src);
+    const m1 = /^ {0,3}\$\$[ \t]*\n([\s\S]+?)\n\$\$(?:[ \t]*(?:\n|$))/.exec(src);
     if (m1) return { type: "mathBlock", raw: m1[0], tex: m1[1] };
-    const m2 = /^\$\$([^\n]+?)\$\$(?:[ \t]*(?:\n|$))/.exec(src);
+    const m2 = /^ {0,3}\$\$([^\n]+?)\$\$(?:[ \t]*(?:\n|$))/.exec(src);
     if (m2) return { type: "mathBlock", raw: m2[0], tex: m2[1] };
-    const m3 = /^\\\[([\s\S]+?)\\\](?:[ \t]*(?:\n|$))/.exec(src);
+    const m3 = /^ {0,3}\\\[([\s\S]+?)\\\](?:[ \t]*(?:\n|$))/.exec(src);
     if (m3) return { type: "mathBlock", raw: m3[0], tex: m3[1] };
     return undefined;
   },
@@ -72,7 +70,7 @@ const mathInlineExt = {
   level: "inline" as const,
   start(src: string) {
     const a = src.indexOf("$");
-    const b = src.indexOf("\\(");
+    const b = src.search(/\\[(\[]/);
     if (a === -1) return b;
     if (b === -1) return a;
     return Math.min(a, b);
@@ -85,6 +83,8 @@ const mathInlineExt = {
     if (m1 && !/\s$/.test(m1[1])) return { type: "mathInline", raw: m1[0], tex: m1[1], display: false };
     const m3 = /^\\\(([^\n]+?)\\\)/.exec(src);
     if (m3) return { type: "mathInline", raw: m3[0], tex: m3[1], display: false };
+    const m4 = /^\\\[([^\n]+?)\\\]/.exec(src);
+    if (m4) return { type: "mathInline", raw: m4[0], tex: m4[1], display: false };
     return undefined;
   },
   renderer(tok: { tex?: string }) {

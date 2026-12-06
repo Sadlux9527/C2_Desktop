@@ -34,35 +34,64 @@ export function setOnline(v: boolean) {
   if (back) for (const f of [...backSubs]) { try { f(); } catch { /* */ } }
 }
 export const isOnline = () => online;
-export function whenOnline(ms: number): Promise<boolean> {
-  if (online) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const done = (ok: boolean) => { clearTimeout(timer); waiters.delete(up); resolve(ok); };
-    const up = () => done(true);
-    const timer = setTimeout(() => done(false), ms);
-    waiters.add(up);
-  });
+let accountWork = new AbortController();
+export const accountWorkSignal = () => accountWork.signal;
+export function cancelAccountWork() {
+  const old = accountWork;
+  accountWork = new AbortController();
+  old.abort(new Error("已切换账号"));
 }
 
 /** 一问一答。断线丢的是回答，不是任务：同一问再发一次（服务器每一步都能重复做）。
  *  离线时等重连，不算次数；服务器明确拒绝的（Refused）不重试。 */
-export async function askAgain<T>(msg: any, wait: (ok: (a: T) => void, bad: (e: Error) => void) => () => void, timeout: number): Promise<T> {
-  for (let tries = 0; ; tries++) {
-    let timer: ReturnType<typeof setTimeout> | undefined, off = () => {};
-    try {
-      const answer = new Promise<T>((resolve, reject) => {
-        off = wait(resolve, reject);
-        timer = setTimeout(() => reject(new Error("服务器没有回应")), timeout);
-      });
-      answer.catch(() => {}); // 下面会 await，这里只是不让它变成未处理的拒绝
-      await transport.invoke("control", { msg });
-      return await answer;
-    } catch (e) {
-      if (refused(e)) throw e;
-      if (!online) { if (!(await whenOnline(9 * 60_000))) throw e; tries--; continue; }
-      if (tries >= 7) throw e;
-      await new Promise((r) => setTimeout(r, 3000));
-    } finally { clearTimeout(timer); off(); }
+export async function askAgain<T>(
+  msg: any,
+  wait: (ok: (a: T) => void, bad: (e: Error) => void) => () => void,
+  timeout: number,
+  task?: AbortSignal,
+): Promise<T> {
+  const account = accountWorkSignal();
+  const check = () => { account.throwIfAborted(); task?.throwIfAborted(); };
+  check();
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(account.aborted ? account.reason : task?.reason);
+  });
+  account.addEventListener("abort", abort, { once: true });
+  task?.addEventListener("abort", abort, { once: true });
+  try {
+    for (let tries = 0; ; tries++) {
+      check();
+      let timer: ReturnType<typeof setTimeout> | undefined, off = () => {};
+      try {
+        const answer = new Promise<T>((resolve, reject) => {
+          off = wait(resolve, reject);
+          timer = setTimeout(() => reject(new Error("服务器没有回应")), timeout);
+        });
+        const [, value] = await Promise.race([cancelled, Promise.all([transport.invoke("control", { msg }), answer])]);
+        check();
+        return value;
+      } catch (e) {
+        check();
+        if (refused(e) || (online && tries >= 7)) throw e;
+        clearTimeout(timer);
+        off();
+        const wasOnline = online;
+        const up = () => resolvePause(true);
+        let resolvePause!: (ready: boolean) => void;
+        const pause = new Promise<boolean>((resolve) => {
+          resolvePause = resolve;
+          timer = setTimeout(() => resolve(wasOnline), wasOnline ? 3000 : 9 * 60_000);
+          if (!wasOnline) waiters.add(up);
+        });
+        try { if (!(await Promise.race([cancelled, pause]))) throw e; }
+        finally { waiters.delete(up); }
+        if (!wasOnline) tries--;
+      } finally { clearTimeout(timer); off(); }
+    }
+  } finally {
+    account.removeEventListener("abort", abort);
+    task?.removeEventListener("abort", abort);
   }
 }
 
@@ -77,12 +106,12 @@ export function onFileAnswer(kind: string, text: string) {
   else if (w.kinds.includes(kind) && (!w.match || w.match(a, kind))) w.ok({ kind, ...a });
 }
 
-export function cloudAsk(msg: any, kinds: string[], match?: (a: any, kind: string) => boolean): Promise<any> {
+export function cloudAsk(msg: any, kinds: string[], match?: (a: any, kind: string) => boolean, task?: AbortSignal): Promise<any> {
   return askAgain(msg, (ok, bad) => {
     const w: Wait = { kinds, match, ok, bad };
     waits.set(msg.id, w);
     return () => { if (waits.get(msg.id) === w) waits.delete(msg.id); };
-  }, 30_000);
+  }, 30_000, task);
 }
 
 export interface CloudEntry { name: string; dir: boolean; size?: number }
@@ -94,24 +123,26 @@ export async function cloudList(path: string): Promise<{ entries: CloudEntry[]; 
 export const cloudRemove = (path: string) => cloudAsk({ t: "file_remove", id: newId("r"), path }, ["file_removed"]);
 
 /** 取文件的一块，校验过再给。 */
-export async function cloudPart(id: string, path: string, offset: number) {
-  const a = await cloudAsk({ t: "file_get", id, path, offset }, ["file_data"], (x) => x.offset === offset);
+export async function cloudPart(id: string, path: string, offset: number, task = accountWorkSignal()) {
+  const a = await cloudAsk({ t: "file_get", id, path, offset }, ["file_data"], (x) => x.offset === offset, task);
   const bytes = b64bytes(a.data || "");
   if (await sha256hex(bytes) !== a.sum) throw new Error("有一块数据传坏了，请重新下载");
+  task.throwIfAborted();
   return { bytes, data: a.data as string, size: a.size as number, at: a.at, last: !!a.last };
 }
 
 /** 下载到这台电脑的「下载」文件夹，返回本机路径。 */
 export async function downloadCloud(path: string, onProgress: (got: number, size: number) => void): Promise<string> {
-  const id = newId("d");
+  const id = newId("d"), task = accountWorkSignal();
   await transport.invoke("download_begin", { id, name: path.slice(path.lastIndexOf("/") + 1) });
   try {
     let size: number | null = null, at: unknown = null;
     for (let offset = 0; ;) {
-      const p = await cloudPart(id, path, offset);
+      const p = await cloudPart(id, path, offset, task);
       if (size !== null && (p.size !== size || p.at !== at)) throw new Error("下载时文件变了，请重新下载");
       size = p.size; at = p.at;
       await transport.invoke("download_write", { id, data: p.data });
+      task.throwIfAborted();
       offset += p.bytes.length;
       onProgress(offset, p.size);
       if (p.last) break;

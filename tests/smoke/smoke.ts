@@ -3,7 +3,7 @@
 import * as native from "../../src/native";
 import { useC2 } from "../../src/store";
 import { closeTerminal, initTerminals, mountTerminal, newTerminal, terminalDebug } from "../../src/terminal";
-import { dock, popOut } from "../../src/popout";
+import { askPopoutPreview, dock, popOut } from "../../src/popout";
 import { decode } from "../../src/popout-link";
 import { IS_WIN, joinPath } from "../../src/paths";
 import { createElement } from "react";
@@ -190,14 +190,18 @@ const step = async (name: string, f: () => Promise<unknown>) => {
     native.on("win.message", (ev: any) => { const m = decode(ev.msg); if (m?.t === "ready") ready.push(ev.from); });
     native.on("win.closed", (ev: any) => { closed.push(ev.id); });
     useC2.setState({ current: null, folder: home, panelOpen: true, panelTab: "files", panelFile: null } as never);
-    await popOut("files");
+    await Promise.all([popOut("files"), popOut("files")]);
     const snap = () => JSON.parse(sessionStorage.getItem("c2-refresh-popouts") || "[]") as { id: number; tab: string }[];
     const id = snap().find((p) => p.tab === "files")?.id;
     const gotReady = !!(await until(() => id != null && ready.includes(id), 15000));
+    const onlyOne = snap().filter((p) => p.tab === "files").length === 1;
     await sleep(800);
+    let previewError = "";
+    const previewPending = id == null ? Promise.resolve(null) : askPopoutPreview(id, "smoke-unanswered", {}).catch((e) => { previewError = errStr(e); return null; });
     dock("files");
     const gotClosed = !!(await until(() => id != null && closed.includes(id), 5000));
-    return { id, gotReady, gotClosed };
+    await previewPending;
+    return { id, gotReady, gotClosed, onlyOne, previewRejectedOnClose: /已关闭/.test(previewError) };
   });
 
   await step("snapshot", async () => {

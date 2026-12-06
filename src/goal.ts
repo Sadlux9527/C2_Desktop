@@ -6,17 +6,22 @@
 //      所以有别的对话在跑时不让设目标，同一时间也只保留一个目标。
 import { create } from "zustand";
 import { useC2 } from "./store";
+import { accountWorkSignal } from "./cloud/files";
 import { displayTitle } from "./title";
 
 export const GOAL_MAX = 4000; // 官方文档：条件最多 4000 字
 const KEY = "c2-refresh-goal";
-const NEW = "__new__"; // 新对话还没拿到 id 时先记在这里
 const CLEAR = new Set(["clear", "stop", "off", "reset", "none", "cancel"]);
 
 export interface Goal { session: string; cond: string; since: number }
 
 type G = { goal: Goal | null; set(g: Goal | null): void };
-const load = (): Goal | null => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } };
+const load = (): Goal | null => {
+  try {
+    const g = JSON.parse(localStorage.getItem(KEY) || "null");
+    return g?.session && g.session !== "__new__" ? g : null;
+  } catch { return null; }
+};
 export const useGoal = create<G>((set) => ({
   goal: load(),
   set(g) {
@@ -25,12 +30,11 @@ export const useGoal = create<G>((set) => ({
   },
 }));
 
-// 新对话发 /goal 后，等 store 拿到会话 id 再把目标挂上去；对话被删掉就把目标一起去掉
+// 对话被删掉就把目标一起去掉
 useC2.subscribe((s, prev) => {
   const g = useGoal.getState().goal;
   if (!g) return;
-  if (g.session === NEW && s.current && s.current !== prev.current) useGoal.getState().set({ ...g, session: s.current });
-  else if (g.session !== NEW && s.sessions.length && prev.sessions.some((c) => c.id === g.session) && !s.sessions.some((c) => c.id === g.session))
+  if (s.sessions.length && prev.sessions.some((c) => c.id === g.session) && !s.sessions.some((c) => c.id === g.session))
     useGoal.getState().set(null);
 });
 
@@ -46,13 +50,13 @@ export async function runGoal(arg: string): Promise<boolean> {
   // 记录里的对话不在当前列表里（客户端没开时被删了，或是另一个账号的）就当没有目标，不拿它挡新目标；
   // 记录先留着，设新目标时自然盖掉，切回那个账号 ◎ 条还在
   const saved = useGoal.getState().goal;
-  const g = saved && (saved.session === NEW || saved.session === cur || c2.sessions.some((c) => c.id === saved.session)) ? saved : null;
+  const g = saved && (saved.session === cur || c2.sessions.some((c) => c.id === saved.session)) ? saved : null;
   const cond = arg.trim();
   const titleOf = (id: string) => displayTitle(c2.sessions.find((c) => c.id === id)?.title, "另一个对话");
 
   // /goal clear（及别名）：清本地记录，并让 Claude Code 也清掉
   if (CLEAR.has(cond.toLowerCase())) {
-    if (g && (g.session === cur || g.session === NEW)) useGoal.getState().set(null);
+    if (g && g.session === cur) useGoal.getState().set(null);
     if (!cur) { c2.localNote("这个新对话还没有目标。"); return false; }
     await c2.send("/goal clear", []);
     return true;
@@ -72,12 +76,18 @@ export async function runGoal(arg: string): Promise<boolean> {
     c2.localNote(`对话「${displayTitle(busy.title, busy.id)}」正在运行。账号同一时间只能跑一个对话，等它结束或停掉后再设目标。`, "warn");
     return false;
   }
-  if (g && g.session !== cur && g.session !== NEW) {
+  if (g && g.session !== cur) {
     c2.localNote(`对话「${titleOf(g.session)}」里还有一个目标，同一时间只跑一个。先到那个对话里发 /goal clear，或点输入框上方 ◎ 条里的「清除」。`, "warn");
     return false;
   }
-  await c2.send("/goal " + cond, []);
-  useGoal.getState().set({ session: cur || NEW, cond, since: Date.now() });
+  const account = accountWorkSignal(), since = Date.now();
+  let sent = false, destination: string | undefined;
+  const apply = () => {
+    if (sent && destination && !account.aborted) useGoal.getState().set({ session: destination, cond, since });
+  };
+  await c2.send("/goal " + cond, [], cur, undefined, (session) => { destination = session; apply(); });
+  sent = true;
+  apply();
   return true;
 }
 
@@ -87,9 +97,8 @@ export async function clearGoal() {
   if (!g) return;
   const c2 = useC2.getState();
   const busy = c2.sessions.find((c) => c.running && c.id !== g.session);
-  if (busy && g.session !== NEW) { c2.localNote(`对话「${displayTitle(busy.title, busy.id)}」正在运行，现在发不出 /goal clear（同一时间只能跑一个对话），等它结束再清。`, "warn"); return; }
+  if (busy) { c2.localNote(`对话「${displayTitle(busy.title, busy.id)}」正在运行，现在发不出 /goal clear（同一时间只能跑一个对话），等它结束再清。`, "warn"); return; }
   useGoal.getState().set(null);
-  if (g.session === NEW) return;
   if (g.session === c2.current) await c2.send("/goal clear", []);
   else await c2.sendToSession(g.session, "/goal clear");
 }

@@ -3,7 +3,7 @@ import { isChangeRecord, putActivity, type ActivityRecord } from "../activity";
 import * as native from "../native";
 import { FILE_MANAGER, joinPath } from "../paths";
 import type { C2State, SetC2, GetC2 } from "./types";
-import { folderOf } from "./selectors";
+import { cloudFiles, folderOf } from "./selectors";
 import { type PanelTab, openTabs } from "./panel-tabs";
 import { save, saved } from "./local-cache";
 
@@ -66,6 +66,10 @@ export function createPanelSlice(set: SetC2, get: GetC2, appendActivity: (record
         const hits = await invoke<string[]>("find_file", { root, rel: clean });
         if (Array.isArray(hits) && hits.length === 1) clean = hits[0];
       } catch { /* */ }
+      // 文件页停在云端时看不到本机文件，切回本机
+      const state = get();
+      if (folderOf(state) !== root) return;
+      if (cloudFiles(state)) void state.setLocalPref("filesPlace", "pc");
       get().setPanelTab("files");
       save({ panelOpen: true });
       set({ panelOpen: true, panelFile: clean, panelFileLine: line ?? null });

@@ -477,9 +477,19 @@ export class Timeline {
         // 缓存先画后再收服务器回包：相同前缀直接复用旧 Item 对象与 id，React 跳过重渲染且不闪屏
         if (prevItems.length) {
           const lim = Math.min(prevItems.length, this.items.length);
+          const notes = new Map<number, number>();
           for (let i = 0; i < lim; i++) {
-            if (sameItem(prevItems[i], this.items[i])) this.items[i] = prevItems[i];
-            else break;
+            const item = this.items[i], prev = prevItems[i];
+            if (!sameItem(prev, item)) break;
+            if (item.k === "note") notes.set(item.id, prev.id);
+            this.items[i] = prev;
+          }
+          for (const waiting of this.head.waiting) {
+            if (waiting.note !== undefined) waiting.note = notes.get(waiting.note) ?? waiting.note;
+          }
+          for (const [server, note] of this.mcpOff) {
+            const reused = notes.get(note);
+            if (reused !== undefined) this.mcpOff.set(server, reused);
           }
         }
       } finally {
@@ -492,6 +502,11 @@ export class Timeline {
     sub.batching = true;
     try {
       for (const r of events) sub.apply(r.kind, r.text, r.at, true);
+      // 只补原来那一页的第一条。拼接之后第一条可能已经属于更早的页。
+      const first = this.items.findIndex((it) => it.k === "user");
+      const user = this.items[first];
+      const known = typeof sub.lastMark === "string" || (sub.lastMark === null && !sub.items.some((it) => it.k === "user"));
+      if (user?.k === "user" && user.mark === undefined && known) this.set(first, { ...user, mark: sub.lastMark });
       this.join(sub, running);
     } finally {
       sub.batching = false;
@@ -512,13 +527,6 @@ export class Timeline {
       costUsd: sub.stats.costUsd + this.stats.costUsd,
       context: this.stats.context || sub.stats.context,
     };
-    // 原来这一页的第一条用户消息：现在知道它前面是哪个 mark 了
-    const fu = this.items.findIndex((it) => it.k === "user");
-    const known = typeof sub.lastMark === "string" || (sub.lastMark === null && !sub.items.some((it) => it.k === "user"));
-    if (fu >= 0 && known) {
-      const u = this.items[fu] as Extract<Item, { k: "user" }>;
-      if (u.mark === undefined) this.set(fu, { ...u, mark: sub.lastMark });
-    }
   }
 
   /** 这一轮结束了：后面的内容和更早那一页的结尾无关 */

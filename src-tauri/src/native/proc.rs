@@ -36,12 +36,32 @@ fn names(name: &str, windows: bool) -> Vec<String> {
     WIN_EXT.iter().map(|e| format!("{name}{e}")).chain([name.to_string()]).collect()
 }
 
+fn executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        return std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
+    }
+    #[cfg(not(unix))]
+    true
+}
+
+fn find_command(dirs: &[PathBuf], candidates: &[String]) -> Option<PathBuf> {
+    dirs.iter()
+        .flat_map(|dir| candidates.iter().map(move |name| dir.join(name)))
+        .find(|candidate| executable_file(candidate))
+}
+
 /// 找可执行文件：给的路径存在就用；否则按文件名在 PATH 里找（Windows 补 .exe/.cmd/.bat）。
 pub fn resolve(exe: &str) -> Option<PathBuf> {
     let p = expand(exe, &home());
     let names = names(&p.file_name()?.to_string_lossy(), cfg!(windows));
     let here = p.parent().map(Path::to_path_buf);
-    here.into_iter().chain(search_path()).find_map(|dir| names.iter().map(|n| dir.join(n)).find(|c| c.is_file()))
+    let dirs: Vec<_> = here.into_iter().chain(search_path()).collect();
+    find_command(&dirs, &names)
 }
 
 /// 超时后连同它拉起的子进程一起停，不然子进程还占着输出管道，读输出会一直等下去。
@@ -171,6 +191,23 @@ mod tests {
         assert_eq!(names("Git.EXE", true), ["Git.EXE"]);
         assert_eq!(names("python3.11", true)[0], "python3.11.exe");
         assert_eq!(names("git", false), ["git"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_non_executable_command_and_uses_later_path_match() {
+        use std::os::unix::fs::PermissionsExt;
+        let dirs = tempfile::tempdir().unwrap();
+        let first = dirs.path().join("first");
+        let second = dirs.path().join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(first.join("probe-command"), "not executable").unwrap();
+        let executable = second.join("probe-command");
+        std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(find_command(&[first, second], &["probe-command".into()]), Some(executable));
     }
 
     /// 页面写死的 /usr/bin/git 换个目录也找得到

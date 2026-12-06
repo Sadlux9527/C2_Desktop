@@ -21,6 +21,20 @@ use tokio_rustls::{
 };
 use zeroize::Zeroizing;
 
+#[test]
+fn non_json_update_notice_is_routed_as_log() {
+    let (name, value) = classify_report_line("update: notice ignored: fixture".into());
+    assert_eq!(name, "c2ly-log");
+    assert_eq!(value, Value::from("update: notice ignored: fixture"));
+}
+
+#[test]
+fn json_update_notice_keeps_update_event_route() {
+    let (name, value) = classify_report_line("update: {\"version\":\"1.2\"}".into());
+    assert_eq!(name, "c2ly-update");
+    assert_eq!(value["version"], "1.2");
+}
+
 #[tokio::test]
 async fn pinned_login_consent_messages_and_reconnect() {
     // These settings are process-wide in the upstream core. Run the entire scenario
@@ -50,6 +64,7 @@ async fn pinned_login_consent_messages_and_reconnect() {
         .await
         .expect("loopback scenario timed out");
 }
+
 
 async fn loopback() {
     let root = tempfile::tempdir().unwrap();
@@ -114,7 +129,7 @@ async fn loopback() {
     let dir = root.path().to_owned();
     let (chats, mut chat_rx) = mpsc::unbounded_channel();
     let run = tokio::spawn(async move {
-        run_device_loop(&url, None, dir, run_ctl, consent, &|line| {
+        run_registration(&url, "fixture-invite".into(), dir, run_ctl, Arc::new(Notify::new()), consent, &|line| {
             if line == "status:online" {
                 c2ly_core::chat::send(ClientMsg::ChatList).unwrap();
             }
@@ -161,8 +176,8 @@ async fn loopback() {
             panic!("expected hello")
         };
         assert_eq!(device_id, expected);
-        assert!(invite.is_none());
-        assert_eq!(takeover, first);
+        assert_eq!(invite.as_deref(), if first { Some("fixture-invite") } else { None });
+        assert!(takeover);
         // 请求头里的 Hello 就是随后那一帧，签名绑定本机钉住的证书（login v3）
         let ClientMsg::Hello { device_id: quick_id, .. } = &quick.hello else {
             panic!("x-c2ly-login 里不是 hello")

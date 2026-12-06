@@ -163,9 +163,16 @@ fn numbered_name(name: &str, n: u32) -> String {
 #[tauri::command]
 pub(crate) fn download_begin(app: AppHandle, id: String, name: String) -> Result<(), String> {
     let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    begin_download(dir, id, name)
+}
+
+fn begin_download(dir: PathBuf, id: String, name: String) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name = download_name(&name);
     let mut all = downloads().lock().unwrap_or_else(|e| e.into_inner());
+    if all.contains_key(&id) {
+        return Err("this download is already in progress".into());
+    }
     if all.len() >= 8 {
         return Err("too many downloads at once".into());
     }
@@ -229,11 +236,13 @@ pub(crate) fn download_end(id: String, ok: bool) -> Result<String, String> {
     else {
         return Err("this download is not known here".into());
     };
-    if !ok {
+    let result = if ok { d.file.sync_all() } else { Ok(()) };
+    // Windows may prevent deleting a file while its handle is open.
+    drop(d.file);
+    if !ok || result.is_err() {
         let _ = std::fs::remove_file(&d.part);
-        return Ok(String::new());
+        return result.map(|_| String::new()).map_err(|e| e.to_string());
     }
-    d.file.sync_all().map_err(|e| e.to_string())?;
     for n in 0..1000u32 {
         let to = d.dir.join(numbered_name(&d.name, n));
         // A hard link fails when the name is taken, where a rename would replace it.
@@ -258,6 +267,23 @@ pub(crate) fn download_end(id: String, ok: bool) -> Result<String, String> {
 }
 
 /// Show a file this app downloaded in its folder (Finder, Explorer, the file manager).
+fn spawn_and_reap_with(
+    command: &mut std::process::Command,
+    reaped: impl FnOnce(std::process::ExitStatus) + Send + 'static,
+) -> Result<(), String> {
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait() {
+            reaped(status);
+        }
+    });
+    Ok(())
+}
+
+fn spawn_and_reap(command: &mut std::process::Command) -> Result<(), String> {
+    spawn_and_reap_with(command, |_| {})
+}
+
 #[tauri::command]
 pub(crate) fn download_show(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
@@ -269,14 +295,41 @@ pub(crate) fn download_show(path: String) -> Result<(), String> {
         return Err("this file was not downloaded here".into());
     }
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg("-R").arg(&p).spawn();
+    let r = spawn_and_reap(std::process::Command::new("open").arg("-R").arg(&p));
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer")
-        .arg(format!("/select,{}", p.display()))
-        .spawn();
+    let r = spawn_and_reap(std::process::Command::new("explorer").arg(format!("/select,{}", p.display())));
     #[cfg(all(unix, not(target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open")
-        .arg(p.parent().unwrap_or(&p))
-        .spawn();
-    r.map(|_| ()).map_err(|e| e.to_string())
+    let r = spawn_and_reap(std::process::Command::new("xdg-open").arg(p.parent().unwrap_or(&p)));
+    r
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn spawned_file_manager_process_is_waited_in_background() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let result = spawn_and_reap_with(
+            std::process::Command::new("/bin/sh").arg("-c").arg("exit 7"),
+            move |status| { let _ = tx.send(status.code()); },
+        );
+        result.unwrap();
+        assert_eq!(rx.recv().unwrap(), Some(7));
+    }
+
+    #[test]
+    fn repeated_download_id_leaves_only_its_original_part() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().to_path_buf();
+        let id = "duplicate-id-for-download-test";
+        begin_download(dir.clone(), id.into(), "report.txt".into()).unwrap();
+        download_write(id.into(), "aGVsbG8=".into()).unwrap();
+        let repeated = begin_download(dir.clone(), id.into(), "another.txt".into());
+        let output = download_end(id.into(), true).unwrap();
+        assert!(repeated.is_err());
+        assert_eq!(std::fs::read(output).unwrap(), b"hello");
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+    }
 }

@@ -56,6 +56,21 @@ afterEach(() => {
 
 const both = () => show(<div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}><Chat /><Composer /></div>);
 
+test("点引用只聚焦，保留输入框的文字和光标选区", async () => {
+  await both();
+  await history("a", seal([user("问题"), text("这段要引用"), stats()]));
+  await expect.element(page.getByText("这段要引用")).toBeVisible();
+  await userEvent.fill(box, "abcdef");
+  const textarea = box.element() as HTMLTextAreaElement;
+  textarea.setSelectionRange(1, 4);
+  textarea.blur();
+  select(answer(), "这段要引用");
+  await userEvent.click(btn("引用"));
+  await expect.element(box).toHaveFocus();
+  await expect.element(box).toHaveValue("abcdef");
+  expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 4]);
+});
+
 test("回答里选中一段，点「引用」：输入框上方多一张卡，发出去是引用块加我打的字", async () => {
   await both();
   await history("a", seal([user("先问一句"), text("第一段讲缓存。\n\n第二段讲**重试**的次数。"), mark("m1"), stats()]));

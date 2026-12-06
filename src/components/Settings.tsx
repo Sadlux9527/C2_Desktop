@@ -45,7 +45,10 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (!tab) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); closeSettings(); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.querySelector(".dlg-host:not([data-leaving])")) return;
+      e.preventDefault(); closeSettings();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [tab, closeSettings]);

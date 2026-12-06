@@ -4,7 +4,7 @@
 // 表格成品另有「存成新版本」「附到输入框」，用的是 data.json 里存的编辑（artifacts/sheet.ts）。
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as native from "../native";
-import { IS_WIN } from "../paths";
+import { atPath, IS_WIN } from "../paths";
 import { useC2 } from "../store";
 import { KIND_LABEL, buildPage, newToken } from "../artifacts/build";
 import { attachHost } from "../artifacts/host";
@@ -189,7 +189,7 @@ export function ArtifactsTab() {
     try {
       const { csv, edited, rows } = await S.currentCsv(meta);
       const path = await A.writeExportFile(meta, `${A.safeName(meta.title)}-v${meta.current}${edited ? "-编辑" : ""}.csv`, csv);
-      useC2.getState().insertDraft(`@${path} `);
+      useC2.getState().insertDraft(`${atPath("", path)} `);
       setStatus(`已把 ${rows} 行${edited ? "（带编辑）" : ""}放进输入框：${path}`);
     } catch (e) { setStatus("没放进去：" + errText(e)); }
   };

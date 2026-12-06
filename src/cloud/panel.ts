@@ -79,6 +79,11 @@ export function onUndoAnswer(kind: string, text: string) {
   if (w) { waits.delete(v.id); w(kind === "undo_done" ? null : String(v.error || "")); }
 }
 
+export function resetCloudUndo() {
+  for (const done of waits.values()) done("已切换账号");
+  waits.clear();
+}
+
 /** 让服务器把这一步之前的副本放回去。成功返回 null，否则是原因。 */
 export function cloudUndo(conv: string, step: string): Promise<string | null> {
   const id = newId("u");

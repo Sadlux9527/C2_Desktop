@@ -5,6 +5,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
@@ -73,18 +74,52 @@ fn read(a: &Value) -> R {
     Ok(json!({ "b64": b64().encode(&buf), "offset": off, "length": n, "size": size, "eof": off + n >= size, "mtimeMs": mtime_ms(&m) }))
 }
 
+static WRITE_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+fn atomic_write(p: &Path, data: &[u8], _private: bool) -> std::io::Result<()> {
+    let (tmp, mut file) = loop {
+        let id = WRITE_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let tmp = p.with_file_name(format!(".c2tmp-{}-{id}", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if _private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let result = (|| {
+        #[cfg(unix)]
+        if let (false, Ok(m)) = (_private, std::fs::metadata(p)) {
+            file.set_permissions(m.permissions())?;
+        }
+        file.write_all(data)?;
+        drop(file);
+        std::fs::rename(&tmp, p)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
 /// 相对路径写进数据目录；绝对路径哪里都行，自动建父目录，非追加时先写临时文件再改名。
 /// 数据目录里的只给本人读写（MCP 列表、扩展的密钥）；别处改已有的文件时沿用它原来的权限（脚本的可执行位）。
 fn write(a: &Value) -> R {
-    let p = path_arg(a, &data_dir())?;
+    let base = data_dir();
+    let p = path_arg(a, &base)?;
     let data = payload(a)?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let mut opt = std::fs::OpenOptions::new();
     opt.create(true);
-    #[cfg(unix)]
-    let private = p.starts_with(data_dir());
+    let private = cfg!(unix) && p.starts_with(&base);
     #[cfg(unix)]
     if private {
         use std::os::unix::fs::OpenOptionsExt;
@@ -94,24 +129,13 @@ fn write(a: &Value) -> R {
         let mut f = opt.append(true).open(&p).map_err(|e| e.to_string())?;
         f.write_all(&data).map_err(|e| e.to_string())?;
     } else {
-        let tmp = p.with_file_name(format!(".{}.c2tmp-{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("f"), std::process::id()));
-        let r = opt.write(true).truncate(true).open(&tmp).and_then(|mut f| {
-            #[cfg(unix)]
-            if let (false, Ok(m)) = (private, std::fs::metadata(&p)) {
-                f.set_permissions(m.permissions())?;
-            }
-            f.write_all(&data)
-        });
-        if let Err(e) = r.and_then(|_| std::fs::rename(&tmp, &p)) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.to_string());
-        }
+        atomic_write(&p, &data, private).map_err(|e| e.to_string())?;
     }
     Ok(json!({ "path": shown(&p), "length": data.len() }))
 }
 
 fn list(a: &Value) -> R {
-    let p = path_arg(a, &home())?;
+    let p = path_arg(a, &data_dir())?;
     let rd = std::fs::read_dir(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "文件夹不存在".to_string() } else { e.to_string() })?;
     let mut entries = vec![];
     for e in rd.flatten() {
@@ -191,6 +215,47 @@ pub fn handle(app: &AppHandle, op: &str, a: &Value) -> R {
         "fs.saveAs" => save_as(app, a),
         "dlg.open" => dlg_open(app, a),
         _ => Err(format!("unknown op {op}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn lists_a_relative_directory_inside_app_data() {
+        let dir = tempfile::tempdir_in(data_dir()).unwrap();
+        std::fs::write(dir.path().join("preview.txt"), "hello").unwrap();
+        let args = json!({ "path": dir.path().file_name().unwrap().to_str().unwrap() });
+        let result = list(&args).unwrap();
+        assert_eq!(result["path"], shown(dir.path()));
+        assert_eq!(result["entries"][0]["name"], "preview.txt");
+    }
+
+    #[test]
+    fn concurrent_writes_to_same_path_succeed_and_leave_complete_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("same.txt");
+        let barrier = Arc::new(Barrier::new(12));
+        let joins: Vec<_> = (0..12)
+            .map(|i| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let text = format!("{}:{}", i, "x".repeat(65536));
+                    barrier.wait();
+                    write(&json!({ "path": path, "text": text.clone() })).map(|_| text.into_bytes())
+                })
+            })
+            .collect();
+        let mut expected = Vec::new();
+        for join in joins {
+            expected.push(join.join().unwrap().unwrap());
+        }
+        let actual = std::fs::read(&path).unwrap();
+        assert!(expected.contains(&actual));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
 

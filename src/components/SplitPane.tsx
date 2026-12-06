@@ -64,14 +64,19 @@ export function SplitPane() {
     const el = box.current, a = anchor.current;
     if (!el || !a || !a.row.isConnected) return false;
     const d = a.row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top;
-    if (Math.abs(d) >= 1) el.scrollTop += d;
+    const scale = el.getBoundingClientRect().height / el.offsetHeight || 1;
+    if (Math.abs(d) >= 1) el.scrollTop += d / scale;
     return true;
   };
 
   const session = s.sessions.find((c) => c.id === s.id);
   const running = !!session?.running;
 
-  useEffect(() => { follow.current = true; }, [s.id]);
+  useLayoutEffect(() => {
+    follow.current = true;
+    anchor.current = null;
+    prev.current = { height: 0 };
+  }, [s.id]);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -87,7 +92,8 @@ export function SplitPane() {
     const el = box.current, col = el?.querySelector(".split-col");
     if (!el || !col) return;
     const ro = new ResizeObserver(() => {
-      if (!follow.current) keep();
+      if (follow.current) el.scrollTop = el.scrollHeight;
+      else keep();
       prev.current.height = el.scrollHeight;
     });
     ro.observe(col);
@@ -190,7 +196,7 @@ export function SplitPane() {
       >
         <div className="col split-col">
           {s.hasMore && (
-            <button type="button" className="more" disabled={s.loading} onClick={() => { follow.current = false; loadOlderSplit(); }}>
+            <button type="button" className="more" disabled={s.loading} onClick={() => { follow.current = false; pin(); loadOlderSplit(); }}>
               {s.loading ? "加载中…" : "加载更早的内容"}
             </button>
           )}

@@ -47,3 +47,48 @@ test.each([
   expect(Math.max(...down), `每一帧的位移：${moves.join(" ")}`).toBeLessThanOrEqual(2);
   expect(Math.min(...moves), `每一帧的位移：${moves.join(" ")}`).toBeGreaterThan(anchor ? -3 : -80);
 });
+
+test("跨两条提问选字，取消后重新布局中间的回答", async () => {
+  await list(conv("a"));
+  useC2.getState().open("a");
+  const host = await show(<Chat />);
+  await history("a", seal([user("第一问"), text("中间的回答"), stats(), user("第二问"), text("最后的回答"), stats()]));
+  const row = () => [...host.querySelectorAll<HTMLElement>(".row-skip")].find((r) => r.textContent?.includes("中间的回答"));
+  await vi.waitFor(() => expect(row()?.dataset.laidOut).toBe("1"));
+  const [start, end] = ["第一问", "第二问"].map((ask) => {
+    const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent === ask) return n;
+    throw new Error(`找不到「${ask}」`);
+  });
+  const sel = getSelection()!;
+  sel.setBaseAndExtent(start, 0, end, end.textContent!.length);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(sel.toString()).toContain("中间的回答");
+  sel.removeAllRanges();
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(row()?.dataset.laidOut).toBeUndefined();
+  await vi.waitFor(() => expect(row()?.dataset.laidOut).toBe("1"));
+});
+
+test("M22 切换运行中对话后等待计时不继承上个会话的挂载时间", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+    await list(conv("working-clock-a", "甲", { running: true }), conv("working-clock-b", "乙", { running: true }));
+    useC2.getState().open("working-clock-a");
+    const host = await show(<Chat />);
+    const pageAt = (label: string) => seal([user(label), text(`${label} 的回答`), stats()]).map((item) => ({ ...item, at: Date.now() / 1000 }));
+    await history("working-clock-a", pageAt("A 的问题"));
+    const aClock = host.querySelector(".wait-clock")!;
+    await vi.waitFor(() => expect(aClock.textContent).toBe("1秒"));
+
+    vi.setSystemTime(new Date("2026-12-06T10:00:30Z"));
+    useC2.getState().open("working-clock-b");
+    await history("working-clock-b", pageAt("B 的问题").map((item) => ({ ...item, at: Date.now() / 1000 + 30 })));
+    const bClock = host.querySelector(".wait-clock")!;
+    await vi.waitFor(() => expect(bClock.textContent).toBe("1秒"));
+    expect(bClock).not.toBe(aClock);
+  } finally {
+    vi.useRealTimers();
+  }
+});

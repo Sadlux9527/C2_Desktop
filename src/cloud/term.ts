@@ -41,6 +41,8 @@ const entries = new Map<string, Entry>();
 let active = "";
 let seq = 0;
 let listAsked = false;
+let accountVersion = 0;
+const cancelledOpens = new Map<string, ReturnType<typeof setTimeout>>();
 
 const NOTE = {
   opening: "正在打开…",
@@ -86,10 +88,10 @@ function make(session: string, term = ""): Entry {
   return e;
 }
 
-async function ensureX(e: Entry): Promise<XTerm> {
+async function ensureX(e: Entry): Promise<XTerm | null> {
   if (e.x) return e.x;
   const { term, fit, release } = await createXterm({ macOptionIsMeta: true });
-  if (e.x) { release(); term.dispose(); return e.x; }
+  if (!entries.has(e.key) || e.x) { release(); term.dispose(); return e.x; }
   term.onData((data) => {
     if (e.status !== "live" || !e.term) return;
     // 离线时不悄悄吞掉按键：说明连上后会恢复
@@ -130,7 +132,8 @@ export function openCloudTerm(conv: string, running: boolean): string {
 export function askList() {
   if (listAsked || !isOnline()) return;
   listAsked = true;
-  send({ t: "term_list" }).catch(() => { listAsked = false; });
+  const version = accountVersion;
+  send({ t: "term_list" }).catch(() => { if (version === accountVersion) listAsked = false; });
 }
 
 export function select(key: string) {
@@ -146,6 +149,7 @@ export async function reopenCloudTerm(key: string) {
   if (!e || e.status === "opening" || e.status === "live") return;
   if (e.status === "exited") e.term = "";
   const x = await ensureX(e);
+  if (!x || !entries.has(e.key)) return;
   x.reset();
   open(e);
 }
@@ -154,16 +158,32 @@ export async function reopenCloudTerm(key: string) {
 export function endCloudTerm(key: string) {
   const e = entries.get(key);
   if (!e) return;
-  if (e.term && (e.status === "live" || e.status === "opening")) send({ t: "term_close", term: e.term }).catch(() => {});
+  if (e.status === "live" || e.status === "opening") {
+    if (e.term) send({ t: "term_close", term: e.term }).catch(() => {});
+    else if (e.ask) {
+      const id = e.ask;
+      cancelledOpens.set(id, setTimeout(() => cancelledOpens.delete(id), 60_000));
+    }
+  }
   drop(e);
 }
 
 function drop(e: Entry) {
   clearTimeout(e.noteTimer);
+  e.ask = "";
   e.release(); e.x?.dispose(); e.host.remove();
   entries.delete(e.key);
   if (active === e.key) active = [...entries.keys()].pop() || "";
   changed();
+}
+
+/** 切账号只释放本窗口的视图，原账号容器里的终端继续运行。 */
+export function resetCloudTerms() {
+  accountVersion++;
+  listAsked = false;
+  for (const timer of cancelledOpens.values()) clearTimeout(timer);
+  cancelledOpens.clear();
+  for (const e of entries.values()) drop(e);
 }
 
 export const cloudTermLive = (key: string) => { const e = entries.get(key); return !!e && (e.status === "live" || e.status === "opening"); };
@@ -183,10 +203,10 @@ export function mountCloudTerm(key: string, container: HTMLElement): () => void 
   ro.observe(container);
   void (async () => {
     const x = await ensureX(e);
-    if (gone) return;
+    if (!x || gone || !entries.has(key)) return;
     if (!e.opened) {
       try { await document.fonts.ready; } catch { /* */ }
-      if (gone) return;
+      if (gone || !entries.has(key)) return;
       x.open(e.host);
       e.opened = true;
     } else refreshXtermTheme(x);
@@ -208,6 +228,13 @@ export function onTermEvent(kind: string, text: string) {
   let v: any = {}; try { v = JSON.parse(text); } catch { /* */ }
   switch (kind) {
     case "term_opened": {
+      const cancelled = cancelledOpens.get(v.id);
+      if (cancelled !== undefined) {
+        clearTimeout(cancelled);
+        cancelledOpens.delete(v.id);
+        if (v.term) send({ t: "term_close", term: v.term }).catch(() => {});
+        return;
+      }
       const e = [...entries.values()].find((x) => x.ask && x.ask === v.id);
       if (!e) return;
       e.ask = ""; e.term = String(v.term || ""); e.status = "live";
@@ -249,6 +276,7 @@ export function onTermEvent(kind: string, text: string) {
       return;
     }
     case "term_list": {
+      if (!listAsked) return;
       // 还在跑的终端（上次打开、刷新前的）：列出来，挂进页面时接回去
       for (const k of Array.isArray(v.terms) ? v.terms : []) {
         if (!k?.term || byTerm(k.term)) continue;

@@ -1,7 +1,7 @@
 // 连官方 C2 Cloud 的本机桥接，到登录完为止。规矩见官方仓 docs/bridge.md：
 //   第 2 版（0.1.48 起，bridge.json 里有 bridge: 2）：第一次用 token 申请配对，用户在官方窗口里点允许，拿到自己的 key，以后用 key 登录。
 //   第 1 版：直接用 token 登录。
-// key 存系统钥匙串（src-tauri/src/c2/bridge_key.rs），不落盘、不写日志。官方模式和「从官方导入」共用一把。
+// key 存系统钥匙串（src-tauri/src/c2/bridge_key.rs），不落盘、不写日志。供「从官方导入」复用。
 import { invoke } from "@tauri-apps/api/core";
 
 /** kernel_info 里连接要用的几项。age 是 bridge.json 写下多久了（毫秒），也就是官方开了多久 */

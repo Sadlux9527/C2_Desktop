@@ -90,6 +90,20 @@ test('刚加的账号没成功就去掉，切回原来的；成功了就转正',
   assert.equal(on.forget, true);
 });
 
+test('已登记账号本次带登录码被拒：停止重试、清码并提示整理后的原因', () => {
+  const step = onStatus(rejected('unknown device — no such invite'), rec(), 0, true);
+  assert.deepEqual([step.act, step.open, step.forget], ['stop', 'key', true]);
+  assert.match(step.why, /没有这个激活码/);
+  assert.doesNotMatch(step.why, /unknown device|c2ly1\./);
+});
+
+test('带码遇到跨服务器重定向仍按原流程跟过去', () => {
+  const detail = `unknown device — this invite is for another server: ${long(B)}`;
+  const step = onStatus(rejected(detail), rec(), 0, true);
+  assert.equal(step.act, 'again');
+  assert.equal(step.invite.c, B.c);
+});
+
 test('换地址：新地址成功后丢掉旧的，失败三次换回旧的', () => {
   const next = onEndpoint({ url: B.u, pin: B.p, alt: B.a }, rec());
   assert.deepEqual(next, { url: B.u, pin: B.p, alt: B.a, prevUrl: A.u, prevPin: A.p });

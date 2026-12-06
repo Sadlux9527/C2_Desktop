@@ -49,9 +49,21 @@ async function save(patch: Obj) {
   await writeCorePrefs(patch);
   window.dispatchEvent(new Event(PREFS_EVENT));
 }
+// Serialize every connection-list read/modify/write, including add/remove operations.
+let connWrites: Promise<unknown> = Promise.resolve();
+function changeConnPrefs(fn: (current: Obj) => Obj) {
+  const write = connWrites.then(() => save(fn(prefs())));
+  connWrites = write.catch(() => {});
+  return write;
+}
+const changeConns = (fn: (current: ConnRec[]) => ConnRec[], extra?: (current: Obj, next: ConnRec[]) => Obj) =>
+  changeConnPrefs((current) => {
+    const next = fn(Array.isArray(current.connections) ? current.connections : []);
+    return { connections: next, ...(extra?.(current, next) || {}) };
+  });
 /** 改一条连接；值是 undefined 的键删掉 */
-const patchConn = (id: string, patch: Partial<ConnRec>) =>
-  save({ connections: conns().map((c) => (c.id === id ? JSON.parse(JSON.stringify({ ...c, ...patch })) : c)) });
+const patchConn = (id: string, patch: Partial<ConnRec>) => changeConns((current) =>
+  current.map((c) => (c.id === id ? JSON.parse(JSON.stringify({ ...c, ...patch })) : c)));
 
 let key: { conn: string; code: string } | null = null;
 let proxyFails = 0;
@@ -170,7 +182,7 @@ export function submitKey(kind: KeyForm["kind"], text: string, name: string): { 
       const at = Date.now(), id = `c${at}`;
       if (get().running) await halt();
       key = { conn: id, code: v.c };
-      await save({ active: id, connections: [...conns(), { id, name: who || `账号 ${conns().length + 1}`, ...server, root: cur.root || "", profile: `p${at}`, from: cur.id }] });
+      await changeConns((current) => current.concat({ id, name: who || `账号 ${current.length + 1}`, ...server, root: cur.root || "", profile: `p${at}`, from: cur.id }), () => ({ active: id }));
     } else if (cur) {
       key = { conn: cur.id, code: v.c };
       await patchConn(cur.id, { ...server, prevUrl: undefined, prevPin: undefined, newFails: undefined });
@@ -178,7 +190,7 @@ export function submitKey(kind: KeyForm["kind"], text: string, name: string): { 
       // 装过官方、又没导入它的账号：另起一个身份，不碰官方在用的那个
       const profile = (await officialInfo()).found ? `p${Date.now()}` : "";
       key = { conn: "c1", code: v.c };
-      await save({ active: "c1", connections: [{ id: "c1", name: who || "C2 Cloud", ...server, root: "", profile }] });
+      await changeConns(() => [{ id: "c1", name: who || "C2 Cloud", ...server, root: "", profile }], () => ({ active: "c1" }));
     }
     await launch();
   });
@@ -197,11 +209,12 @@ export const switchTo = (id: string) => job("正在切换账号…", async () =>
 
 /** 只从这台电脑的列表里去掉，服务器上的账号和本机存的对话都不动 */
 export const removeAccount = (id: string) => job("正在删除账号…", async () => {
-  const rest = conns().filter((c) => c.id !== id);
-  if (!rest.length) return;
   const active = id === prefs().active, was = get().running;
+  if (conns().filter((c) => c.id !== id).length === 0) return;
   if (active && was) await halt();
-  await save({ connections: rest, ...(active ? { active: rest[0].id } : {}) });
+  await changeConns((current) => {
+    return current.filter((c) => c.id !== id);
+  }, (current, rest) => current.active === id ? { active: rest[0]?.id || "" } : {});
   if (active && was) await launch();
 });
 
@@ -223,19 +236,20 @@ export async function newLoginCode() {
   await control({ t: "login_code_new" });
 }
 
-/** 切回官方前先断开，免得两边抢同一个身份 */
-export const leaveCore = () => job("正在断开…", halt);
 
 // ---- 核心来的消息 ----
 async function act(step: ReturnType<typeof onStatus>, c: ConnRec) {
   turning = true;
-  await job(step.act === "stop" ? "正在断开…" : "正在重新连接…", async () => {
-    if (prefs().active !== c.id) return; // 等的时候用户切走了
+  const landing = await job(step.act === "stop" ? "正在断开…" : "正在重新连接…", async () => {
+    if (prefs().active !== c.id) return undefined;
     await halt();
     if (step.forget) key = null;
+    let expected = c.id;
     if (step.act === "drop") {
-      const rest = conns().filter((x) => x.id !== c.id);
-      await save({ connections: rest, active: rest.some((x) => x.id === c.from) ? c.from : rest[0]?.id || "" });
+      await changeConns((list) => list.filter((x) => x.id !== c.id), (_current, rest) => {
+        expected = c.from && rest.some((x) => x.id === c.from) ? c.from : rest[0]?.id || "";
+        return { active: expected };
+      });
       await launch();
     } else {
       if (step.patch) await patchConn(c.id, step.patch);
@@ -243,8 +257,10 @@ async function act(step: ReturnType<typeof onStatus>, c: ConnRec) {
       if (step.act === "again") await launch();
       else await save({ connected: false }); // 下次打开不自动连，等用户处理
     }
+    return expected;
   });
   turning = false;
+  if (!landing || prefs().active !== landing) return;
   if (step.why && (step.act !== "again" || get().running)) set({ why: step.why });
   if (step.open === "key") askKey("first", step.why || "");
   if (step.open === "conn") set({ openConn: true });
@@ -256,7 +272,7 @@ async function status(raw: string) {
   if (state === "stopped") { set({ running: false }); return; }
   if (!c || (turning && state === "error")) return;
   if (state === "online") set({ running: true, official: false });
-  const step = onStatus(raw, c, proxyFails);
+  const step = onStatus(raw, c, proxyFails, key?.conn === c.id && !!key.code);
   proxyFails = step.proxyFails;
   if (step.act) { await act(step, c); return; }
   if (step.why !== undefined) set({ why: step.why });
@@ -357,8 +373,10 @@ export async function initCore(agreed: () => void) {
   // 上次添加账号没走完（激活码只在内存里，已经没了）：去掉它，回到原来的账号
   const left = conns().filter((c) => c.from !== undefined && !c.joined);
   if (left.length) {
-    const rest = conns().filter((c) => !left.includes(c)), cur = activeConn();
-    await save({ connections: rest, active: rest.some((c) => c.id === prefs().active) ? prefs().active : rest.find((c) => c.id === cur?.from)?.id || rest[0]?.id || "" });
+    const cur = activeConn();
+    await changeConns((current) => current.filter((c) => !left.some((x) => x.id === c.id)), (current, rest) => ({
+      active: rest.some((c) => c.id === current.active) ? current.active : rest.find((c) => c.id === cur?.from)?.id || rest[0]?.id || "",
+    }));
   }
   await pushLocal();
   const p = prefs(), c = activeConn();

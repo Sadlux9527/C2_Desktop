@@ -151,6 +151,16 @@ fn signal(pid: u32, force: bool) {
     let _ = std::process::Command::new("taskkill").args(args).creation_flags(0x0800_0000).output();
 }
 
+#[cfg(any(test, windows))]
+fn display_icon_path(text: &str) -> &str {
+    let text = text.trim();
+    let path = match text.rsplit_once(',') {
+        Some((path, index)) if index.trim().parse::<i32>().is_ok() => path.trim(),
+        _ => text,
+    };
+    path.strip_prefix('"').and_then(|tail| tail.strip_suffix('"')).unwrap_or(path)
+}
+
 /// 找 Windows 上装好的官方 exe：注册表卸载项里的 DisplayIcon，退到常见安装位置。
 #[cfg(windows)]
 fn windows_exe() -> Option<PathBuf> {
@@ -161,7 +171,7 @@ fn windows_exe() -> Option<PathBuf> {
             let s = String::from_utf8_lossy(&o.stdout);
             if let Some(line) = s.lines().find(|l| l.contains("DisplayIcon")) {
                 if let Some(p) = line.split("REG_SZ").nth(1) {
-                    let p = PathBuf::from(p.trim().trim_matches('"').split(',').next().unwrap_or("").trim());
+                    let p = PathBuf::from(display_icon_path(p));
                     if p.exists() {
                         return Some(p);
                     }
@@ -194,7 +204,7 @@ pub fn ctl(id: &str, action: &str, exe: Option<String>) -> Result<Value, String>
     match action {
         "open" => launch(id, exe),
         "window" => start(id, exe),
-        "hide" => Ok(json!({ "hidden": hide(info(id)["pid"].as_u64().unwrap_or(0) as u32) })),
+        "hide" => Ok(json!({ "hidden": hide_verified(live_pid(id), hide) })),
         "restart" => {
             quit(id)?;
             start(id, exe)
@@ -209,6 +219,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keeps_display_icon_path_and_removes_icon_index() {
+        let path = r"C:\Projects, Inc\C2 Cloud.exe";
+        assert_eq!(display_icon_path(&format!(r#"  "{path}",-1  "#)), path);
+        assert_eq!(display_icon_path(&format!("{path},0")), path);
+        assert_eq!(display_icon_path(&format!(r#""{path}""#)), path);
+    }
+
+    #[test]
     fn only_the_official_program_counts_as_running() {
         assert!(is_kernel_exe("\"C2 Cloud.exe\",\"12\",\"Console\",\"1\",\"9 K\"\r\n"));
         assert!(is_kernel_exe("\"c2ly-desktop.exe\",\"12\",\"Console\",\"1\",\"9 K\""));
@@ -216,6 +234,15 @@ mod tests {
         assert!(!is_kernel_exe("INFO: No tasks are running which match the specified criteria."));
         #[cfg(target_os = "macos")]
         assert!(!is_kernel(std::process::id(), DEFAULT_ID)); // pid 活着，但不是官方程序
+    }
+
+    #[test]
+    fn hide_requires_a_verified_live_kernel_pid() {
+        let mut hidden = Vec::new();
+        assert!(!hide_verified(None, |pid| { hidden.push(pid); true }));
+        assert!(hidden.is_empty());
+        assert!(hide_verified(Some(42), |pid| { hidden.push(pid); true }));
+        assert_eq!(hidden, [42]);
     }
 
     /// 赖着不退的进程：先客气地请，不理就结束，返回时进程真的没了。
@@ -240,6 +267,10 @@ mod tests {
 fn hide(pid: u32) -> bool {
     use objc2_app_kit::NSRunningApplication;
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid as libc::pid_t).is_some_and(|a| a.hide())
+}
+
+fn hide_verified(pid: Option<u32>, hide: impl FnOnce(u32) -> bool) -> bool {
+    pid.is_some_and(hide)
 }
 
 #[cfg(windows)]

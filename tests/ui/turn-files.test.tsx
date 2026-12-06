@@ -88,6 +88,19 @@ test("一轮里编辑、命令新建、删除、改名的都算，点开改动�
   expect(st().panelFile).toBe("图.png");
 });
 
+test("超出一百个文件时，即使下一项是图片也打开改动列表", async () => {
+  const paths = Array.from({ length: 100 }, (_, i) => `file-${String(i).padStart(3, "0")}.ts`);
+  git.names["T1 T2"] = paths.map((path) => `M\0${path}\0`).join("") + "A\0last.png\0";
+  git.nums["T1 T2"] = paths.map((path) => `1\t1\t${path}\0`).join("") + "-\t-\tlast.png\0";
+  snapshots(snap(AT, "T1", "T2"));
+  await history("a", turn(AT, "批量编辑", "完成", [EDIT]));
+  await userEvent.click(summary);
+  await userEvent.click(page.getByRole("button", { name: "还有 1 个，去改动页看" }));
+  const panel = page.getByRole("complementary", { name: "工作区侧栏" });
+  await expect.element(panel.getByRole("tab", { name: /^改动/ })).toHaveAttribute("aria-selected", "true");
+  await expect.element(panel.getByRole("button", { name: /last.png/ })).toBeVisible();
+});
+
 test("没有快照：只列 Claude 直接编辑的，写明不含命令改的", async () => {
   snapshots(snap(AT, "T1")); // 结束时 Urd 没开着
   await edited("src/a.ts", AT + 2);

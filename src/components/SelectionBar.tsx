@@ -23,6 +23,7 @@ export function SelectionBar({ host, pick, onQuote, onRemember }: {
   const [said, setSaid] = useState("");
   const bar = useRef<HTMLDivElement>(null);
   const down = useRef(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 收起后同一个选区不再出来，选区变了才出 */
   const muted = useRef("");
   const pickRef = useRef(pick); pickRef.current = pick;
@@ -41,6 +42,7 @@ export function SelectionBar({ host, pick, onQuote, onRemember }: {
     const box = r.getBoundingClientRect();
     if (!rects.length) return setAt(null);
     const key = `${picked.text}\n${picked.src?.path ?? ""}:${picked.src?.from ?? ""}`;
+    if (key !== atRef.current?.key && copyTimer.current) { clearTimeout(copyTimer.current); copyTimer.current = null; }
     if (key === muted.current) return setAt(null);
     // 第一行的上沿、最后一行的下沿；横向对着第一行（往上放时离它最近）
     setAt({ top: rects[0].top, bottom: rects[rects.length - 1].bottom, cx: rects[0].left + Math.min(rects[0].width, box.width) / 2, picked, key });
@@ -58,6 +60,7 @@ export function SelectionBar({ host, pick, onQuote, onRemember }: {
     const onSel = () => { if (!down.current) soon(); };
     const onDown = (e: PointerEvent) => {
       if (inBar(e.target)) return;
+      if (e.button !== 0) return;
       down.current = true; muted.current = "";
       setAt(null); setSaid("");
     };
@@ -83,6 +86,7 @@ export function SelectionBar({ host, pick, onQuote, onRemember }: {
     document.addEventListener("scroll", onScroll, true);
     addEventListener("resize", hide);
     return () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
       cancelAnimationFrame(raf);
       document.removeEventListener("selectionchange", onSel);
       document.removeEventListener("pointerdown", onDown, true);
@@ -110,7 +114,12 @@ export function SelectionBar({ host, pick, onQuote, onRemember }: {
   const copy = async () => {
     try { await navigator.clipboard.writeText(at.picked.text); setSaid("已复制"); }
     catch { setSaid("复制失败"); }
-    setTimeout(hide, 900);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    const copiedKey = at.key;
+    copyTimer.current = setTimeout(() => {
+      copyTimer.current = null;
+      if (atRef.current?.key === copiedKey) hide();
+    }, 900);
   };
   const remember = onRemember && (() => {
     const sel = getSelection();

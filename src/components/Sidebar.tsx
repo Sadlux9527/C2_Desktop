@@ -327,12 +327,18 @@ export function Sidebar({
   const allConvIds = useMemo(() => flatList.map((c) => c.id), [flatList]);
 
   const dropWs = (from: string, to: string, after: boolean) => {
-    const base = [...new Set([...wsOrder.filter((k) => allWsKeys.includes(k)), ...allWsKeys])];
-    setWsOrder(reorderList(base, from, to, after));
+    const base = [...new Set([...wsOrder, ...allWsKeys])];
+    const visibleBase = base.filter((k) => allWsKeys.includes(k));
+    const reordered = reorderList(visibleBase, from, to, after);
+    let index = 0;
+    setWsOrder(base.map((key) => allWsKeys.includes(key) ? reordered[index++] : key));
   };
   const dropConv = (from: string, to: string, after: boolean) => {
-    const base = [...new Set([...convOrder.filter((k) => allConvIds.includes(k)), ...allConvIds])];
-    setConvOrder(reorderList(base, from, to, after));
+    const base = [...new Set([...convOrder, ...allConvIds])];
+    const visibleBase = base.filter((id) => allConvIds.includes(id));
+    const reordered = reorderList(visibleBase, from, to, after);
+    let index = 0;
+    setConvOrder(base.map((id) => allConvIds.includes(id) ? reordered[index++] : id));
   };
 
   const { dragState, startDrag: startPointerDrag, isClickSuppressed } = useSidebarDrag({
@@ -390,7 +396,7 @@ export function Sidebar({
         data-drop={isDropOver ? (dragState.after ? "after" : "before") : undefined}
         className={"conv" + (isCur ? " cur" : "") + (c.archived ? " is-arc" : "") + (shimmerTitle ? " is-shimmer" : "") + (canDrag ? " is-drag" : "")}
         onPointerDown={(e) => {
-          prefetchPage(c.id);
+          prefetchPage(c.id, useC2.getState().prefs.active);
           if (canDrag) startPointerDrag("conv", c.id, e);
         }}
         onClick={() => { if (isClickSuppressed()) return; open(c.id); }}
