@@ -14,19 +14,22 @@ async function onDisk(): Promise<string[]> {
   return keys.sort();
 }
 
+/** 等后台写盘写完：Windows CI 上的 WebKit 写 40 多页要一秒以上，这里只是等它，不是测速度 */
+const DISK = { timeout: 10_000 };
+
 let cache: typeof import("../../src/history-cache"), now = 0;
 beforeEach(async () => {
   now = 1_700_000_000_000;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   cache = await restart();
   for (const k of await cache.readPage("x").then(onDisk)) cache.dropPage(k);
-  await vi.waitFor(async () => expect(await onDisk()).toEqual([]));
+  await vi.waitFor(async () => expect(await onDisk()).toEqual([]), DISK);
 });
 const save = (n: number) => { now += 1000; cache.savePage(id(n), page(n), false); };
 
 test("重启以后还能读回来", async () => {
   save(1);
-  await vi.waitFor(async () => expect(await onDisk()).toEqual([id(1)]));
+  await vi.waitFor(async () => expect(await onDisk()).toEqual([id(1)]), DISK);
   cache = await restart();
   expect(cache.peekPage(id(1))).toBeNull();
   expect((await cache.readPage(id(1)))?.events).toEqual(page(1));
@@ -39,7 +42,7 @@ test("超过 40 个对话，先丢最久没打开的；刚重新打开过的留�
   save(41);
   const left = [1, ...Array.from({ length: 39 }, (_, i) => i + 3)].map(id).sort(); // 丢的是 2
   expect([1, 2, 3, 41].map((n) => !!cache.peekPage(id(n)))).toEqual([true, false, true, true]);
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(left));
+  await vi.waitFor(async () => expect(await onDisk()).toEqual(left), DISK);
   cache = await restart();
   expect(await cache.readPage(id(2))).toBeNull();
   expect((await cache.readPage(id(1)))?.events).toEqual(page(1));

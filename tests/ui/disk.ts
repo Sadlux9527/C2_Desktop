@@ -16,13 +16,19 @@ export function useDisk(more: Record<string, (a: any) => unknown> = {}) {
   fake.on.native = ({ op, args, ...rest }: any) => {
     const a = args ?? rest, f = disk.get(a.path);
     if (op in more) return more[op](a);
-    if (op === "hello") return { bundleId: "test", platform: "mac", dataDir: "/data", ops: ["fs.stat", "fs.read", "ws.open", "ws.reveal", ...Object.keys(more)], limits: { readMax: 8 << 20 } };
+    if (op === "hello") return { bundleId: "test", platform: "mac", dataDir: "/data", ops: ["fs.stat", "fs.read", "fs.write", "ws.open", "ws.reveal", ...Object.keys(more)], limits: { readMax: 8 << 20 } };
     if (op === "fs.stat") return f ? { path: a.path, realpath: a.path, exists: true, type: "file", size: f.bytes.length, mtimeMs: f.mtime } : { path: a.path, exists: false };
     if (op === "fs.read") {
       if (!f) throw "文件不存在";
       reads.push(a.path);
       const at = a.offset ?? 0, part = f.bytes.subarray(at, a.length > 0 ? at + a.length : undefined);
       return { b64: native.bytesToB64(part), offset: at, length: part.length, size: f.bytes.length, eof: at + part.length >= f.bytes.length, mtimeMs: f.mtime };
+    }
+    // Windows 上保存直接用壳的 fs.write（src/file-save.ts），返回和真的一样是写了多少字节
+    if (op === "fs.write") {
+      const add = a.text !== undefined ? new TextEncoder().encode(a.text) : native.b64ToBytes(a.b64);
+      put(a.path, a.append && f ? new Uint8Array([...f.bytes, ...add]) : add);
+      return { path: a.path, length: add.length };
     }
     if (op === "proc.run") return { code: 1, signal: 0, stdout: "", stderr: "", truncated: false, timedOut: false, ms: 1 };
     throw `没有这个操作：${op}`;

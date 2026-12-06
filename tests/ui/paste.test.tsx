@@ -25,11 +25,12 @@ const finder = (...paths: string[]) => { copied = paths; return paths.map((p) =>
 
 let big: Blob; // 一张超过 5 MB 的截图
 beforeAll(async () => {
-  const c = new OffscreenCanvas(2600, 1300), g = c.getContext("2d")!, d = g.createImageData(c.width, c.height);
+  // 普通 canvas：Windows 上的 Playwright WebKit 没有 OffscreenCanvas
+  const c = Object.assign(document.createElement("canvas"), { width: 2600, height: 1300 }), g = c.getContext("2d")!, d = g.createImageData(c.width, c.height);
   for (let i = 0; i < d.data.length; i += 65536) crypto.getRandomValues(new Uint8Array(d.data.buffer, i, Math.min(65536, d.data.length - i)));
   for (let i = 3; i < d.data.length; i += 4) d.data[i] = 255;
   g.putImageData(d, 0, 0);
-  big = await c.convertToBlob({ type: "image/png" });
+  big = await new Promise<Blob>((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error("toBlob 没出图"))), "image/png"));
   expect(big.size).toBeGreaterThan(5 * 1024 * 1024);
 });
 

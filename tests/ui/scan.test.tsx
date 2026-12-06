@@ -19,7 +19,8 @@ let ocrAt: number[] = [];
 
 const colorAt = async (img: { media_type: string; data: string }) => {
   const bmp = await createImageBitmap(new Blob([native.b64ToBytes(img.data) as BlobPart], { type: img.media_type }));
-  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d", { willReadFrequently: true })!;
+  // 普通 canvas：Windows 上的 Playwright WebKit 没有 OffscreenCanvas
+  const c = Object.assign(document.createElement("canvas"), { width: bmp.width, height: bmp.height }), g = c.getContext("2d", { willReadFrequently: true })!;
   g.drawImage(bmp, 0, 0);
   const px = [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data].slice(0, 3);
   // 图上方那条标签里有没有字
