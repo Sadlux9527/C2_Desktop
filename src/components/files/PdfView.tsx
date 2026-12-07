@@ -1,6 +1,6 @@
 // PDF：一页一页往下排，只画看得见的和上下各一屏，离远了放掉位图。上面盖一层透明的字，能选中复制。
 import { memo, useEffect, useRef, useState } from "react";
-import { TextLayer, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
+import { TextLayer, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { loadPdf } from "../../nativeDoc";
 import { NoView, type ViewProps } from "./load";
 

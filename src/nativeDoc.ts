@@ -1,9 +1,11 @@
 // 壳里的 doc.pdf / doc.render / doc.ocr。老补丁用 PDFKit + Vision 在原生层做（tools/c2ui/c2native-doc.m），
 // 壳要跨 macOS / Windows，所以 PDF 解析和渲染放到前端用 pdfjs，OCR 交给 Rust 的 ocr.image（系统自带识别）。
 // 返回结构和老补丁一致，native.ts 的 pdfInfo / renderPage / ocr 不用改。
-import * as pdfjs from "pdfjs-dist";
-import type { PDFDocumentProxy } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+// 用 legacy 版：标准版要 Chromium 140+（用到 Uint8Array.toHex 等），Windows 上 WebView2 没更新的电脑打不开 PDF。
+// legacy 版只在缺这些功能时补上，新引擎照样用原生的。PdfView 也要从这里拿，别混用两套。
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { bytesToB64, call, readFile, type FsStat, type OcrResult, type PdfInfo } from "./native";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
