@@ -221,9 +221,11 @@ export function Composer({ home }: { home?: boolean }) {
   const plan = !!s.planBy[s.current || ""];
   const bang = text.startsWith("!") && !imgs.length && !hasAtt && !ups.length;
 
-  // 随内容长高。量之前把外框钉在现在的高度：输入框缩回一行去量的那一下只在框里，
+  // 随内容长高。支持 field-sizing 的引擎（WebKit 26.2、WebView2 123 起）由样式自己长高，不用每次按键强制排版。
+  // 旧引擎用脚本量：量之前把外框钉在现在的高度，输入框缩回一行去量的那一下只在框里，
   // 不然对话区会跟着变高，停在最底下时浏览器收回滚动位置，每打一个字对话就往下掉一截
   useEffect(() => {
+    if (CSS.supports("field-sizing", "content")) return;
     const el = ta.current, frame = el?.parentElement; if (!el || !frame) return;
     frame.style.height = `${frame.offsetHeight}px`;
     el.style.height = "auto";
