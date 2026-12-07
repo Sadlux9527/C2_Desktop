@@ -5,17 +5,17 @@
 <p align="center">内置 C2 核心的桌面客户端，macOS 和 Windows 都能用。</p>
 
 <p align="center">
-  <a href="https://github.com/Sadlux9527/C2_Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/Sadlux9527/C2_Desktop?label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版"></a>
-  <a href="https://github.com/Sadlux9527/C2_Desktop/releases"><img src="https://img.shields.io/github/downloads/Sadlux9527/C2_Desktop/total?label=%E4%B8%8B%E8%BD%BD" alt="下载次数"></a>
+  <a href="https://github.com/Sadlux9527/Urd-Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/Sadlux9527/Urd-Desktop?label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版"></a>
+  <a href="https://github.com/Sadlux9527/Urd-Desktop/releases"><img src="https://img.shields.io/github/downloads/Sadlux9527/Urd-Desktop/total?label=%E4%B8%8B%E8%BD%BD" alt="下载次数"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20%E8%8A%AF%E7%89%87%20%7C%20Intel-555" alt="macOS Apple 芯片和 Intel">
   <img src="https://img.shields.io/badge/Windows-x64-555" alt="Windows x64">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Sadlux9527/C2_Desktop?label=%E8%AE%B8%E5%8F%AF%E8%AF%81" alt="许可证"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Sadlux9527/Urd-Desktop?label=%E8%AE%B8%E5%8F%AF%E8%AF%81" alt="许可证"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sadlux9527/C2_Desktop/releases/latest"><b>下载最新版</b></a> ·
+  <a href="https://github.com/Sadlux9527/Urd-Desktop/releases/latest"><b>下载最新版</b></a> ·
   <a href="#安装">安装说明</a> ·
-  <a href="https://github.com/Sadlux9527/C2_Desktop/issues/new/choose">反馈问题</a>
+  <a href="https://github.com/Sadlux9527/Urd-Desktop/issues/new/choose">反馈问题</a>
 </p>
 
 Urd Desktop 内置了 [C2 Cloud 的开源核心](https://github.com/c2lycloud/c2-cloud-client)，装好就能连服务器，不用另装官方客户端。除了完整兼容官方的本机和云端模式，还把平时写代码、看文档时顺手的功能都加了进来：工作区管理、分屏、文档与扫描件识别，以及右侧的改动 / 文件 / 终端 / 预览面板。
@@ -84,7 +84,7 @@ Urd Desktop 内置了 [C2 Cloud 的开源核心](https://github.com/c2lycloud/c2
 
 ## 安装
 
-到 [Releases](https://github.com/Sadlux9527/C2_Desktop/releases) 下载对应系统的安装包：
+到 [Releases](https://github.com/Sadlux9527/Urd-Desktop/releases) 下载对应系统的安装包：
 
 - **macOS**（Apple 芯片和 Intel 通用）：下载 `.dmg`，把 `Urd Desktop.app` 拖进「应用程序」。因为没做公证，第一次打开前在终端跑一次：
   ```bash
@@ -92,7 +92,7 @@ Urd Desktop 内置了 [C2 Cloud 的开源核心](https://github.com/c2lycloud/c2
   ```
 - **Windows**（x64）：下载 `setup.exe` 或 `.msi` 安装。第一次运行如果弹出 SmartScreen，点「更多信息 → 仍要运行」。
 
-安装包和更新包都带 GitHub 构建来源证明，想核对的话可以跑 `gh attestation verify <文件> -R Sadlux9527/C2_Desktop`。
+安装包和更新包都带 GitHub 构建来源证明，想核对的话可以跑 `gh attestation verify <文件> -R Sadlux9527/Urd-Desktop`。
 
 ### 登录与更新
 
@@ -122,7 +122,7 @@ pnpm verify        # 跑全部测试
 
 ## 反馈
 
-遇到 bug 或有顺手的点子，直接到 [Issues](https://github.com/Sadlux9527/C2_Desktop/issues/new/choose) 开一个就行。报 bug 时顺手写上 Urd 版本号（「设置 → 通用与权限」里能看到）和系统。贴截图或日志前，记得把激活码、登录码和分享链接遮掉。
+遇到 bug 或有顺手的点子，直接到 [Issues](https://github.com/Sadlux9527/Urd-Desktop/issues/new/choose) 开一个就行。报 bug 时顺手写上 Urd 版本号（「设置 → 通用与权限」里能看到）和系统。贴截图或日志前，记得把激活码、登录码和分享链接遮掉。
 
 ## 许可证与提交
 

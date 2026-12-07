@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: 下载最新版
-    url: https://github.com/Sadlux9527/C2_Desktop/releases/latest
+    url: https://github.com/Sadlux9527/Urd-Desktop/releases/latest
     about: 先装最新版看看问题还在不在
   - name: 官方核心的问题
     url: https://github.com/c2lycloud/c2-cloud-client/issues
