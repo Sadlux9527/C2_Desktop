@@ -23,13 +23,14 @@ export default defineConfig({
           browser: { enabled: true, provider: playwright(), headless: true, screenshotFailures: false, instances: [{ browser: "webkit" }] },
         },
       },
-      // 界面在两种引擎里各跑一遍：macOS 上是 WebKit，Windows 上是 Chromium（WebView2）
+      // 界面在两种引擎里各跑一遍：macOS 上是 WebKit，Windows 上是 Chromium（WebView2）。
+      // Playwright 的无头 Chromium 默认带 --hide-scrollbars，滚动条宽 0；WebView2 里是 styles.css 设的 10px，去掉它才和真机一样
       {
         extends: true,
         test: {
           name: "ui",
           include: ["tests/ui/**/*.test.tsx"],
-          browser: { enabled: true, provider: playwright(), headless: true, screenshotFailures: false, viewport: { width: 1200, height: 800 }, instances: [{ browser: "webkit" }, { browser: "chromium" }] },
+          browser: { enabled: true, provider: playwright({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } }), headless: true, screenshotFailures: false, viewport: { width: 1200, height: 800 }, instances: [{ browser: "webkit" }, { browser: "chromium" }] },
         },
       },
     ],

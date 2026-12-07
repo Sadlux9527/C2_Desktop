@@ -274,8 +274,10 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .chat-wrap { flex: 1; min-height: 0; position: relative; }
 /* 滚动位置全由 Chat.tsx 管，关掉浏览器自带的滚动锚定，免得两边抢着改 */
 /* 横向裁掉（照 DSH ChatView.module.css）：只写 overflow-y 时横向算 auto，哪里多出一点宽就冒横向滚动条，
-   对话区跟着矮 10px 又恢复，跟在底部时画面会跳。代码块、表格自己带横向滚动 */
-.chat { position: absolute; inset: 0; overflow-x: clip; overflow-y: auto; scroll-behavior: auto; overflow-anchor: none; }
+   对话区跟着矮 10px 又恢复，跟在底部时画面会跳。代码块、表格自己带横向滚动。
+   竖向滚动条的位置一直留着：短对话里回答变长、滚动条刚出现时，消息不往左挪。用 scroll 不用 scrollbar-gutter：
+   WebKit 按系统的悬浮滚动条算，不给上面 ::-webkit-scrollbar 那条 10px 的留位。轨道透明，没东西可滚时看不见 */
+.chat { position: absolute; inset: 0; overflow-x: clip; overflow-y: scroll; scroll-behavior: auto; overflow-anchor: none; }
 .col { max-width: 776px; margin: 0 auto; padding: 12px 28px 40px; display: flex; flex-direction: column; gap: 14px; }
 /* 流式上移时列被往下放回原位：只在滑动期间裁掉下方溢出，免得位移撑大 scrollHeight、打乱跟随判断 */
 .col-clip.sliding { overflow-y: clip; overflow-x: visible; }
@@ -1749,7 +1751,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .split-title-btn:hover, .split-title-btn.open { background: var(--hover); }
 .split-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .split-head .run { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: breathe 1.6s ease-in-out infinite; flex: none; }
-.split-chat { flex: 1; min-height: 0; overflow-x: clip; overflow-y: auto; overflow-anchor: none; }
+.split-chat { flex: 1; min-height: 0; overflow-x: clip; overflow-y: scroll; overflow-anchor: none; }
 .split-col { padding: 12px 18px 28px; }
 .split-dock { flex: none; padding: 8px 16px 12px; background: var(--canvas); border-top: var(--hairline) solid var(--divider); }
 .split-dock .composer { margin-top: 0 !important; }
