@@ -2,7 +2,7 @@
 
 <h1 align="center">Urd Desktop</h1>
 
-<p align="center">兼容 C2 Cloud 的第三方桌面客户端，macOS 和 Windows 都能用。</p>
+<p align="center">内置 C2 核心的桌面客户端，macOS 和 Windows 都能用。</p>
 
 <p align="center">
   <a href="https://github.com/Sadlux9527/C2_Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/Sadlux9527/C2_Desktop?label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版"></a>
