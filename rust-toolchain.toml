@@ -1,0 +1,4 @@
+# Mac、Windows 和 CI 用同一版 Rust。升级就改这一行，cargo 下次运行时会自己装上。
+# src-tauri/Cargo.toml 的 rust-version 是能编过的最低版本，和这里不是一回事。
+[toolchain]
+channel = "1.100.1"

@@ -20,16 +20,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 版本都跟着仓库走：pnpm 看 package.json 的 packageManager，Node 看 .node-version，Rust 看 rust-toolchain.toml
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: 装 Rust
+        shell: bash
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -106,13 +107,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
+      - name: 装 Rust
+        shell: bash
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target

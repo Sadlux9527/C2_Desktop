@@ -1,0 +1,10 @@
+# 仓库里的文本文件一律用 LF，Mac 和 Windows 检出来都一样，不受各自 core.autocrlf 影响。
+# tests/faults/*.patch 要原样打到源码上，换行不一致 git apply 会对不上。
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.ttf binary
+*.woff2 binary

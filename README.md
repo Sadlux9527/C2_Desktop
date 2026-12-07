@@ -122,7 +122,10 @@ Urd Desktop 兼容 **C2 Cloud**（0.1.47+），支持 **macOS（Apple 芯片 / I
 
 ### 本地开发
 
+工具版本跟着仓库走：Node 看 `.node-version`，pnpm 看 `package.json` 的 `packageManager`，Rust 看 `rust-toolchain.toml`。
+
 ```bash
+rustup install     # 装 rust-toolchain.toml 定的那版 Rust
 pnpm install
 pnpm typecheck     # TypeScript 类型检查
 pnpm build         # 前端生产构建

@@ -6,10 +6,10 @@ CI 每次推送都会在 `windows-latest` 上跑 `pnpm verify`。这份说明用
 
 | 工具 | 版本 | 说明 |
 | --- | --- | --- |
-| Git | 任意新版 | 克隆时关掉换行转换，见下一节 |
-| Node.js | 22 LTS | 测试用到 `--experimental-strip-types`，需要 22.6 以上 |
-| pnpm | 10 | `npm i -g pnpm@10`，或 `corepack enable` |
-| Rust | stable，至少 1.94 | 用 rustup 安装，工具链选 `x86_64-pc-windows-msvc`；已装过的先 `rustup update stable` |
+| Git | 任意新版 | 换行由仓库里的 `.gitattributes` 管，不用改 Git 设置 |
+| Node.js | 24 | 版本写在 `.node-version`；用 fnm 这类工具会自己切过去，版本不对 `pnpm install` 会提醒 |
+| pnpm | 任意 10.x | 用 `npm i -g pnpm@10` 装。仓库定的版本在 `package.json` 的 `packageManager`，pnpm 会自己换成那一版 |
+| Rust | 由仓库定 | 用 rustup 安装，工具链选 `x86_64-pc-windows-msvc`。版本写在 `rust-toolchain.toml`，在仓库里第一次运行 cargo 前先 `rustup install` |
 | Visual Studio 2022 Build Tools | — | 勾选「使用 C++ 的桌面开发」，带 Windows SDK |
 | WebView2 运行时 | — | Windows 11 自带；Windows 10 没有的话去微软官网装 Evergreen 版 |
 
@@ -18,13 +18,14 @@ CI 每次推送都会在 `windows-latest` 上跑 `pnpm verify`。这份说明用
 ## 2. 拉仓库、装依赖
 
 ```powershell
-git clone -c core.autocrlf=false https://github.com/Sadlux9527/C2_Desktop.git
+git clone https://github.com/Sadlux9527/C2_Desktop.git
 cd C2_Desktop
+rustup install
 pnpm install --frozen-lockfile
 pnpm exec playwright install webkit chromium
 ```
 
-`core.autocrlf=false` 不能省。`tests/faults/*.patch` 要原样打到源码上，换行被转成 CRLF 之后 `git apply` 会对不上。
+文本文件检出来都是 LF，和 Mac 上一样（`.gitattributes` 定的，不受 `core.autocrlf` 影响）。`tests/faults/*.patch` 要原样打到源码上，换行不一致 `git apply` 会对不上。编辑器在 Windows 上新建的 CRLF 文件，提交时 Git 会自动转成 LF。
 
 ## 3. 跑测试
 
