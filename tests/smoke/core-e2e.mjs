@@ -115,9 +115,17 @@ test('停连原因：逐个触发，停下不再试，中文说清楚，手动�
     await click('连接'); await online();
     assert.equal(B.hellos.at(-1).takeover, true);
   }
+  // 被自己的另一台电脑接手（官方 0.1.52）：停下，仍是登录状态，下次打开照常连；点一下回到这台
+  B.refuse = () => 'this account was signed in on another computer; this one is signed out'; B.kick();
+  await dialog(/仍是登录状态/);
+  { const n = B.hellos.length; await delay(3500); assert.equal(B.hellos.length, n, '被接手后还在连'); }
+  assert.equal((await prefs()).connected, true);
+  B.refuse = () => null;
+  await click('在这台电脑继续'); await online();
+  assert.equal(B.hellos.at(-1).takeover, true);
   // 在另一台电脑上用着：不停，一直试，条上说明怎么办
-  B.refuse = (h) => (h.takeover ? null : 'this account is online on another computer'); B.kick();
-  await sees(/请手动点「连接」/);
+  B.refuse = (h) => (h.takeover ? null : 'this account is online on another computer; connect here by hand to sign it out there'); B.kick();
+  await sees(/另一台会自动断开/);
   const n = B.hellos.length; await until('还在重试', () => B.hellos.length > n);
   await click('重新连接'); await online();
   // 登记没了：要新的激活码；取消后停着，填了新码用原来的身份登记回来

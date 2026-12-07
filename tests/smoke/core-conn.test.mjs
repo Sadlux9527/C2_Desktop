@@ -52,19 +52,32 @@ test('再试也没用的几种停下并说清原因', () => {
   for (const [said, zh] of [
     ['this device is disabled', /已不在这个账号下/],
     ['this account has been blocked on this computer', /被拦下了/],
-    ['this account was signed in on another computer', /在另一台电脑上登录/],
     ['this employee moved to another computer', /已换到另一台电脑/],
     ['this device was signed out', /已被退出登录/],
     ["this computer was blocked: the account's own computer connected; ask your administrator", /这台被拦下了/],
     ['protocol mismatch: server 3, client 2', /版本对不上.*更新 Urd/],
   ]) {
     const step = onStatus(rejected(said), rec(), 0);
-    if (/signed in on/.test(said)) { assert.equal(step.act, undefined); assert.match(step.why, zh); continue; } // 官方也只显示，不停
     assert.equal(step.act, 'stop', said);
     assert.match(step.tell, zh);
   }
   const lost = onStatus(rejected('unknown device — an invite is required to register'), rec(), 0);
   assert.deepEqual([lost.act, lost.open, lost.why, lost.patch], ['stop', 'key', LOST_WHY, { needInvite: true }]);
+});
+
+// 上游 0.1.52：一个账号两台电脑都保持登录，轮流在线。被另一台接手的这台没被登出
+test('被自己另一台电脑接手：停下但仍算登录，下次打开照常连，可以一键回到这台', () => {
+  const step = onStatus(rejected('this account was signed in on another computer; this one is signed out'), rec(), 0);
+  assert.equal(step.act, 'stop');
+  assert.equal(step.back, true);
+  assert.match(step.why, /另一台电脑上使用.*仍是登录状态/);
+  assert.equal(step.tell, undefined); // 不弹「已停止连接」，换成能一键回来的那个
+  assert.equal(step.open, undefined);
+  assert.equal(step.patch, undefined); // 不动登记状态，不要激活码
+  // 只是自动重连被拒（另一台正在线）：照旧显示原因、继续试
+  const busy = onStatus(rejected('this account is online on another computer; connect here by hand to sign it out there'), rec(), 0);
+  assert.equal(busy.act, undefined);
+  assert.match(busy.why, /另一台会自动断开（不会被登出）/);
 });
 
 test('网断了一直重试；代理连不上三次才停；连上就清零', () => {
@@ -125,7 +138,7 @@ test('换地址：新地址成功后丢掉旧的，失败三次换回旧的', ()
 
 test('连不上的原因是中文', () => {
   assert.match(whyText('server refused login: this device is disabled'), /已不在这个账号下/);
-  assert.match(whyText('server refused login: this account is online on another computer'), /请手动点「连接」/);
+  assert.match(whyText('server refused login: this account is online on another computer'), /请点「连接」，另一台会自动断开/);
   assert.match(whyText('the server could not prove who it is: its certificate is not the pinned one'), /证书对不上/);
   assert.equal(whyText(''), '');
 });

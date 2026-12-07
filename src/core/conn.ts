@@ -255,7 +255,7 @@ async function act(step: ReturnType<typeof onStatus>, c: ConnRec) {
       if (step.patch) await patchConn(c.id, step.patch);
       if (step.invite) key = { conn: c.id, code: step.invite.c };
       if (step.act === "again") await launch();
-      else await save({ connected: false }); // 下次打开不自动连，等用户处理
+      else if (!step.back) await save({ connected: false }); // 下次打开不自动连，等用户处理
     }
     return expected;
   });
@@ -265,6 +265,14 @@ async function act(step: ReturnType<typeof onStatus>, c: ConnRec) {
   if (step.open === "key") askKey("first", step.why || "");
   if (step.open === "conn") set({ openConn: true });
   if (step.tell) void tell({ title: step.act === "drop" ? "没能添加账号" : "已停止连接", body: step.tell, ok: "知道了" });
+  if (step.back) {
+    const ok = await ask({
+      title: "已在另一台电脑上使用",
+      body: "这个账号现在在你的另一台电脑上使用，这台已断开，但仍是登录状态。想回到这台用，点下面的按钮，另一台会自动断开。",
+      ok: "在这台电脑继续", cancel: "先不用",
+    });
+    if (ok && !get().running && prefs().active === landing) await connect();
+  }
 }
 
 async function status(raw: string) {

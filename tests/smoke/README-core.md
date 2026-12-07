@@ -1,6 +1,6 @@
 # 内置核心开发验收
 
-本分支使用官方 `c2lycloud/c2-cloud-client` 0.1.51 之后的 main，提交 `8099b158266d89270dd30e69e201db6429f56267`（还没打 tag）。它比 0.1.51 多一处：`usage` 带 `former`（账号从别的服务器搬来前的旧 ID），本机按旧 ID 存的对话要归到新账号下（`conv_adopt`）。0.1.51 起核心在 WebSocket 升级请求里带 `x-c2ly-login` 快速登录，新服务器直接回 Welcome，旧服务器照常出题；回环测试两种都跑。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
+本分支使用官方 `c2lycloud/c2-cloud-client` v0.1.52，提交 `b389cc6a9f8d82ee0b3a85d8564a2c0403667e05`。0.1.52 的核心代码和 0.1.51 之后的 `8099b15` 一样，变的是服务器规则：一个账号可以在两台电脑上都保持登录，轮流在线。被另一台接手的设备收到 `this account was signed in on another computer; this one is signed out`，它没被停用，亲手连接（`takeover: true`）就能回来，不要激活码。`8099b15` 起 `usage` 带 `former`（账号从别的服务器搬来前的旧 ID），本机按旧 ID 存的对话要归到新账号下（`conv_adopt`）。0.1.51 起核心在 WebSocket 升级请求里带 `x-c2ly-login` 快速登录，新服务器直接回 Welcome，旧服务器照常出题；回环测试两种都跑。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
 
 ## 离线复测
 

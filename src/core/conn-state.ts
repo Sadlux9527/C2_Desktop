@@ -34,6 +34,8 @@ export interface Step {
   open?: "key" | "conn";
   /** 激活码用完了，从内存里丢掉 */
   forget?: boolean;
+  /** 被账号的另一台电脑接手：这台仍是登录状态，问要不要回到这台；下次打开照常自动连 */
+  back?: boolean;
   proxyFails: number;
 }
 
@@ -75,6 +77,9 @@ export function onStatus(raw: string, c: ConnRec, proxyFails: number, hasInvite 
     return { act: "stop", why: PROXY_WHY, tell: PROXY_WHY, open: "conn", proxyFails: 0 };
   }
   const why = whyText(detail);
+  // 上游 0.1.52：一个账号两台电脑轮流在线，被接手的这台不算登出。停下（再试会抢回来），
+  // 亲手连接（takeover）就能回到这台，不要激活码。对照官方 b389cc6 apps/desktop/ui/app.js:397
+  if (/signed in on another computer/.test(detail)) return { act: "stop", back: true, why: why || translateServerText(detail), proxyFails };
   // 再试也没用的几种
   if (/device is disabled|has been blocked|computer was blocked|moved to another computer|signed out|protocol mismatch/.test(detail)) {
     return { act: "stop", why: why || translateServerText(detail), tell: why || translateServerText(detail), proxyFails };
