@@ -1,0 +1,90 @@
+# 在自己的 Windows 电脑上跑测试
+
+CI 每次推送都会在 `windows-latest` 上跑 `pnpm verify`。这份说明用于在 Windows 真机上跑同样的测试，以及 CI 覆盖不到的冒烟和手动检查。命令都在 PowerShell 里运行。
+
+## 1. 装工具
+
+| 工具 | 版本 | 说明 |
+| --- | --- | --- |
+| Git | 任意新版 | 克隆时关掉换行转换，见下一节 |
+| Node.js | 22 LTS | 测试用到 `--experimental-strip-types`，需要 22.6 以上 |
+| pnpm | 10 | `npm i -g pnpm@10`，或 `corepack enable` |
+| Rust | stable，至少 1.92 | 用 rustup 安装，工具链选 `x86_64-pc-windows-msvc` |
+| Visual Studio 2022 Build Tools | — | 勾选「使用 C++ 的桌面开发」，带 Windows SDK |
+| WebView2 运行时 | — | Windows 11 自带；Windows 10 没有的话去微软官网装 Evergreen 版 |
+
+装完开一个新的 PowerShell，确认 `node -v`、`pnpm -v`、`cargo -V` 都有输出。
+
+## 2. 拉仓库、装依赖
+
+```powershell
+git clone -c core.autocrlf=false https://github.com/Sadlux9527/C2_Desktop.git
+cd C2_Desktop
+pnpm install --frozen-lockfile
+pnpm exec playwright install webkit chromium
+```
+
+`core.autocrlf=false` 不能省。`tests/faults/*.patch` 要原样打到源码上，换行被转成 CRLF 之后 `git apply` 会对不上。
+
+## 3. 跑测试
+
+```powershell
+pnpm test          # 类型检查、node 测试、前端测试（WebKit 和 Chromium 各跑一遍）
+pnpm verify        # 全部；第一次要从头编 Rust，比较久
+pnpm test:repeat   # 连接、重连、发件箱相关的测试连跑 10 轮，抓偶发失败
+pnpm faults        # 把修过的 bug 放回去，看测试能不能发现
+```
+
+`pnpm verify` 依次跑：类型检查和前端测试 → Rust 测试 → 构建 coretest → 双窗口冒烟 → 两项端到端。最后两项要用到假官方程序和凭据隔离，目前只有 macOS 版，在 Windows 上显示「跳过」，这是正常的。
+
+每一步的输出在 `tmp\verify\`，失败时这里还有截图。
+
+`pnpm bench`（性能）和 `pnpm soak`（长跑）目前只有 macOS 版，在 Windows 上会直接提示后退出。
+
+coretest 的标识是 `io.urd.desktop.coretest`，登录状态和正式版分开，但本机数据目录 `%APPDATA%\C2Refresh` 是共用的。这台电脑如果装了 Urd Desktop 并在用，跑测试前先把它退出。
+
+## 4. 原生冒烟页（PDF、OCR、文件读写）
+
+这一项不在 `pnpm verify` 里，和 GitHub 上手动触发的 `smoke-windows` 工作流做的是同一件事。它编的是正式版标识的调试程序，同样要先退出已安装的 Urd Desktop。
+
+```powershell
+$env:C2DESK_SMOKE = "1"
+pnpm tauri build --debug --no-bundle -- --locked
+Remove-Item Env:C2DESK_SMOKE
+
+New-Item -ItemType Directory -Force "$env:TEMP\c2doc" | Out-Null
+Copy-Item tests\smoke\samples\* "$env:TEMP\c2doc"
+
+$env:C2DESK_START = "tests/smoke/index.html"
+.\src-tauri\target\debug\urd-desktop.exe
+Remove-Item Env:C2DESK_START
+```
+
+窗口里会自己跑完一遍，结果写在 `%APPDATA%\C2Refresh\test\smoke.json`（找不到就看 `%LOCALAPPDATA%` 下同名路径），最后一行是 `"done": true` 就是跑完了，逐项看有没有失败。中文 OCR 需要系统装了中文识别包；中文版 Windows 一般自带，英文系统可以用管理员 PowerShell 装：
+
+```powershell
+Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"
+```
+
+## 5. 只有真机能看的地方
+
+自动测试过了以后，用 coretest（`src-tauri\target\debug\urd-desktop.exe`，`pnpm verify` 已经编好）或正式安装包，用测试账号手动看一遍：
+
+1. 首次打开：隐私条款 → 激活 → 上线。
+2. 官方 C2 Cloud 在运行时的接管：选「先不接管」后官方仍在线；再点接管，官方退出、Urd 连上。
+3. 凭据存在 Windows 凭据管理器里，重启后不用重新激活。
+4. 对话归档写到一半时结束进程，重启后能恢复；每日备份能还原。
+5. 本机终端、`git` 相关面板（改动、PR 标记）能用，路径里有中文或空格也正常。
+6. 拖文件到输入框、粘贴图片、扫描件 PDF 识别。
+7. 高 DPI（125%、150% 缩放）下界面不糊、不错位；输入法候选框位置正确。
+
+## 6. 反馈结果
+
+把下面这些发回来就够了：
+
+- `pnpm verify` 最后打印的那张表（每一步 ✔ / ✖ 和用时）。
+- 失败的那一步在 `tmp\verify\` 里对应的 `.log` 和截图。
+- 冒烟页的 `smoke.json`。
+- 手动检查里不对的地方，附截图。
+
+发之前看一眼日志：测试只用临时生成的假账号和假凭据，但手动检查用过真账号的话，截图里可能有账号名或对话内容。

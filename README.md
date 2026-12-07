@@ -127,7 +127,10 @@ pnpm install
 pnpm typecheck     # TypeScript 类型检查
 pnpm build         # 前端生产构建
 pnpm tauri dev     # 启动本地桌面端调试窗口
+pnpm verify        # 全部测试
 ```
+
+在 Windows 上搭环境、跑测试和手动检查，见 [tests/README-windows.md](tests/README-windows.md)。
 
 ## 反馈
 
