@@ -278,13 +278,14 @@ export function DialogHost() {
   const panel = useRef<HTMLFormElement>(null);
   const back = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
+  // 用 layout effect：焦点在打开它的那次点击里就进框。WebKit 的 effect 会晚一拍，期间按 Esc 落在 body 上，框关不掉
+  useLayoutEffect(() => {
     if (req) {
       back.current = document.activeElement as HTMLElement;
       setShown(req); setLeaving(false); setText(req.input?.value || "");
     } else if (shown) setLeaving(true);
   }, [req]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!shown || leaving) return;
     const el = panel.current?.querySelector<HTMLElement>("input, [data-autofocus]");
     el?.focus(); if (el instanceof HTMLInputElement) el.select();

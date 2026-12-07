@@ -46,7 +46,8 @@ export function SettingsModal() {
   useEffect(() => {
     if (!tab) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || document.querySelector(".dlg-host:not([data-leaving])")) return;
+      // 上层对话框已经处理过这次 Esc（preventDefault）就不再关设置
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".dlg-host:not([data-leaving])")) return;
       e.preventDefault(); closeSettings();
     };
     window.addEventListener("keydown", onKey);

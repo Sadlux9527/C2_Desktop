@@ -14,8 +14,8 @@ async function onDisk(): Promise<string[]> {
   return keys.sort();
 }
 
-/** 等后台写盘写完：Windows CI 上的 WebKit 写 40 多页要一秒以上，这里只是等它，不是测速度 */
-const DISK = { timeout: 10_000 };
+/** 等后台写盘写完：Windows 上的 WebKit 每次写盘事务要 0.2 秒以上（CI 一秒多，真机测过 10 秒多），这里只是等它，不是测速度 */
+const DISK = { timeout: 30_000 };
 
 let cache: typeof import("../../src/history-cache"), now = 0;
 beforeEach(async () => {
@@ -46,7 +46,7 @@ test("超过 40 个对话，先丢最久没打开的；刚重新打开过的留�
   cache = await restart();
   expect(await cache.readPage(id(2))).toBeNull();
   expect((await cache.readPage(id(1)))?.events).toEqual(page(1));
-});
+}, 40_000);
 
 test("内容相同才算同一页", () => {
   const a = page(1);
