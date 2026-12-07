@@ -9,7 +9,7 @@ CI 每次推送都会在 `windows-latest` 上跑 `pnpm verify`。这份说明用
 | Git | 任意新版 | 克隆时关掉换行转换，见下一节 |
 | Node.js | 22 LTS | 测试用到 `--experimental-strip-types`，需要 22.6 以上 |
 | pnpm | 10 | `npm i -g pnpm@10`，或 `corepack enable` |
-| Rust | stable，至少 1.92 | 用 rustup 安装，工具链选 `x86_64-pc-windows-msvc` |
+| Rust | stable，至少 1.94 | 用 rustup 安装，工具链选 `x86_64-pc-windows-msvc`；已装过的先 `rustup update stable` |
 | Visual Studio 2022 Build Tools | — | 勾选「使用 C++ 的桌面开发」，带 Windows SDK |
 | WebView2 运行时 | — | Windows 11 自带；Windows 10 没有的话去微软官网装 Evergreen 版 |
 
