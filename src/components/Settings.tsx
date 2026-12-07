@@ -2,7 +2,7 @@ import {
   CardIcon, ClockIcon, CloseIcon, CloudIcon, FileIcon, McpIcon, PackageIcon, PaletteIcon, SlidersIcon,
   SupportIcon, TerminalIcon, UserIcon, ZapIcon, type Icon,
 } from "./icons";
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import { isCoreMode } from "../bridge";
 import { cloudOn, useC2, type SettingsTab } from "../store";
 import { SchedulesTab } from "./CoreAuto";
@@ -43,7 +43,8 @@ export function SettingsModal() {
   const unread = useBilling(unreadOf);
   const tabs = TABS.filter((t) => (cloud || !CLOUD_TABS.has(t.id)) && (t.id !== "support" || supportOn));
 
-  useEffect(() => {
+  // 用 layout effect：窗口画出来时 Esc 就已经管用。WebKit 的 effect 会晚一拍，刚打开就按 Esc 会落空
+  useLayoutEffect(() => {
     if (!tab) return;
     const onKey = (e: KeyboardEvent) => {
       // 上层对话框已经处理过这次 Esc（preventDefault）就不再关设置
