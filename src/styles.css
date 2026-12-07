@@ -94,10 +94,12 @@ input, textarea, select { font: inherit; color: inherit; }
 ::-webkit-scrollbar-thumb { background: var(--dsh-claude-scrollbar); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--dsh-claude-scrollbar-hover); background-clip: content-box; }
 
-/* 遮挡期间直接显示对话、轮次导航和侧栏状态，避免 WebKit 为已移除的行保留动画和过渡。 */
-:root[data-page-hidden] :is(.chat-wrap, .chat-wrap *, .conv, .conv *),
-:root[data-page-hidden] :is(.chat-wrap, .chat-wrap *, .conv, .conv *)::before,
-:root[data-page-hidden] :is(.chat-wrap, .chat-wrap *, .conv, .conv *)::after {
+/* 遮挡期间整页不跑过渡和动画，回到窗口后照常。被遮挡的 WebKit 不出帧，每次样式变化留下的过渡、动画对象
+   等不到派发事件就一直占着内存：已移除的对话行，和顶栏用量条、额度圈、输入框这类反复变化的元素都会这样。
+   对话框外壳靠 animationend 卸载，不能停。 */
+:root[data-page-hidden] :not(.dlg-host),
+:root[data-page-hidden] :not(.dlg-host)::before,
+:root[data-page-hidden] :not(.dlg-host)::after {
   animation: none !important;
   transition: none !important;
 }
