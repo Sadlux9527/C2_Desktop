@@ -295,13 +295,12 @@ async function status(raw: string) {
   if (step.forget) key = null;
   if (step.patch && Object.keys(step.patch).length) await patchConn(c.id, step.patch);
   if (state !== "online") return;
-  // 官方窗口上线时会问的几样：Claude 登录还剩几天（一天一次）、订阅、工单
+  // Claude 登录还剩几天（一天一次）；订阅和工单由主窗口的 store 订阅查询。
   const day = new Date().toDateString();
   if (!c.joined || localStorage.getItem("c2desk-login-day") !== day) {
     localStorage.setItem("c2desk-login-day", day);
     control({ t: "account_get" }).catch(() => {});
   }
-  for (const t of ["sub_get", "ticket_list"]) control({ t }).catch(() => {});
 }
 
 function listen() {

@@ -16,7 +16,6 @@ import type { CloudRecord } from "./cloud/panel";
 import { setUploadNote, useUploads } from "./cloud/upload";
 import { cloudShell } from "./cloud/shell";
 import { onSettingsError, onSettingsMsg, serverText, watchClipboardCode } from "./cloud/settings";
-import { billingOnline } from "./cloud/billing";
 import {
   CTX_ADVICE_AT, HANDOFF_PROMPT, HANDOFF_READY, checkIdleAdvice, ctxAdvice, dropHandoff, keepSummary,
   noteIdleSession, onHandoffEvent, onHandoffHistory, takeSummary, touchIdleSession, watchHandoff,
@@ -1128,14 +1127,5 @@ export const useC2 = create<C2State>((set, get, api) => {
 
 // 未读的蓝点重启后还在
 useC2.subscribe((s, was) => { if (s.unreadSessions !== was.unreadSessions) save({ unread: s.unreadSessions }); });
-
-// 订阅和工单：连上服务器、也认出是 Cloud 账号了才问（两件事谁先到都行）；换账号、断线重连后再问一次
-let billed = false;
-useC2.subscribe((s) => {
-  const on = s.conn === "ready" && s.status === "online" && cloudOn(s);
-  if (on === billed) return;
-  billed = on;
-  if (on) billingOnline();
-});
 
 setUploadNote((name, error) => useC2.getState().localNote(`${name}：${error}`, "err"));

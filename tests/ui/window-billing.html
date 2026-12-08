@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8">
+  <div id="root"></div>
+  <script>
+    // This window has no Vitest runner; load Vite's instrumented dynamic imports directly.
+    globalThis.__vitest_browser_runner__ = { wrapDynamicImport: (load, specifier) => load(specifier) };
+  </script>
+  <script type="module" src="./window-billing-fixture.ts"></script>
+</html>

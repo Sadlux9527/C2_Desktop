@@ -7,6 +7,8 @@ import { watchAppUpdate } from "./app-update";
 import { isShell } from "./bridge";
 import { startAuto } from "./core/auto";
 import { initCore, ownsCore } from "./core/conn";
+import { billingOnline } from "./cloud/billing";
+import { cloudOn, useC2 } from "./store";
 import { bootMark, warmHistoryDb } from "./history-cache";
 import { isPopout, popoutTab } from "./popout-link";
 import { noticeLastCrash, reportError, watchErrors } from "./error-report";
@@ -52,6 +54,16 @@ if (isPopout) {
     root.render(<BootErrorBoundary><panel.PopoutPanel tab={tab} /><ui.DialogHost /></BootErrorBoundary>);
   });
 } else {
+  // 订阅和工单只由主窗口查询；连上且认出 Cloud 账号后问一次，离线或换账号后可再问。
+  let billed = false;
+  const refreshBilling = (s: ReturnType<typeof useC2.getState>) => {
+    const on = s.conn === "ready" && s.status === "online" && cloudOn(s);
+    if (on === billed) return;
+    billed = on;
+    if (on) billingOnline();
+  };
+  useC2.subscribe(refreshBilling);
+  refreshBilling(useC2.getState());
   root.render(<BootErrorBoundary><App /></BootErrorBoundary>);
   requestAnimationFrame(() => requestAnimationFrame(() => { bootMark("新界面首帧"); warmHistoryDb(); }));
   void announce();
