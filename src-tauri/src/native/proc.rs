@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -79,25 +81,49 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
-fn reader<R: Read + Send + 'static>(mut r: R, cap: usize) -> std::thread::JoinHandle<(Vec<u8>, bool)> {
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut buf = [0u8; 65536];
-        let mut truncated = false;
-        loop {
-            match r.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    let room = cap.saturating_sub(out.len());
-                    if n > room {
-                        truncated = true;
-                    }
-                    out.extend_from_slice(&buf[..n.min(room)]);
+#[derive(Default)]
+struct CapturedOutput {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
+struct OutputReader {
+    retained: Arc<Mutex<Option<CapturedOutput>>>,
+    worker: JoinHandle<()>,
+}
+
+impl OutputReader {
+    fn new(mut pipe: impl Read + Send + 'static, cap: usize) -> Self {
+        let retained = Arc::new(Mutex::new(Some(CapturedOutput::default())));
+        let capture = Arc::clone(&retained);
+        let worker = std::thread::spawn(move || {
+            let mut buf = [0u8; 65536];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
                 }
+                let mut slot = capture.lock().unwrap();
+                let Some(out) = slot.as_mut() else {
+                    // Keep inherited pipes open after the deadline so later background
+                    // writes do not get a broken pipe, but no longer retain any bytes.
+                    drop(slot);
+                    let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+                    break;
+                };
+                let room = cap - out.bytes.len();
+                out.truncated |= n > room;
+                out.bytes.extend_from_slice(&buf[..n.min(room)]);
             }
+        });
+        Self { retained, worker }
+    }
+
+    fn finish(self) -> CapturedOutput {
+        if self.worker.is_finished() {
+            let _ = self.worker.join();
         }
-        (out, truncated)
-    })
+        self.retained.lock().unwrap().take().unwrap_or_default()
+    }
 }
 
 pub fn run(a: &Value) -> R {
@@ -151,24 +177,36 @@ pub fn run(a: &Value) -> R {
     if let (Some(data), Some(mut w)) = (stdin, child.stdin.take()) {
         std::thread::spawn(move || { let _ = w.write_all(&data); });
     }
-    let out = reader(child.stdout.take().ok_or("no stdout")?, cap);
-    let err = reader(child.stderr.take().ok_or("no stderr")?, cap);
+    let out = OutputReader::new(child.stdout.take().ok_or("no stdout")?, cap);
+    let err = OutputReader::new(child.stderr.take().ok_or("no stderr")?, cap);
 
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) if t0.elapsed() >= timeout => {
-                timed_out = true;
-                kill_tree(&mut child);
-                break child.wait().ok();
+    let mut child_done = false;
+    let mut status = None;
+    let timed_out = loop {
+        if !child_done {
+            match child.try_wait() {
+                Ok(None) => {}
+                result => {
+                    child_done = true;
+                    status = result.ok().flatten();
+                }
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => break None,
         }
+        if child_done && out.worker.is_finished() && err.worker.is_finished() {
+            break false;
+        }
+        let remaining = timeout.saturating_sub(t0.elapsed());
+        if remaining.is_zero() {
+            break true;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(10)));
     };
-    let (o, ot) = out.join().unwrap_or_default();
-    let (e, et) = err.join().unwrap_or_default();
+    if timed_out && !child_done {
+        kill_tree(&mut child);
+        status = child.wait().ok();
+    }
+    let out = out.finish();
+    let err = err.finish();
     let code = status.and_then(|s| s.code()).unwrap_or(-1);
     #[cfg(unix)]
     let signal = { use std::os::unix::process::ExitStatusExt; status.and_then(|s| s.signal()).unwrap_or(0) };
@@ -176,14 +214,18 @@ pub fn run(a: &Value) -> R {
     let signal = 0;
     let text = |b: Vec<u8>| if b64out { b64().encode(b) } else { String::from_utf8_lossy(&b).into_owned() };
     Ok(json!({
-        "code": code, "signal": signal, "stdout": text(o), "stderr": text(e),
-        "truncated": ot || et, "timedOut": timed_out, "ms": t0.elapsed().as_millis() as u64, "exe": shown(&exe),
+        "code": code, "signal": signal, "stdout": text(out.bytes), "stderr": text(err.bytes),
+        "truncated": out.truncated || err.truncated, "timedOut": timed_out, "ms": t0.elapsed().as_millis() as u64, "exe": shown(&exe),
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PIPE_FIXTURE: &str = "native::proc::tests::proc_pipe_fixture";
+    const PIPE_FIXTURE_ADDR: &str = "URD_PROC_PIPE_FIXTURE_ADDR";
+    const PIPE_FIXTURE_HOLDER: &str = "URD_PROC_PIPE_FIXTURE_HOLDER";
 
     #[test]
     fn windows_names_prefer_real_programs() {
@@ -224,5 +266,78 @@ mod tests {
         let r = run(&json!({ "exe": "/bin/sh", "args": ["-c", "sleep 20 & sleep 20; echo no"], "timeoutMs": 300 })).unwrap();
         assert_eq!(r["timedOut"], true);
         assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    #[ignore = "subprocess fixture"]
+    fn proc_pipe_fixture() {
+        // Only when the test below starts it; a plain `--include-ignored` run passes by.
+        let Ok(addr) = std::env::var(PIPE_FIXTURE_ADDR) else { return };
+        if std::env::var_os(PIPE_FIXTURE_HOLDER).is_some() {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.write_all(b"ready").unwrap();
+            stream.read_exact(&mut [0]).unwrap();
+            std::io::stdout().write_all(b"background stdout\n").unwrap();
+            std::io::stderr().write_all(b"background stderr\n").unwrap();
+            stream.write_all(b"alive").unwrap();
+            // The test observes EOF when the OS closes this socket at process exit.
+            std::process::exit(0);
+        }
+        println!("parent stdout");
+        eprintln!("parent stderr");
+        let mut holder = Command::new(std::env::current_exe().unwrap());
+        holder.args(["--exact", PIPE_FIXTURE, "--ignored", "--nocapture"])
+            .env(PIPE_FIXTURE_HOLDER, "1")
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            holder.creation_flags(0x0800_0000);
+        }
+        holder.spawn().unwrap();
+        std::process::exit(23);
+    }
+
+    #[tokio::test]
+    async fn deadline_covers_inherited_output_without_stopping_background_process() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::time::timeout;
+
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut request = tokio::task::spawn_blocking(move || run(&json!({
+            "exe": std::env::current_exe().unwrap(),
+            "args": ["--exact", PIPE_FIXTURE, "--ignored", "--nocapture"],
+            "env": { (PIPE_FIXTURE_ADDR): addr },
+            "timeoutMs": Duration::from_secs(1).as_millis(),
+        })));
+
+        let guard = Duration::from_secs(5);
+        let (mut holder, _) = timeout(guard, listener.accept()).await.unwrap().unwrap();
+        let mut ready = [0; 5];
+        timeout(guard, holder.read_exact(&mut ready)).await.unwrap().unwrap();
+        assert_eq!(&ready, b"ready");
+
+        let result = timeout(guard, &mut request).await;
+        let returned_before_release = result.is_ok();
+        let release = holder.write_all(b"x").await;
+        let mut late = Vec::new();
+        timeout(guard, holder.read_to_end(&mut late)).await.unwrap().unwrap();
+        let result = match result {
+            Ok(result) => result,
+            Err(_) => request.await,
+        }.unwrap().unwrap();
+
+        assert_eq!(result["timedOut"], true);
+        assert!(returned_before_release);
+        assert_eq!(result["code"], 23);
+        assert!(result["stdout"].as_str().unwrap().contains("parent stdout"));
+        assert!(result["stderr"].as_str().unwrap().contains("parent stderr"));
+        assert!(!result["stdout"].as_str().unwrap().contains("background stdout"));
+        assert!(!result["stderr"].as_str().unwrap().contains("background stderr"));
+        release.unwrap();
+        assert_eq!(late, b"alive");
     }
 }
