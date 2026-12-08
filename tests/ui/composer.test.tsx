@@ -1,7 +1,8 @@
 import { conv, got, list, show } from "./mount";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Composer } from "../../src/components/Composer";
+import { DOUBLE_ESC_MS } from "../../src/esc-stop";
 import { useC2 } from "../../src/store";
 
 const box = page.getByRole("combobox");
@@ -12,6 +13,11 @@ beforeEach(async () => {
   await list(conv("a"), conv("b"));
   useC2.getState().open("a");
   await show(<Composer />);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  useC2.getState().closeSplit();
 });
 
 test("Enter 发送并清空，Shift+Enter 换行", async () => {
@@ -89,4 +95,61 @@ test("命令不用打全：字母按顺序出现就找得到，从头匹配的�
   await expect.element(box).toHaveValue("/code-review ");
   await userEvent.fill(box, "/zzz");
   await expect.poll(opts).toEqual([]);
+});
+
+test("回答中按 Esc 需连按两次才停，超时重置，点停止按钮一次就停", async () => {
+  await list(conv("a", "甲", { running: true }), conv("b"));
+  const stopBtn = page.getByRole("button", { name: "停止", exact: true });
+  const hint = page.getByRole("status").filter({ hasText: "再按一次 Esc 停止" });
+  await expect.element(stopBtn).toBeVisible();
+  await userEvent.click(box);
+
+  // 第一次按不停，出现提示；过了期限提示消失，再按仍算第一次
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    el().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(got("chat_stop")).toEqual([]);
+    expect(document.body.textContent).toContain("再按一次 Esc 停止");
+    await vi.advanceTimersByTimeAsync(DOUBLE_ESC_MS - 1);
+    expect(document.body.textContent).toContain("再按一次 Esc 停止");
+    await vi.advanceTimersByTimeAsync(1);
+  } finally {
+    vi.useRealTimers();
+  }
+  await expect.element(hint).not.toBeInTheDocument();
+  expect(got("chat_stop")).toEqual([]);
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(hint).toBeVisible();
+  expect(got("chat_stop")).toEqual([]);
+
+  // 期限内紧接着再按一次才停
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => got("chat_stop")).toEqual([{ t: "chat_stop", session: "a" }]);
+  await expect.element(hint).not.toBeInTheDocument();
+
+  // 停止按钮点一下直接停
+  await userEvent.click(stopBtn);
+  await expect.poll(() => got("chat_stop")).toEqual([
+    { t: "chat_stop", session: "a" },
+    { t: "chat_stop", session: "a" },
+  ]);
+});
+
+test("按一次 Esc 后按住不放、或接着打字，再按 Esc 都不算第二次", async () => {
+  await list(conv("a", "甲", { running: true }), conv("b"));
+  const hint = page.getByRole("status").filter({ hasText: "再按一次 Esc 停止" });
+  await userEvent.click(box);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(hint).toBeVisible();
+  // 按住不放时系统自己重复发的那几下
+  el().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true, bubbles: true, cancelable: true }));
+  await expect.element(hint).toBeVisible();
+  await userEvent.keyboard("x");
+  await expect.element(hint).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(hint).toBeVisible();
+  expect(got("chat_stop")).toEqual([]);
+  await userEvent.fill(box, "");
 });

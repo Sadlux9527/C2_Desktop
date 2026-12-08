@@ -1,6 +1,6 @@
 import { chat, conv, fake, got, history, list, push, show } from "./mount";
 import { afterEach, expect, test, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
 import { SplitPane } from "../../src/components/SplitPane";
 import { useC2 } from "../../src/store";
@@ -98,4 +98,29 @@ test("切走的分屏请求失败时，新窗格仍独立加载", async () => {
   expect(state()).toMatchObject({ loading: true, splitLoading: true, splitItems: [] });
   await history("new", seal([user("新窗格的内容")]));
   expect(state()).toMatchObject({ loading: true, splitLoading: false, splitItems: [{ k: "user", text: "新窗格的内容" }] });
+});
+
+test("分屏右侧回答中按 Esc 同样连按两次才停，点停止按钮一次就停", async () => {
+  await list(conv("a"), conv("s", "分屏对话", { running: true }));
+  state().openSplit("s");
+  await show(<div style={{ display: "flex", flexDirection: "column", width: 280, height: 480 }}><SplitPane /></div>);
+  const splitBox = page.getByPlaceholder(/发消息给/);
+  const stopBtn = page.getByRole("button", { name: "停止", exact: true });
+  const hint = page.getByRole("status").filter({ hasText: "再按一次 Esc 停止" });
+  await expect.element(stopBtn).toBeVisible();
+  await userEvent.click(splitBox);
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(hint).toBeVisible();
+  expect(got("chat_stop")).toEqual([]);
+
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => got("chat_stop")).toEqual([{ t: "chat_stop", session: "s" }]);
+  await expect.element(hint).not.toBeInTheDocument();
+
+  await userEvent.click(stopBtn);
+  await expect.poll(() => got("chat_stop")).toEqual([
+    { t: "chat_stop", session: "s" },
+    { t: "chat_stop", session: "s" },
+  ]);
 });

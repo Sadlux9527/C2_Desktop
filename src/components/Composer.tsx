@@ -31,6 +31,7 @@ import { buildPickBlock, pickScopeKey, removePickedCard, updatePickedCard, usePi
 import type { RestoreJournal, SnapshotRecord } from "../rewind";
 import { hasRichMarkdown, md } from "../markdown";
 import { fuzzy } from "../fuzzy";
+import { useEscStop } from "../esc-stop";
 
 let rewindModP: Promise<typeof import("../rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("../rewind"));
@@ -84,7 +85,7 @@ const SLASH: [string, string][] = [
 const CLOUD_SLASH: [string, string][] = [["/handoff", "接力：写一份交接摘要，带着它开新对话"]];
 const slashFor = (cloud: boolean) => (cloud ? [...CLOUD_SLASH, ...SLASH] : SLASH);
 const helpFor = (cloud: boolean) => slashFor(cloud).map(([c, d]) => `${c}  ${d}`).join("\n") +
-  "\n\n! 开头：在项目文件夹里跑命令，输出附在下一条消息里\n@ 文件名：提到项目里的文件\n; 片段名：插入 C2 设置里的片段\n↑↓ 翻历史 · Ctrl+R 搜历史 · Shift+Tab 计划模式 · Esc 停止";
+  "\n\n! 开头：在项目文件夹里跑命令，输出附在下一条消息里\n@ 文件名：提到项目里的文件\n; 片段名：插入 C2 设置里的片段\n↑↓ 翻历史 · Ctrl+R 搜历史 · Shift+Tab 计划模式 · 连按两次 Esc 停止";
 
 type Opt = { v: string | null; n: string; d: string };
 type Pop = { kind: "slash" | "at" | "snip" | "hist"; start: number; word: string; items: Opt[]; idx: number; navigated?: boolean };
@@ -201,6 +202,15 @@ export function Composer({ home }: { home?: boolean }) {
   const [restoreFiles, setRestoreFiles] = useState(false);
   /** 从这里重来时从那条消息里带回来的卡；取消时只去掉它们 */
   const rwCarried = useRef<Set<SentAttachment>>(new Set());
+  /** 点「从这里重来」之前输入框里没发的字：取消、或重来发出去以后放回原处 */
+  const rwDraft = useRef<{ scope: string; text: string } | null>(null);
+  const restoreRwDraft = () => {
+    const saved = rwDraft.current;
+    // 还在重来里、或那条重来的字还没清掉：等清了再放，不盖别的字
+    if (!saved || useC2.getState().rewind || draftBucketOf(saved.scope)(useDrafts.getState()).text) return;
+    rwDraft.current = null;
+    if (saved.text) setTextFor(saved.scope, saved.text);
+  };
   const goal = useGoal((g) => g.goal);
   const [clock, setClock] = useState(Date.now());
   useEffect(() => {
@@ -220,6 +230,7 @@ export function Composer({ home }: { home?: boolean }) {
   const popBlur = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const plan = !!s.planBy[s.current || ""];
   const bang = text.startsWith("!") && !imgs.length && !hasAtt && !ups.length;
+  const escStop = useEscStop(s.running && !bang, s.current, stop);
 
   // 随内容长高。支持 field-sizing 的引擎（WebKit 26.2、WebView2 123 起）由样式自己长高，不用每次按键强制排版。
   // 旧引擎用脚本量：量之前把外框钉在现在的高度，输入框缩回一行去量的那一下只在框里，
@@ -257,7 +268,8 @@ export function Composer({ home }: { home?: boolean }) {
   // 点了「从这里重来」：把那条消息放进输入框，并重置恢复文件勾选 + 查找该轮对应的工作区快照
   // 带附件的消息：附件块变回卡片，输入框里只放打的字
   useEffect(() => {
-    if (!s.rewind) { setRwSnap(null); setRwInterrupted(null); return; }
+    if (!s.rewind) { setRwSnap(null); setRwInterrupted(null); restoreRwDraft(); return; }
+    rwDraft.current ??= { scope: draftScopeRef.current, text };
     setRestoreFiles(false);
     const sp = splitMessage(s.rewind.text);
     // 换掉上一次重来带回来的，刚引用进来的留着
@@ -794,6 +806,7 @@ export function Composer({ home }: { home?: boolean }) {
         attIds: sentAtts.map((a) => a.id),
         carried: sentCarried,
       });
+      restoreRwDraft();
       if (useC2.getState().current === startSession) {
         setPop(null); setRestoreFiles(false); pc.reset();
       }
@@ -813,6 +826,8 @@ export function Composer({ home }: { home?: boolean }) {
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // 按了一次 Esc 以后又去做别的：之前那一次不算了
+    if (e.key !== "Escape") escStop.disarm();
     const el = e.currentTarget;
     // Ctrl+R：历史搜索；再按一次跳到下一条
     if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "r" || e.key === "R")) {
@@ -838,7 +853,8 @@ export function Composer({ home }: { home?: boolean }) {
     }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); return; }
     if (e.key === "Escape" && bang) { e.preventDefault(); put(text.slice(1), 0); return; }
-    if (e.key === "Escape" && s.running) { e.preventDefault(); stop(); return; }
+    // 按住不放时系统重复发的那几下不算第二次
+    if (e.key === "Escape" && s.running) { e.preventDefault(); if (!e.repeat) escStop.press(); return; }
     if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     // ↑ 在第一行（或空框）往回翻；↓ 在最后一行往前，翻过最新一条回到原来打的字
     if (e.key === "ArrowUp" && !text.slice(0, el.selectionStart).includes("\n") && hist.current.length) {
@@ -1063,9 +1079,10 @@ export function Composer({ home }: { home?: boolean }) {
                 popBlur.current = setTimeout(() => { if (blurred === popSeq.current) setPop(null); }, 150);
               }}
               onPaste={pasteFiles} />
+            {escStop.armed && <span className="stop-confirm" role="status">再按一次 Esc 停止</span>}
             <div className="inline-actions">
               {s.running && !bang && (
-                <button type="button" className="inline-stop" onClick={stop} title="停止（Esc）" aria-label="停止" />
+                <button type="button" className="inline-stop" onClick={() => { escStop.disarm(); stop(); }} title="停止（连按两次 Esc）" aria-label="停止" />
               )}
               {(!s.running || hasContent) && (
                 <button

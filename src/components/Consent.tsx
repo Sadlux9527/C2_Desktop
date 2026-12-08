@@ -40,10 +40,11 @@ function Ask({ c }: { c: Consent }) {
       <div className="ask-body">
         <code>{c.summary}</code>
       </div>
-      <div className="qfoot row">
+      <div className="qfoot qrow row">
         <button type="button" className="primary" disabled={replying} onClick={() => reply(c.id, true)}>允许</button>
         <button type="button" className="danger" disabled={replying} onClick={() => reply(c.id, false)}>拒绝</button>
         {c.tool === "exec" && <button type="button" className="ghost" disabled={replying} onClick={() => reply(c.id, true, true)}>这条命令以后不问</button>}
+        <span className="hint">Enter 允许 · Esc 拒绝</span>
       </div>
     </div>
   );

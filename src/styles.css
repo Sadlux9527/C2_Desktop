@@ -651,6 +651,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .qcard.done { box-shadow: none; border-color: var(--border-2); }
 .qcard.sending { opacity: 0.7; }
 .qhead { display: flex; align-items: center; gap: 8px; padding: 11px 16px; background: var(--table-head); border-bottom: 1px solid var(--border-1); }
+.qhead-ic { flex: none; color: var(--ink-2); }
 .qhead .qt { margin: 0; font: 500 14px/22px var(--font-ui); color: var(--ink); text-wrap: pretty; flex: 1; }
 .qh { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; flex: none; }
 .opts { display: flex; flex-direction: column; }
@@ -756,6 +757,8 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 
 /* 行内内嵌发送 ↵ 与停止 ○■ 按钮（DSH inline.css:330-441） */
 .inline-actions { position: absolute; right: 7px; bottom: 7px; display: inline-flex; align-items: center; gap: 3px; }
+/* 「再按一次 Esc 停止」：贴在输入框外面的右上角，不盖输入框里的字 */
+.stop-confirm { position: absolute; right: 8px; bottom: calc(100% + 4px); padding: 1px 6px; border-radius: var(--r-xs); background: var(--canvas); font-size: 12px; line-height: 18px; color: var(--ink-3); white-space: nowrap; pointer-events: none; }
 .inline-send, .inline-stop { position: relative; width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: transparent; transition: color var(--dur-feedback), background-color var(--dur-feedback); }
 .inline-send { color: var(--ink); }
 .composer.draft-empty .inline-send { color: var(--ink-4); opacity: 1; }
@@ -1073,6 +1076,9 @@ select.dlg-input.att-input { padding-right: 6px; }
 .consent-note { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask code { display: block; font: 12.5px/1.5 var(--font-code); padding: 8px 10px; border-radius: 8px; background: var(--surface); white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
 .ask .row { display: flex; gap: 8px; align-items: center; }
+/* 这两个键只在焦点落在卡片上时管用，焦点在别处（比如输入框）时不提示；位置一直留着，不挪按钮 */
+.ask .hint { visibility: hidden; }
+.ask:focus .hint { visibility: visible; }
 .ask .left { margin-left: auto; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
 
 /* 首页（界面第 4 批：DSH classic 居中版 + studio 仪表盘版 + 可选水波纹画布） */

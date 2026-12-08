@@ -78,7 +78,7 @@ Urd Desktop 内置了 [C2 Cloud 的开源核心](https://github.com/c2lycloud/c2
 | 开关计划模式 | `⇧ Tab` | `Shift + Tab` |
 | 设置 / 快捷键表 | `⌘ ,` / `⌘ /` | `Ctrl + ,` / `Ctrl + /` |
 | 搜历史输入 | `⌃ R` | `Ctrl + R` |
-| 停止生成 / 取消编辑 / 收起选中工具条 | `Esc` | `Esc` |
+| 停止生成（连按两次）/ 取消编辑 / 收起选中工具条 | `Esc` | `Esc` |
 
 ---
 

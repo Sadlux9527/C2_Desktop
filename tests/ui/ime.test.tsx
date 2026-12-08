@@ -3,6 +3,7 @@ import { conv, fake, got, history, list, push, show } from "./mount";
 import { beforeEach, expect, test } from "vitest";
 import { page, userEvent, type Locator } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
+import { Composer } from "../../src/components/Composer";
 import { RightPanel } from "../../src/components/Panel";
 import { useC2 } from "../../src/store";
 import { question, seal, user } from "../unit/events";
@@ -65,4 +66,14 @@ test("输出页的命令框：选字的回车不会提前运行", async () => {
   await userEvent.click(box);
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => ran).toEqual(["echo 你好"]);
+});
+
+test("回答中：中文输入法选字时按 Esc 不算停止也不弹提示", async () => {
+  await show(<Composer />);
+  const box = page.getByRole("combobox");
+  await userEvent.click(box);
+  await choosing(box, "Escape");
+  await choosing(box, "Escape");
+  expect(got("chat_stop")).toEqual([]);
+  await expect.element(page.getByText("再按一次 Esc 停止")).not.toBeInTheDocument();
 });

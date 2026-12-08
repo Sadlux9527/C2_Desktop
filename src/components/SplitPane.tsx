@@ -22,6 +22,7 @@ import { displayTitle } from "../title";
 import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToSplit } from "../quote";
 import { keepRow, pinRow } from "../chat-scroll";
+import { useEscStop } from "../esc-stop";
 
 export function SplitPane() {
   const s = useC2(useShallow((st) => ({
@@ -59,6 +60,7 @@ export function SplitPane() {
 
   const session = s.sessions.find((c) => c.id === s.id);
   const running = !!session?.running;
+  const escStop = useEscStop(running, s.id, stopSplit);
 
   useLayoutEffect(() => {
     follow.current = true;
@@ -237,11 +239,13 @@ export function SplitPane() {
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); }
-                else if (e.key === "Escape" && running) { e.preventDefault(); stopSplit(); }
+                else if (e.key === "Escape" && running) { e.preventDefault(); if (!e.repeat) escStop.press(); }
+                if (e.key !== "Escape") escStop.disarm();
               }}
             />
+            {escStop.armed && <span className="stop-confirm" role="status">再按一次 Esc 停止</span>}
             <div className="inline-actions">
-              {running && <button type="button" className="inline-stop" onClick={stopSplit} title="停止右侧对话（Esc）" aria-label="停止" />}
+              {running && <button type="button" className="inline-stop" onClick={() => { escStop.disarm(); stopSplit(); }} title="停止右侧对话（连按两次 Esc）" aria-label="停止" />}
               {(!running || !!text.trim()) && (
                 <button
                   type="button"

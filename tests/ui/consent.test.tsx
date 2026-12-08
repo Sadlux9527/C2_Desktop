@@ -132,10 +132,13 @@ test.each([["Enter", true], ["Escape", false]] as const)("卡片上按 %s 回复
   await show(<div onKeyDown={outside}><button type="button">前一个控件</button><Consents /></div>);
   await request(`echo ${key}`);
   await expect.element(allow).toBeVisible();
+  const keysHint = page.getByText("Enter 允许 · Esc 拒绝", { exact: true });
   const card = allow.element().closest(".ask")!;
   (button("前一个控件").element() as HTMLButtonElement).focus();
+  await expect.element(keysHint).not.toBeVisible();
   await userEvent.tab();
   expect(document.activeElement).toBe(card);
+  await expect.element(keysHint).toBeVisible();
   for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
     card.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...ime }));
     expect(replies).toEqual([]);

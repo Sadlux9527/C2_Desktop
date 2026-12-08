@@ -2,7 +2,7 @@
 import { chat, fake, history, push } from "../ui/mount";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import App from "../../src/App";
 import { saveHomePrefs } from "../../src/components/Home";
 import { put, useDisk } from "../ui/disk";
@@ -132,6 +132,8 @@ const failedTalk = [
   { id: 6, at: T + 9, kind: "text", text: "测试没过：有两条断言失败，我先看报错。" },
   { id: 7, at: T + 9, kind: "mark", text: "m1" },
 ] as never;
+/** 回答中按了一次 Esc：停止按钮旁的提示 */
+shots["stop-confirm"] = async () => { await talking(); await page.getByRole("combobox").click(); await userEvent.keyboard("{Escape}"); };
 shots["steps-failed"] = async () => { st().open("d"); await history("d", failedTalk); };
 /** 选中最后一条回答里的一句：工具条浮在上面 */
 const selectAnswer = async () => {
