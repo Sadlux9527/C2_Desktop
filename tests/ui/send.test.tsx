@@ -1,12 +1,17 @@
 // 发出去的消息：服务器没回话、没连上、不收的时候，人看到什么、服务器收到什么。按一次就该够。
 import { chat, conv, fake, got, history, list, push, show } from "./mount";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { invoke } from "@tauri-apps/api/core";
 import { Chat } from "../../src/components/Chat";
 import { mark, seal, stats, text, user } from "../unit/events";
 import { Composer } from "../../src/components/Composer";
+import { restoreUnacked, type Unacked } from "../../src/cloud/send";
 import { useC2 } from "../../src/store";
 import type { ChatEvent } from "../../src/timeline";
+
+vi.hoisted(() => vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] }));
+afterAll(() => { vi.useRealTimers(); });
 
 const box = page.getByRole("combobox");
 const waiting = () => [...document.querySelectorAll(".outbox-row")].map((x) => x.textContent!);
@@ -17,6 +22,7 @@ const type = async (text: string) => { await userEvent.fill(box, text); await us
 /** 服务器收下并开始处理，免得留到下一个测试 */
 const arrive = async () => {
   for (const m of got("chat_send")) { await event("", "accepted", m.id); await event(m.session || "new1", m.session ? "user" : "created", m.text); }
+  for (const session of new Set(got("chat_send").map((m) => m.session).filter(Boolean))) await event(session, "status", "idle");
 };
 
 beforeEach(async () => {
@@ -30,9 +36,9 @@ afterEach(async () => {
   await arrive();
   useC2.setState({ error: "", convMove: null });
 });
-const inChat = async () => {
-  useC2.getState().open("a");
-  await history("a", [[1, "user", "旧的一句"]] as unknown as ChatEvent[]);
+const inChat = async (session = "a") => {
+  useC2.getState().open(session);
+  await history(session, [[1, "user", "旧的一句"]] as unknown as ChatEvent[]);
   await show(<Composer />);
 };
 
@@ -85,6 +91,352 @@ test("等连接的消息可以取回来改", async () => {
   expect(waiting()).toEqual([]);
   await push("c2ly-status", "online");
   expect(texts()).toEqual([]);
+});
+
+const openRecoveryChat = async (session: string) => {
+  useC2.getState().open(session);
+  await history(session, []);
+  await show(<><Chat /><Composer /></>);
+};
+const expireSends = () => vi.advanceTimersByTimeAsync(4 * 60_000);
+const sendOfflinePair = async () => {
+  fake.on.core_send_tracked = () => false;
+  await push("c2ly-status", "connecting");
+  for (const line of ["断线第一条", "断线第二条"]) {
+    await type(line);
+    await expect.element(box).toHaveValue("");
+  }
+  await expect.poll(waiting).toHaveLength(2);
+};
+
+for (const draft of ["", "正在输入的新草稿"]) {
+  test(`同时过期的两条都能找回，${draft ? "不覆盖已有草稿" : "第一条回到空输入框"}`, async () => {
+    const session = draft ? "expiry-busy" : "expiry-empty";
+    await openRecoveryChat(session);
+    await sendOfflinePair();
+    if (draft) await userEvent.fill(box, draft);
+    await expireSends();
+    await expect.element(box).toHaveValue(draft || "断线第一条");
+    await expect.element(page.getByText(/请再发一次：\s*断线第二条/)).toBeVisible();
+    if (draft) await expect.element(page.getByText(/请再发一次：\s*断线第一条/)).toBeVisible();
+    await history(session, []);
+    await expect.element(page.getByText(/请再发一次：\s*断线第二条/)).toBeVisible();
+    await userEvent.fill(box, "");
+  });
+}
+
+test("在另一个账号时过期：不串到那边，切回来后两条都还在", async () => {
+  const session = "expiry-account";
+  await openRecoveryChat(session);
+  await sendOfflinePair();
+  try {
+    await useC2.getState().switchAccount("c2");
+    await expect.poll(() => useC2.getState().prefs.active).toBe("c2");
+    await list(conv(session));
+    useC2.getState().open(session);
+    await history(session, []);
+    await expireSends();
+    await expect.element(box).toHaveValue("");
+    await expect.element(page.getByText(/断线第一条|断线第二条/)).not.toBeInTheDocument();
+  } finally {
+    await useC2.getState().switchAccount("c1");
+    await expect.poll(() => useC2.getState().prefs.active).toBe("c1");
+  }
+  await list(conv(session));
+  useC2.getState().open(session);
+  await history(session, []);
+  await expect.element(box).toHaveValue("断线第一条");
+  await expect.element(page.getByText(/请再发一次：\s*断线第二条/)).toBeVisible();
+  await userEvent.fill(box, "");
+});
+
+test("对话里下一条成功发出后，重载历史不再显示退回提示", async () => {
+  const session = "expiry-sent";
+  await openRecoveryChat(session);
+  await sendOfflinePair();
+  await expireSends();
+  const note = page.getByText(/请再发一次：\s*断线第二条/);
+  await expect.element(note).toBeVisible();
+  await useC2.getState().send("断线第一条", []);
+  await expect.element(note).toBeVisible();
+  delete fake.on.core_send_tracked;
+  await push("c2ly-status", "online");
+  await expect.poll(texts).toEqual([[session, "断线第一条"]]);
+  await history(session, []);
+  await expect.element(note).not.toBeInTheDocument();
+  await userEvent.fill(box, "");
+});
+
+test("首页下一条成功发出后，收起发件箱里的退回提示", async () => {
+  await show(<Composer home />);
+  await sendOfflinePair();
+  await expireSends();
+  const note = page.getByText(/请再发一次：\s*断线第二条/);
+  await expect.element(note).toBeVisible();
+  delete fake.on.core_send_tracked;
+  await push("c2ly-status", "online");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(texts).toEqual([[null, "断线第一条"]]);
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+for (const secondsBehind of [0, 2]) {
+  test(`历史核销漏确认的发送（服务器时钟差 ${secondsBehind} 秒），重连不再发`, async () => {
+    const session = `history-clock-${secondsBehind}`;
+    const { send } = useC2.getState();
+    await inChat(session);
+    const at = Math.floor(Date.now() / 1000);
+    await history(session, [{ id: 20, kind: "user", at: at - 3, text: "旧消息" }]);
+    await send("继续", []);
+    const first = got("chat_send")[0];
+    await history(session, [{ id: 21, kind: "user", at: at - secondsBehind, text: first.text }]);
+    await push("c2ly-status", "offline|session ended; reconnecting");
+    await push("c2ly-status", "online");
+    expect(got("chat_send").map((m) => m.id)).toEqual([first.id]);
+  });
+}
+
+test("同文旧历史不核销新消息，重连用原来的确认 ID", async () => {
+  const session = "history-old";
+  await inChat(session);
+  const at = Math.floor(Date.now() / 1000);
+  const old = { id: 20, kind: "user", at: at + 2, text: "继续" };
+  await history(session, [old]);
+  vi.setSystemTime((at + 1) * 1000);
+  await useC2.getState().send("继续", []);
+  const first = got("chat_send")[0];
+  await history(session, [old]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  await expect.poll(() => got("chat_send").map((m) => m.id)).toEqual([first.id, first.id]);
+});
+
+test("还没拉到历史就发的消息：之后才到的旧历史不核销它", async () => {
+  const session = "history-unknown";
+  useC2.getState().open(session);
+  await useC2.getState().send("继续", []);
+  const first = got("chat_send")[0];
+  await history(session, [{ id: 5, kind: "user", at: 1, text: "继续" }]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  await expect.poll(() => got("chat_send").map((m) => m.id)).toEqual([first.id, first.id]);
+});
+
+test("两条同文里只有后发的被服务器接受：历史新增一条算它的，先发的重连再发", async () => {
+  const session = "history-accepted-first";
+  await inChat(session);
+  const old = { id: 20, kind: "user", at: 1, text: "旧消息" };
+  await history(session, [old]);
+  await useC2.getState().send("继续", []);
+  await useC2.getState().send("继续", []);
+  const [first, second] = got("chat_send");
+  await event("", "accepted", second.id);
+  await history(session, [old, { id: 21, kind: "user", at: 2, text: "继续" }]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  await expect.poll(() => got("chat_send").map((m) => m.id)).toEqual([first.id, second.id, first.id]);
+});
+
+test("历史只补回已实时核销的同文旧句时重发新句，补到第二句后不再重发", async () => {
+  const session = "history-after-live";
+  const { send } = useC2.getState();
+  await inChat(session);
+  const at = Math.floor(Date.now() / 1000);
+  vi.setSystemTime(at * 1000);
+  await history(session, [{ id: 20, kind: "user", at: at - 1, text: "旧消息" }]);
+  await send("继续", []);
+  await event(session, "user", "继续");
+  await send("继续", []);
+  const [first, second] = got("chat_send");
+  const records = [{ id: 21, kind: "user", at: at + 1, text: "继续" }];
+  await history(session, records);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  const ids = [first.id, second.id, second.id];
+  await expect.poll(() => got("chat_send").map((m) => m.id)).toEqual(ids);
+
+  await history(session, [...records, { id: 22, kind: "user", at, text: "继续" }]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  expect(got("chat_send").map((m) => m.id)).toEqual(ids);
+});
+
+test("一条新历史不能替两条同文消息核销，重放历史也不行", async () => {
+  const session = "history-replayed";
+  await inChat(session);
+  const at = Math.floor(Date.now() / 1000);
+  vi.setSystemTime(at * 1000);
+  const initial = { id: 20, kind: "user", at: at - 1, text: "旧消息" };
+  await history(session, [initial]);
+  await useC2.getState().send("继续", []);
+  vi.setSystemTime((at + 2) * 1000);
+  await useC2.getState().send("继续", []);
+  const [first, second] = got("chat_send");
+  const records = [initial, { id: 21, kind: "user", at: at + 1, text: "继续" }];
+  await history(session, records);
+  await history(session, records);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  await expect.poll(() => got("chat_send").map((m) => m.id)).toEqual([first.id, second.id, second.id]);
+});
+
+test("两条同文都在等：第一条历史核销先发项，重放不再核销，补到第二条才核销余项", async () => {
+  const session = "history-ambiguous";
+  await inChat(session);
+  const at = Math.floor(Date.now() / 1000);
+  vi.setSystemTime(at * 1000);
+  await history(session, []);
+  const forgotten: string[] = [];
+  const nativeOutbox = new Map<string, Unacked>();
+  fake.on.core_send_tracked = ({ entry }) => {
+    fake.sent.push(entry.msg);
+    nativeOutbox.set(entry.msg.id, { ...entry, sent: true });
+    return true;
+  };
+  fake.on.core_forget_send = ({ id }) => { forgotten.push(id); nativeOutbox.delete(id); };
+  fake.on.core_update_send_skips = ({ skips }) => {
+    for (const [id, skip] of Object.entries(skips as Record<string, number>)) {
+      const entry = nativeOutbox.get(id);
+      if (entry) entry.skip = skip;
+    }
+  };
+  fake.on.core_snapshot = () => ({ outbox: [...nativeOutbox.values()] });
+  await useC2.getState().send("继续", []);
+  await useC2.getState().send("继续", []);
+  const [first, second] = got("chat_send");
+  const record = { id: 1, kind: "user", at: at + 1, text: "继续" };
+  await history(session, [record]);
+  expect(forgotten).toEqual([first.id]);
+  await history(session, [record]);
+  expect(forgotten).toEqual([first.id]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  await expect.poll(() => got("chat_send").map((m) => m.id)).toEqual([first.id, second.id, second.id]);
+  const snap = await invoke<{ outbox: Unacked[] }>("core_snapshot");
+  restoreUnacked(snap.outbox);
+  await history(session, [record, { ...record, id: 2, at }]);
+  expect(forgotten).toEqual([first.id, second.id]);
+});
+
+test("回答中两条同文都被接受，实时用户消息逐条收起发件箱", async () => {
+  const session = "live-pair";
+  await inChat(session);
+  await list(conv(session, session, { running: true }));
+  await useC2.getState().send("继续", []);
+  await useC2.getState().send("继续", []);
+  for (const m of got("chat_send")) await event("", "accepted", m.id);
+  const accepted = page.getByText("服务器已收到，等 Claude 开始处理");
+  await expect.element(accepted.nth(1)).toBeVisible();
+  await event(session, "user", "继续");
+  await expect.element(accepted.nth(1)).not.toBeInTheDocument();
+  await expect.element(accepted.first()).toBeVisible();
+  await event(session, "user", "继续");
+  await expect.element(accepted.first()).not.toBeInTheDocument();
+});
+
+test("别处的实时用户消息不核销已确认项；一轮闲下来后正常收起", async () => {
+  await inChat();
+  await useC2.getState().send("等这一轮", []);
+  await event("", "accepted", got("chat_send")[0].id);
+  await expect.element(page.getByText("服务器已收到，等 Claude 开始处理")).toBeVisible();
+  await event("a", "user", "别的设备写的");
+  await expect.element(page.getByText("服务器已收到，等 Claude 开始处理")).toBeVisible();
+  await event("a", "status", "idle");
+  await expect.element(page.getByText("服务器已收到，等 Claude 开始处理")).not.toBeInTheDocument();
+});
+
+const holdTrackedReply = () => {
+  let resolve!: (queued: boolean) => void;
+  const promise = new Promise<boolean>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+test("重发 IPC 未返回时不能取回，服务器只收到一次", async () => {
+  await inChat();
+  const reply = holdTrackedReply();
+  let linked = false;
+  let stale: HTMLButtonElement;
+  const enqueue = (msg: { t: string }) => {
+    fake.sent.push(msg);
+    stale.click();
+    return reply.promise;
+  };
+  fake.on.core_send_tracked = ({ entry }) => {
+    if (!linked) return false;
+    return enqueue(entry.msg);
+  };
+  fake.on.control = ({ msg }) => {
+    if (msg.t === "chat_send") return enqueue(msg);
+    fake.sent.push(msg);
+  };
+  await push("c2ly-status", "connecting");
+  await type("即将送出");
+  const take = page.getByRole("button", { name: "取回" });
+  await expect.element(take).toBeVisible();
+  stale = take.element() as HTMLButtonElement;
+  try {
+    linked = true;
+    await push("c2ly-status", "online");
+    await expect.poll(texts).toEqual([["a", "即将送出"]]);
+    await expect.element(take).not.toBeInTheDocument();
+    await expect.element(box).toHaveValue("");
+  } finally {
+    reply.resolve(true);
+    await reply.promise;
+  }
+  expect(texts()).toEqual([["a", "即将送出"]]);
+});
+
+test("重发明确没有入队才恢复取回按钮", async () => {
+  await inChat();
+  const reply = holdTrackedReply();
+  let attempting = false;
+  fake.on.core_send_tracked = () => attempting ? reply.promise : false;
+  fake.on.control = ({ msg }) => { if (msg.t === "chat_send") return reply.promise; fake.sent.push(msg); };
+  await push("c2ly-status", "connecting");
+  await type("还没入队");
+  const take = page.getByRole("button", { name: "取回" });
+  await expect.element(take).toBeVisible();
+  try {
+    attempting = true;
+    await push("c2ly-status", "online");
+    await expect.element(take).not.toBeInTheDocument();
+  } finally {
+    reply.resolve(false);
+    await reply.promise;
+  }
+  await take.click();
+  await expect.element(box).toHaveValue("还没入队");
+  expect(texts()).toEqual([]);
+  await userEvent.fill(box, "");
+});
+
+test("暂存消息刷新后还能取回，曾经入队的不能取回", async () => {
+  await inChat();
+  await type("刷新前已发");
+  await expect.poll(texts).toEqual([["a", "刷新前已发"]]);
+  await push("c2ly-status", "connecting");
+  await type("刷新前没发");
+  await expect.element(page.getByRole("button", { name: "取回" })).toBeVisible();
+  // 窗口刷新：页面里的发件箱没了，照启动时那样从核心的快照恢复
+  const snap = await invoke<{ outbox: Unacked[] }>("core_snapshot");
+  restoreUnacked(snap.outbox);
+  await expect.poll(waiting).toEqual([expect.stringContaining("刷新前已发"), expect.stringContaining("刷新前没发")]);
+  await page.getByRole("button", { name: "取回" }).click();
+  await expect.element(box).toHaveValue("刷新前没发");
+  await expect.poll(waiting).toEqual([expect.stringContaining("刷新前已发")]);
+  expect(texts()).toEqual([["a", "刷新前已发"]]);
+  await userEvent.fill(box, "");
+});
+
+test("假 Tauri 跟真实发送命令一样区分已入队、暂存和未连接", async () => {
+  const entry = { msg: { t: "chat_send", session: "a", id: "fake-contract", text: "已入队" } };
+  await expect(invoke("core_send_tracked", { entry, hold: false })).resolves.toBe(true);
+  expect(texts()).toEqual([["a", "已入队"]]);
+  await push("c2ly-status", "connecting");
+  await expect(invoke("core_send_tracked", { entry, hold: true })).resolves.toBe(false);
+  await expect(invoke("core_send_tracked", { entry, hold: false })).rejects.toBe("尚未连接");
+  expect(texts()).toEqual([["a", "已入队"]]);
 });
 
 test("已经断开、没在重连：不替人排队，照旧说没发出", async () => {

@@ -107,11 +107,11 @@ impl Events {
         })
     }
 
+    // 未确认的发送按账号区分，换连接时仍要留给 WebView 恢复。
     fn reset(&mut self) {
         self.generation += 1;
         self.latest.clear();
         self.pending.clear();
-        self.outbox.clear();
     }
 }
 #[derive(Default)]
@@ -583,21 +583,46 @@ pub fn core_send_tracked(
     entry: Value,
     hold: Option<bool>,
 ) -> Result<bool, String> {
+    send_tracked(
+        &mut state.events.lock().unwrap(),
+        entry,
+        hold.unwrap_or(false),
+    )
+}
+
+fn send_tracked(events: &mut Events, mut entry: Value, hold: bool) -> Result<bool, String> {
     let msg: c2ly_protocol::ClientMsg =
         serde_json::from_value(entry["msg"].clone()).map_err(|_| "消息格式错误")?;
     let c2ly_protocol::ClientMsg::ChatSend { id: Some(id), .. } = &msg else {
         return Err("消息缺少确认 ID".into());
     };
     let id = id.clone();
-    let mut events = state.events.lock().unwrap();
     let sent = c2ly_core::chat::send(msg).is_ok();
-    if !sent && !hold.unwrap_or(false) {
+    if !sent && !hold {
         return Err("尚未连接".into());
     }
-    events.outbox.insert(id, entry);
+    if !events
+        .outbox
+        .get(&id)
+        .is_some_and(|entry| entry["sent"] == true)
+    {
+        entry["sent"] = json!(sent);
+        events.outbox.insert(id, entry);
+    }
     Ok(sent)
 }
 #[tauri::command]
 pub fn core_forget_send(state: State<Core>, id: String) {
     state.events.lock().unwrap().outbox.remove(&id);
+}
+
+#[tauri::command]
+pub fn core_update_send_skips(state: State<Core>, skips: BTreeMap<String, u64>) {
+    let mut events = state.events.lock().unwrap();
+    for (id, skip) in skips {
+        if let Some(entry) = events.outbox.get_mut(&id).filter(|entry| entry["sent"] == true) {
+            // Updates can arrive out of order, but a sent entry keeps its cursor.
+            entry["skip"] = json!(skip.max(entry["skip"].as_u64().unwrap_or_default()));
+        }
+    }
 }

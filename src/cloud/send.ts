@@ -13,6 +13,9 @@ const SHOW_AFTER = 1000;
 export type SentFrom = "main" | "split" | "other";
 export interface Unacked {
   msg: any; typed: string; at: number; account: string; from: SentFrom;
+  sent?: boolean;
+  after?: number;
+  skip?: number;
   /** 「从这里重来」：没有 id 也没有确认，不能自动重发，断了线就还给人 */
   rewind?: { session: string; at: string | null; text: string; atMs: number };
 }
@@ -20,18 +23,25 @@ export interface Waiting extends Unacked {
   id: string;
   /** 写的时候没连上，还没发出去过 */
   held?: boolean;
+  sending?: boolean;
   /** 服务器确认收到了，那条消息还没出现 */
   accepted?: boolean;
   /** 等久了，显示出来 */
   shown?: boolean;
 }
 /** 按发出的先后排 */
-export const useOutbox = create<{ list: Waiting[] }>(() => ({ list: [] }));
+export const useOutbox = create<{ list: Waiting[]; returnNotes: Record<string, string[]> }>(() => ({ list: [], returnNotes: {} }));
+export const sendScope = (account: string, session: string | null) => `${account}::${session || "__new__"}`;
+export function rememberReturnNote(scope: string, line: string) {
+  useOutbox.setState(({ returnNotes }) => ({ returnNotes: { ...returnNotes, [scope]: [...(returnNotes[scope] || []), line] } }));
+}
 const all = () => useOutbox.getState().list;
 const find = (id: string) => all().find((u) => u.id === id);
 const patch = (id: string, p: Partial<Waiting>) => useOutbox.setState({ list: all().map((u) => (u.id === id ? { ...u, ...p } : u)) });
 const drop = (u: Waiting) => { useOutbox.setState({ list: all().filter((x) => x.id !== u.id) }); return u; };
 const creationListeners = new WeakMap<object, (session: string) => void>();
+const historyHeads = new Map<string, number>();
+const liveUsers = new Map<string, Map<string, number>>();
 const forget = (id: string) => { if (isCoreMode) void transport.invoke("core_forget_send", { id }).catch(() => {}); };
 
 /** 写的时候停在哪个对话里；新对话是 null */
@@ -41,25 +51,62 @@ const startsNew = (u: Unacked) => !!u.rewind || !u.msg.session;
 const extra = (u: Unacked) => (u.msg.images || []).reduce((n: number, i: { data?: string }) => n + (i.data?.length || 0), 0) / 50;
 const expired = (u: Unacked) => Date.now() - u.at >= GIVE_UP + extra(u);
 
+/** head：发的时候已经拉到的历史末尾；这个对话的历史一页都还没到就是 undefined，之后到的旧历史分不清先后，不拿来核销 */
+function sendCursor(account: string, session: string | null, text: string, head?: number) {
+  const scope = sendScope(account, session), seen = historyHeads.get(scope);
+  const after = head === undefined && seen === undefined ? undefined : Math.max(head ?? 0, seen ?? 0);
+  return { after, skip: liveUsers.get(scope)?.get(text) || 0 };
+}
+
 function watch(u: Waiting) {
   setTimeout(() => { if (find(u.id)) patch(u.id, { shown: true }); }, SHOW_AFTER);
   setTimeout(() => { const x = find(u.id); if (x && !x.accepted && !x.held) transport.invoke("probe_link").catch(() => {}); }, 3000 + extra(u));
 }
 
+function onSent(u: Waiting) {
+  const scope = sendScope(u.account, whereOf(u));
+  const { returnNotes } = useOutbox.getState();
+  if (returnNotes[scope]) {
+    const notes = { ...returnNotes };
+    delete notes[scope];
+    useOutbox.setState({ returnNotes: notes });
+  }
+  watch(u);
+}
+
+const sendTracked = (entry: Unacked, hold: boolean) => isCoreMode
+  ? transport.invoke<boolean>("core_send_tracked", { entry, hold })
+  : transport.invoke("control", { msg: entry.msg }).then(() => true, (e) => {
+    if (hold && /not connected|尚未连接/i.test(String(e?.message || e))) return false;
+    throw e;
+  });
+
+interface SendOptions {
+  hold: boolean;
+  isActive: () => boolean;
+  head?: number;
+  onCreated?: (session: string) => void;
+}
+
 /** hold：正在重连，连不上时留着等连上再发，不报错 */
-export async function sendAcked(msg: any, typed: string, account: string, from: SentFrom, hold: boolean, onCreated?: (session: string) => void) {
+export async function sendAcked(msg: any, typed: string, account: string, from: SentFrom, { hold, isActive, onCreated, head }: SendOptions) {
   const id = newId("m");
   msg = { ...msg, id };
   if (onCreated) creationListeners.set(msg, onCreated);
-  const entry: Unacked = { msg, typed, at: Date.now(), account, from };
-  const u: Waiting = { ...entry, id };
+  const at = Date.now();
+  const entry: Unacked = { msg, typed, at, account, from, ...sendCursor(account, msg.session, msg.text, head) };
+  const u: Waiting = { ...entry, id, sending: true };
   useOutbox.setState({ list: [...all(), u] });
   try {
-    const sent = await (isCoreMode ? transport.invoke<boolean>("core_send_tracked", { entry, hold })
-      : transport.invoke("control", { msg }).then(() => true, (e) => { if (hold && /not connected|尚未连接/i.test(String(e?.message || e))) return false; throw e; }));
-    if (sent !== false) watch(u);
-    else if (isOnline()) resend(u); // 刚好在这一下连上了
-    else patch(id, { held: true, shown: true });
+    const sent = await sendTracked(entry, hold);
+    if (sent === false) {
+      patch(id, { sent: false, held: true, sending: false, shown: true });
+      const pending = find(id);
+      if (pending && isActive() && isOnline()) resend(pending); // 刚好在这一下连上了
+    } else {
+      patch(id, { sent: true, sending: false });
+      onSent(u);
+    }
   } catch (e) { drop(u); throw e; }
 }
 export async function sendRewind(msg: any, typed: string, account: string, rewind: NonNullable<Unacked["rewind"]>, from: "main" | "other", onCreated?: (session: string) => void) {
@@ -67,10 +114,10 @@ export async function sendRewind(msg: any, typed: string, account: string, rewin
   const u: Waiting = { msg, typed, at: Date.now(), account, from, rewind, id: newId("r") };
   useOutbox.setState({ list: [...all(), u] });
   try { await transport.invoke("control", { msg }); } catch (e) { drop(u); throw e; }
-  watch(u);
+  onSent(u);
 }
 export function restoreUnacked(entries: Unacked[]) {
-  useOutbox.setState({ list: entries.map((e) => ({ ...e, id: e.msg.id, shown: true })) });
+  useOutbox.setState({ list: entries.map((e) => ({ ...e, id: e.msg.id, shown: true, held: e.sent === false })).sort((a, b) => a.at - b.at) });
 }
 export const onAccepted = (id: string) => patch(id, { accepted: true });
 
@@ -79,11 +126,26 @@ function landed(u: Waiting) {
   return drop(u);
 }
 
+const pendingUsers = (account: string, session: string) =>
+  all().filter((u) => u.account === account && !u.held && !startsNew(u) && u.msg.session === session);
+
+function recognizeUser(mine: Waiting[], match?: Waiting) {
+  const skips = new Map(mine.filter((u) => u.id !== match?.id).map((u) => [u.id, (u.skip || 0) + 1]));
+  if (skips.size) {
+    useOutbox.setState({ list: all().map((u) => skips.has(u.id) ? { ...u, skip: skips.get(u.id) } : u) });
+    if (isCoreMode) void transport.invoke("core_update_send_skips", { skips: Object.fromEntries(skips) }).catch(() => {});
+  }
+  if (match) landed(match);
+}
+
 /** 那条消息出现在对话里了。 */
 export function onLanded(account: string, session: string, text: string) {
-  const mine = all().filter((u) => u.account === account && !u.held && !startsNew(u) && u.msg.session === session);
-  const u = mine.find((x) => x.msg.text === text) || mine.find((x) => x.accepted);
-  if (u) landed(u);
+  const scope = sendScope(account, session);
+  const users = liveUsers.get(scope) || new Map<string, number>();
+  users.set(text, (users.get(text) || 0) + 1);
+  liveUsers.set(scope, users);
+  const mine = pendingUsers(account, session).filter((u) => u.msg.text === text);
+  recognizeUser(mine, mine.find((u) => u.accepted) || mine[0]);
 }
 /** 新对话建好了。返回它是哪条消息开的 */
 export function onCreated(account: string, session: string): Waiting | undefined {
@@ -97,40 +159,73 @@ export function onCreated(account: string, session: string): Waiting | undefined
   return u;
 }
 /** 重连、打开对话时拿到的历史里已经有那条了 */
-export function onHistoryUsers(account: string, session: string, events: { kind: string; text?: string; at?: number }[]) {
-  for (const u of all()) {
-    if (u.account !== account || u.held || startsNew(u) || u.msg.session !== session) continue;
-    if (events.some((e) => e.kind === "user" && e.text === u.msg.text && (e.at || 0) * 1000 > u.at - 60_000)) landed(u);
+export function onHistoryUsers(account: string, session: string, events: { kind: string; text?: string; id?: number }[]) {
+  const scope = sendScope(account, session);
+  const prev = historyHeads.get(scope);
+  const head = events.reduce((max, { id }) => Math.max(max, id || 0), prev ?? 0);
+  if (head === prev) return;
+  historyHeads.set(scope, head);
+  liveUsers.delete(scope);
+
+  const waiting = pendingUsers(account, session);
+  if (!waiting.length) return;
+  // 服务器收下的那条更可能就是历史里新出现的这条，和实时到达时一样先认它
+  const pending = [...waiting.filter((u) => u.accepted), ...waiting.filter((u) => !u.accepted)];
+  const users = events.flatMap(({ kind, id, text }) => kind === "user" && id ? [{ id, text }] : []).sort((a, b) => a.id - b.id);
+  const claimed = new Set<number>();
+  for (const { id } of pending) {
+    const u = find(id)!;
+    if (u.after === undefined) continue;
+    // 旧记录也占 skip，但重叠页不能再认一次。
+    const record = users.filter((r) => r.text === u.msg.text && r.id > u.after!)[u.skip || 0];
+    if (!record || record.id <= (prev ?? 0) || claimed.has(record.id)) continue;
+    claimed.add(record.id);
+    recognizeUser(pendingUsers(account, session).filter((x) => x.msg.text === u.msg.text && x.after !== undefined && x.after < record.id), u);
   }
 }
 /** 一轮结束：服务器收下的都办完了 */
-export function onIdle(session: string) {
-  for (const u of all()) if (u.accepted && u.msg.session === session) drop(u);
+export function onIdle(account: string, session: string) {
+  for (const u of all()) if (u.account === account && u.accepted && u.msg.session === session) drop(u);
 }
 
 // 服务器收下以后又说不办的原话（官方仓 docs/limits-errors.md「对话」）。别的错误是这一轮里出的，消息已经在对话里了。
 const REFUSED = /^(the message is too long|at most \d+ images|images must be|an image is larger|unknown model|\d+ conversations are already working|the model or effort can change|this conversation is working on another|no such conversation|this device has used its|the service is locked|paused:|the server is busy|too many messages are waiting|no Claude Code sign-in|the administrator has paused)/;
 /** 服务器不办这条：返回它，把字还给人 */
-export function onRefused(session: string, text: string): Waiting | undefined {
+export function onRefused(account: string, session: string, text: string): Waiting | undefined {
   if (!REFUSED.test(text)) return;
-  const u = all().find((x) => (x.accepted || x.rewind) && (session ? whereOf(x) === session : startsNew(x)));
+  const u = all().find((x) => x.account === account && (x.accepted || x.rewind) && (session ? whereOf(x) === session : startsNew(x)));
   return u && drop(u);
 }
 
 /** 不等了，拿回来改。只给还没发出去过的用 */
-export function takeBack(id: string): Waiting | undefined {
+export function takeBack(id: string, account: string): Waiting | undefined {
   const u = find(id);
-  if (!u) return;
+  if (!u?.held || u.sending || u.account !== account) return;
   forget(id);
   return drop(u);
 }
 /** 断线时还没等到新对话的「从这里重来」：不知道送到没有，也不能重发 */
-export const lostRewinds = (): Waiting[] => all().filter((u) => u.rewind).map(drop);
+export const lostRewinds = (account: string): Waiting[] => all().filter((u) => u.account === account && u.rewind).map(drop);
 
-const resend = (u: Waiting) => void transport.invoke("control", { msg: u.msg }).then(() => { patch(u.id, { held: false }); watch(u); }).catch(() => {});
+function resend(u: Waiting) {
+  const { id, msg, typed, at, account, from } = u;
+  const cursor = u.held ? sendCursor(account, msg.session, msg.text, u.after) : { after: u.after, skip: u.skip };
+  patch(id, { ...cursor, held: false, sending: true });
+  // 已经入队过的记录 Rust 还在等确认，不要用重发重新建立已确认的记录。
+  const sent = u.sent === false ? sendTracked({ msg, typed, at, account, from, ...cursor }, true)
+    : transport.invoke("control", { msg }).then(() => true);
+  void sent.then((queued) => {
+    patch(id, { sending: false, held: queued === false && u.held, sent: queued || u.sent });
+    if (queued !== false) onSent(u);
+  }, () => {
+    // IPC 报错不一定代表没入队；不能再把这条当作从未发过。
+    patch(id, { sending: false });
+    watch(u);
+  });
+}
 /** 重连后再发一次。哪个账号写的，只在那个账号里重发。 */
 export function resendUnacked(account: string, refreshing: ReadonlySet<string> = new Set()) {
-  const pending = all().filter((u) => u.account === account && !u.accepted && !u.rewind && !expired(u));
+  const pending = all().filter((u) => u.account === account && !u.accepted && !u.rewind && !u.sending && !expired(u));
   if (isCoreMode) {
     for (const session of new Set(pending.map(u => u.msg.session).filter(Boolean))) {
       if (!refreshing.has(session)) void transport.invoke("control", {msg:{t:"chat_history",session}}).catch(() => {});
@@ -139,15 +234,19 @@ export function resendUnacked(account: string, refreshing: ReadonlySet<string> =
   // ChatRecord.id is a transcript cursor. Only accepted carries the send ID.
   pending.forEach(resend);
 }
-export function watchUnacked(giveUp: (u: Waiting) => void) {
-  setInterval(() => {
+export function watchUnacked(activeAccount: () => string, giveUp: (u: Waiting) => void) {
+  const sweep = () => {
+    const account = activeAccount();
     for (const u of all()) {
       if (!expired(u)) continue;
       // 收到了但一直没出现（事件漏了）：只把提示收起来，再发就重复了
       if (u.accepted) { if (Date.now() - u.at > 10 * 60_000) drop(u); continue; }
+      if (u.account !== account || u.sending) continue;
       drop(u);
       if (!u.rewind) forget(u.id);
       giveUp(u);
     }
-  }, 5000);
+  };
+  setInterval(sweep, 5000);
+  return sweep;
 }

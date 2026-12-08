@@ -22,10 +22,10 @@ import {
   noteIdleSession, onHandoffEvent, onHandoffHistory, takeSummary, touchIdleSession, watchHandoff,
   withIntro,
 } from "./cloud/handoff";
-import { asDraftImg, useDrafts } from "./drafts";
+import { asDraftImg, draftBucketOf, useDrafts } from "./drafts";
 import {
-  onCreated, onHistoryUsers, onIdle, onLanded, onRefused, restoreUnacked, sendAcked, sendRewind,
-  takeBack, watchUnacked, whereOf, type SentFrom, type Waiting,
+  onCreated, onHistoryUsers, onIdle, onLanded, onRefused, rememberReturnNote, restoreUnacked,
+  sendAcked, sendRewind, sendScope, takeBack, useOutbox, watchUnacked, whereOf, type SentFrom, type Unacked, type Waiting,
 } from "./cloud/send";
 import { displayTitle } from "./title";
 import type { Session, MascotMood, C2State, Consent } from "./store/types";
@@ -167,17 +167,27 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (!msg.session) deskCreationListener = onCreated;
       return control({ t: "chat_send", ...msg });
     }
-    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, reconnecting(), onCreated);
+    const page = msg.session ? peekHistoryHead(msg.session, s.prefs.active) : null;
+    const head = page ? page.events.at(-1)?.id ?? 0 : undefined;
+    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, {
+      hold: reconnecting(), isActive: () => get().prefs.active === s.prefs.active, head, onCreated,
+    });
   };
-  if (isCoreMode) on("core-outbox", (entries: any) => restoreUnacked(entries));
+  if (isCoreMode) on("core-outbox", (entries) => restoreUnacked(entries as Unacked[]));
+  const clearSendEcho = (u: Waiting) => {
+    const session = whereOf(u);
+    if ((!session || u.rewind) && echoText === u.msg.text) { wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null; }
+    if (u.msg.text === HANDOFF_PROMPT && session === get().handoff) { dropHandoff(); set({ handoff: null }); }
+  };
+  const returnLine = (u: Waiting, why: string) =>
+    `${why || "有一条消息没有发出"}${u.msg.images?.length ? "（图片要重新添加）" : ""}，请再发一次：\n${u.typed}`;
   /** 没办成的消息把字和图还给人：还停在原处就放回输入框，不然写成提示。why 空着表示原因已经显示过了。 */
   const giveBack = (u: Waiting, why: string) => {
     const s = get(), session = whereOf(u);
     if (u.account !== s.prefs.active) return; // 另一个账号写的，不放到这边
-    if ((!session || u.rewind) && echoText === u.msg.text) { wantNew = false; echoText = null; rewinding = false; pendingSendSnap = null; }
-    if (u.msg.text === HANDOFF_PROMPT && session === s.handoff) { dropHandoff(); set({ handoff: null }); }
+    clearSendEcho(u);
     const images: { media_type: string; data: string }[] = u.msg.images || [];
-    const line = `${why || "有一条消息没有发出"}${images.length ? "（图片要重新添加）" : ""}，请再发一次：\n${u.typed}`;
+    const line = returnLine(u, why);
     if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); removeSplitEcho(u.typed); splitTl.note(line, "err"); syncSplit(); return; }
     if (u.from === "main" && session === s.current && (u.typed || images.length)) {
       // 重来的字由 rewind 那一路放进输入框
@@ -193,7 +203,37 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (!session && s.current) { s.localNote(`新对话：${line}`, "err"); return; }
     s.localNoteFor(session, line, "err");
   };
-  watchUnacked((u) => giveBack(u, u.rewind ? REWIND_LOST : "有一条消息几分钟都没送达服务器"));
+  const showReturnNotes = (timeline: Timeline, account: string) => {
+    for (const line of useOutbox.getState().returnNotes[sendScope(account, timeline.session)] || []) timeline.note(line, "err");
+  };
+  const sweepExpired = watchUnacked(() => get().prefs.active, (u) => {
+    clearSendEcho(u);
+    const session = whereOf(u), scope = sendScope(u.account, session);
+    const draft = draftBucketOf(scope)(useDrafts.getState());
+    const images: { media_type: string; data: string }[] = u.msg.images || [];
+    const why = u.rewind ? REWIND_LOST : u.held ? "有一条消息几分钟都没送达服务器" : "有一条消息没收到服务器确认，不确定是否送达";
+    const s = get();
+    const canRestore = u.from !== "other" && (u.typed || images.length) &&
+      !draft.text.trim() && !draft.imgs.length && !draft.atts.length && !draft.carried.length &&
+      (!u.rewind || (u.from === "main" && session === s.current && !s.rewind));
+    if (canRestore) {
+      // 直接占住原会话的草稿桶，同一轮到期的下一条就不会盖掉它。
+      useDrafts.getState().patch(scope, (b) => ({ ...b, text: u.typed, imgs: images.map(asDraftImg) }));
+      if (u.rewind) set({ rewind: { ...u.rewind, text: u.typed, seq: ++rewindSeq } });
+    }
+    const retry = u.held ? "请再发一次" : "重发前请先检查对话";
+    const line = canRestore ? `${why}，消息已放回输入框，${retry}。`
+      : `${why}${images.length ? "（图片要重新添加）" : ""}，${retry}：\n${u.typed}`;
+    rememberReturnNote(scope, line);
+    if (session && s.current === session && tl) { flushStream(); tl.note(line, "err"); sync(); }
+    if (session && s.splitSession === session && splitTl) {
+      flushSplitStream();
+      if (u.from === "split") removeSplitEcho(u.typed);
+      splitTl.note(line, "err");
+      syncSplit();
+    }
+  });
+  api.subscribe((s, prev) => { if (s.prefs?.active && s.prefs.active !== prev?.prefs?.active) sweepExpired(); });
 
   // ---- C2 Cloud：保存在这台电脑上的对话 ----
   // 列表合在 sessions 里（local: true）；历史、导出、摘要都读本机文件，再照服务器的格式交给 onChat，后面的路一样。
@@ -373,6 +413,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         else flushSplitStream();
         const curSplit = s.sessions.find((c) => c.id === s.splitSession);
         splitTl.loadPage(v.events || [], !!v.before, !!curSplit?.running, !!v.more);
+        if (!v.before) showReturnNotes(splitTl, s.prefs.active);
         if (v.events?.length) splitOldestId = v.events[0].id;
         if (!v.before && !curSplit?.running) splitTl.expireCards();
         if (!v.before) for (const e of v.events || []) if (e.kind === "user") removeSplitEcho(e.text, e.at);
@@ -409,6 +450,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         else flushStream();
         tl.loadPage(evs, !!v.before, !!cur?.running, page.more);
         if (retained?.events.length) tl.loadPage(retained.events, true, !!cur?.running, retained.more);
+        if (!v.before) showReturnNotes(tl, owner);
       }
       if (v.before) {
         if (latestHistory) rememberOlder(v.session, owner, latestHistory, page);
@@ -435,7 +477,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (consumeServiceReply(kind, v.text)) return;
     if (v.session) onHandoffEvent(v.session, kind, String(v.text ?? ""));
     if (kind === "user") onLanded(s.prefs.active, v.session, String(v.text ?? ""));
-    if (kind === "status" && v.text === "idle") onIdle(v.session);
+    if (kind === "status" && v.text === "idle") onIdle(s.prefs.active, v.session);
     if (kind === "error" && chatExports.consumeError(v.session, v.text)) return;
     if (kind === "created") {
       const opened = onCreated(s.prefs.active, v.session);
@@ -534,14 +576,14 @@ export const useC2 = create<C2State>((set, get, api) => {
       const r = onSettingsError(String(v.text ?? ""), s.accountInfo, s.settingsTab === "cloud" || s.settingsTab === "plugins");
       if (r.clearLink && s.accountInfo) set({ accountInfo: { ...s.accountInfo, login_url: null } });
       if (!r.handled) set({ error: serverText(String(v.text ?? "")) });
-      const back = !r.handled && onRefused("", String(v.text ?? ""));
+      const back = !r.handled && onRefused(s.prefs.active, "", String(v.text ?? ""));
       if (back) giveBack(back, "");
       // 服务器拒绝了保存：不会再有 settings / instructions 回包，把控件放开（原版 app.js:3134）
       if (s.ccSaving || s.instSaving) set({ ccSaving: false, instSaving: false });
       return;
     }
     if (kind === "error") {
-      const back = onRefused(v.session, String(v.text ?? ""));
+      const back = onRefused(s.prefs.active, v.session, String(v.text ?? ""));
       if (back) queueMicrotask(() => giveBack(back, "")); // 先让下面把原因写进对话
     }
     if (v.session === s.splitSession && splitTl) {
@@ -752,6 +794,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         oldestId = retained?.events[0]?.id ?? memHit.events[0]?.id;
         cacheShown = { session: id, events: memHit.events };
       }
+      showReturnNotes(tl, accountId);
       const queued = pendingSessionNotes.get(id);
       if (queued?.length) {
         for (const n of queued) tl.note(n.text, n.tone, n.handoff);
@@ -787,6 +830,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         const stillRunning = !!get().sessions.find((c) => c.id === id)?.running;
         latestHistory = page;
         tl.loadPage(page.events, false, stillRunning, page.more);
+        showReturnNotes(tl, accountId);
         if (!stillRunning) tl.expireCards();
         if (page.events.length) oldestId = page.events[0].id;
         cacheShown = { session: id, events: page.events };
@@ -985,7 +1029,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       get().localNote(`已向对话「${target}」发送消息`);
     },
     takeBackSend(id) {
-      const u = takeBack(id);
+      const u = takeBack(id, get().prefs.active);
       if (!u) return;
       if (!u.msg.session && echoText === u.msg.text) { wantNew = false; echoText = null; pendingSendSnap = null; }
       set({ draftInsert: { text: u.typed, images: u.msg.images, seq: ++draftSeq } });
@@ -1003,13 +1047,14 @@ export const useC2 = create<C2State>((set, get, api) => {
       }
       resetSplitStream();
       splitTl = new Timeline(id);
+      showReturnNotes(splitTl, st.prefs.active);
       splitOldestId = undefined;
       splitPending = [];
       set((s) => {
         const unreadSessions = s.unreadSessions[id!]
           ? (() => { const { [id!]: _d, ...r } = s.unreadSessions; return r; })()
           : s.unreadSessions;
-        return { splitSession: id, unreadSessions, splitItems: [], splitHasMore: false, splitLoading: true };
+        return { splitSession: id, unreadSessions, splitItems: splitTl!.items, splitHasMore: false, splitLoading: true };
       });
       loadHistory(id);
     },

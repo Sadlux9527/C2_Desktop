@@ -1,7 +1,7 @@
 // 输入框上方：发出去了、对话里还没出现的消息，现在到哪一步。正常情况一秒内就出现了，这里什么都不显示。
 import { useShallow } from "zustand/react/shallow";
 import { splitMessage } from "../attach/format";
-import { useOutbox, whereOf, type Waiting } from "../cloud/send";
+import { sendScope, useOutbox, whereOf, type Waiting } from "../cloud/send";
 import { useC2 } from "../store";
 
 function stage(u: Waiting, online: boolean) {
@@ -15,13 +15,15 @@ function stage(u: Waiting, online: boolean) {
 export function Outbox({ session }: { session: string | null }) {
   const account = useC2((s) => s.prefs.active), online = useC2((s) => s.status === "online");
   const rows = useOutbox(useShallow((s) => s.list.filter((u) => u.shown && u.from !== "other" && u.account === account && whereOf(u) === session)));
+  const notes = useOutbox((s) => session === null ? s.returnNotes[sendScope(account, session)] : undefined);
   return (
     <div className="outbox" role="status">
+      {notes?.map((line, i) => <div className="note err" key={i}>{line}</div>)}
       {rows.map((u) => (
         <div key={u.id} className="outbox-row">
           <span className="outbox-text">{splitMessage(u.typed).rest || "（附件）"}</span>
           <span className="outbox-stage">{stage(u, online)}</span>
-          {u.held && u.from === "main" && <button type="button" className="act" onClick={() => useC2.getState().takeBackSend(u.id)} title="先不发，放回输入框">取回</button>}
+          {u.held && !u.sending && u.from === "main" && <button type="button" className="act" onClick={() => useC2.getState().takeBackSend(u.id)} title="先不发，放回输入框">取回</button>}
         </div>
       ))}
     </div>

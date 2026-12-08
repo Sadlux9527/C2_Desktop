@@ -35,6 +35,19 @@ fn json_update_notice_keeps_update_event_route() {
     assert_eq!(value["version"], "1.2");
 }
 
+#[test]
+fn core_snapshot_keeps_pending_sends_when_the_connection_changes() {
+    let mut events = Events::default();
+    let held = json!({"msg": {"id": "first"}, "account": "c1", "sent": false});
+    let sent = json!({"msg": {"id": "second"}, "account": "c2", "sent": true});
+    events.outbox.insert("first".into(), held.clone());
+    events.outbox.insert("second".into(), sent.clone());
+
+    events.reset();
+
+    assert_eq!(events.snapshot()["outbox"], json!([held, sent]));
+}
+
 #[tokio::test]
 async fn pinned_login_consent_messages_and_reconnect() {
     // These settings are process-wide in the upstream core. Run the entire scenario
@@ -124,6 +137,10 @@ async fn loopback() {
     assert!(rejection.contains("407 Proxy Authentication Required"), "{rejection}");
     c2ly_core::set_proxy(None);
     c2ly_core::tls::set_pin(Some(pin.clone()));
+    let mut outbox = Events::default();
+    let pending = json!({"msg": {"t": "chat_send", "id": "tracked", "text": "pending"}});
+    assert_eq!(send_tracked(&mut outbox, pending.clone(), true), Ok(false));
+    assert_eq!(outbox.snapshot()["outbox"][0]["sent"], false);
     let ctl = Control::new();
     let run_ctl = ctl.clone();
     let dir = root.path().to_owned();
@@ -226,6 +243,15 @@ async fn loopback() {
             recv_json::<ClientMsg>(&mut control).await.unwrap(),
             ClientMsg::ChatList
         ));
+        if first {
+            assert_eq!(send_tracked(&mut outbox, pending.clone(), true), Ok(true));
+            assert_eq!(outbox.snapshot()["outbox"][0]["sent"], true);
+            let ClientMsg::ChatSend { id, text, .. } = recv_json(&mut control).await.unwrap() else {
+                panic!("expected tracked send");
+            };
+            assert_eq!(id.as_deref(), Some("tracked"));
+            assert_eq!(text, "pending");
+        }
         tx.send_json(PLANE_CONTROL, &ServerMsg::ChatSessions { sessions: vec![] })
             .await
             .unwrap();

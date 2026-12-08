@@ -74,7 +74,7 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     setOnline(next === "online");
     if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
-    if (prev === "online" && next !== "online") for (const u of lostRewinds()) giveBack(u, REWIND_LOST);
+    if (prev === "online" && next !== "online") for (const u of lostRewinds(get().prefs.active)) giveBack(u, REWIND_LOST);
     // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
       control({ t: "chat_list" }).catch(() => {});

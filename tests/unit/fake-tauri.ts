@@ -18,13 +18,30 @@ export const fake = {
 // 草稿会存进 localStorage（drafts.ts）；每个测试文件从空的开始，别读到上一个文件打的字
 localStorage.removeItem("c2desk-drafts");
 mockWindows("main");
+let linked = true;
+// 核心记着的未确认发送：照 c2/mod.rs 的 send_tracked，入过队的不被后来的暂存盖掉，收到 accepted 或 core_forget_send 才移走
+const outbox = new Map<string, Obj>();
 mockIPC((cmd, a) => {
   const args = (a ?? {}) as Obj;
   if (cmd in fake.on) return fake.on[cmd](args);
   if (cmd === "core_prefs") { if (args.patch) fake.prefs = { ...fake.prefs, ...args.patch }; return fake.prefs; }
-  if (cmd === "core_snapshot") return { generation: 1, seq: 0, events: [], outbox: [] };
+  if (cmd === "core_snapshot") return { generation: 1, seq: 0, events: [], outbox: [...outbox.values()] };
   if (cmd === "control") { fake.sent.push(args.msg); return null; }
-  if (cmd === "core_send_tracked") { fake.sent.push(args.entry.msg); return null; }
+  if (cmd === "core_send_tracked") {
+    if (!linked && !args.hold) throw "尚未连接";
+    const id = args.entry.msg.id;
+    if (!outbox.get(id)?.sent) outbox.set(id, { ...args.entry, sent: linked });
+    if (linked) fake.sent.push(args.entry.msg);
+    return linked;
+  }
+  if (cmd === "core_forget_send") { outbox.delete(args.id); return null; }
+  if (cmd === "core_update_send_skips") {
+    for (const [id, skip] of Object.entries(args.skips as Record<string, number>)) {
+      const entry = outbox.get(id);
+      if (entry?.sent) entry.skip = Math.max(skip, entry.skip || 0);
+    }
+    return null;
+  }
   if (cmd === "kernel_info") return { found: false, alive: false, running: false, port: 0, token: "" };
   if (cmd === "native") return args.op === "hello" ? { bundleId: "test", platform: "mac" } : {};
   return cmd === "is_running" ? true : null;
@@ -32,6 +49,11 @@ mockIPC((cmd, a) => {
 
 let seq = 0;
 /** 核心推来一件事 */
-export const push = (name: string, payload: unknown) => emit("core-event", { generation: 1, seq: ++seq, name, payload });
+export const push = (name: string, payload: unknown) => {
+  if (name === "c2ly-status") linked = String(payload).split("|")[0] === "online";
+  const accepted = name === "c2ly-chat" && (payload as Obj).kind === "accepted";
+  if (accepted) outbox.delete(String((payload as Obj).text));
+  return emit("core-event", { generation: 1, seq: ++seq, name, payload });
+};
 /** 服务器来的对话消息 */
 export const chat = (payload: object) => push("c2ly-chat", payload);

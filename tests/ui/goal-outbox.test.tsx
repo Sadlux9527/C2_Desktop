@@ -20,12 +20,16 @@ for (const via of ["user event", "history", "created"] as const) {
   test(`the native outbox forgets a send acknowledged by ${via} without accepted`, async () => {
     const forgotten: string[] = [];
     fake.on.core_forget_send = ({ id }) => forgotten.push(id);
-    if (via !== "created") state().open("a");
+    // 一个对话里见过的同文消息会记数，两种到达方式各用一个对话
+    const session = via === "history" ? "a" : "b";
+    if (via !== "created") state().open(session);
+    // 先拉到历史，发的时候才知道哪些记录是之后新出现的
+    if (via === "history") await history(session, []);
     await state().send("没收到 accepted", []);
     const msg = got("chat_send")[0];
     if (via === "created") await event("new", "created");
-    else if (via === "history") await history("a", [{ id: 1, at: Date.now() / 1000, kind: "user", text: msg.text }]);
-    else await event("a", "user", msg.text);
+    else if (via === "history") await history(session, [{ id: 1, at: Math.floor(Date.now() / 1000), kind: "user", text: msg.text }]);
+    else await event(session, "user", msg.text);
     expect(forgotten).toEqual([msg.id]);
   });
 }

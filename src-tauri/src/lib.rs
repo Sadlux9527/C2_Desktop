@@ -110,6 +110,7 @@ pub fn run() {
             c2::core_snapshot,
             c2::core_send_tracked,
             c2::core_forget_send,
+            c2::core_update_send_skips,
             c2::consent_reply,
             c2::control,
             c2::set_consent,
