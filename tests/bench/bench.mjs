@@ -7,14 +7,15 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { boot, chats, js, online, open, pid, q, run, server, shut, until } from '../smoke/harness.mjs';
 import { conversation, stream } from './data.mjs';
-import { footprint, squeeze, watchWebkit } from './procs.mjs';
+import { footprint, watchWebkit } from './procs.mjs';
+import { beginProfile, beginResponseProfile, diagnoseInteractions, endResponseProfile, longStreams, setWindow, startup } from './mac-cases.mjs';
 
-const root = join(import.meta.dirname, '../..'), out = join(root, 'tmp/bench'), baseFile = join(import.meta.dirname, 'baseline.json');
+const root = join(import.meta.dirname, '../..'), out = process.env.BENCH_OUT ?? join(root, 'tmp/bench'), baseFile = join(import.meta.dirname, 'baseline.json');
 spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore' }); // 量的时候别让屏幕睡了，帧率会变
 
 const TIERS = [300, 1200, 4800], COPIES = 5, TALKS = 600;
 const median = (l) => { const s = [...l].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const tests = [], results = {};
+const tests = [], results = {}, details = {};
 const test = (name, fn) => tests.push([name, fn]);
 /** 记一个数。base：和基准比，不超过 1.25 倍（很小的数允许多 2 毫秒） */
 const note = (name, value, { unit = '毫秒', base = true } = {}) => { results[name] = { value: Math.round(value * 100) / 100, unit, base }; console.log(`  ${name}：${results[name].value} ${unit}`); };
@@ -58,7 +59,7 @@ test('启动', async () => {
 
 test('点开对话、操作响应、流式输出', async () => {
   const { c, s } = await world('talk');
-  await boot('talk', s); await expand(); await same();
+  await boot('talk', s); await setWindow(); await expand(); await same();
   const of = (n) => Array.from({ length: COPIES }, (_, i) => c.get(`l-${n}-${i}`)), idle = () => delay(400);
   const times = {};
   // 先热一遍身：第一次点开要编译脚本、建字体缓存，不算在哪一档头上
@@ -71,27 +72,62 @@ test('点开对话、操作响应、流式输出', async () => {
   await openTalk(of(1200)[0]); await idle();
   // 同一个快捷键轮流打开和关闭，两种快慢不同，分开取中位数
   const acts = [
-    [['输入框打一个字'], 'app.bench.type("打字".repeat(i + 1))', 30], [['打开设置', '关闭设置'], 'app.bench.key(",")', 30], [['打开搜索', '关闭搜索'], 'app.bench.key("k")', 30],
+    [['输入框打一个字'], 'app.bench.type("打字".repeat(i + 1))', 30],
+    [['打开设置', '关闭设置'], 'app.bench.key(",")', 30, '.set-modal'],
+    [['打开搜索', '关闭搜索'], 'app.bench.key("k")', 30, '.spal-dialog'],
   ];
-  const inp = [];
-  for (const [names, act, times] of acts) {
-    const all = await js(`const l = []; for (let i = 0; i < ${times}; i++) { l.push(await app.bench.respond(() => { ${act} })); await new Promise((ok) => setTimeout(ok, 120)); } return l`);
+  const inp = [], trace = process.env.BENCH_LEGACY_TRACE;
+  const profile = trace && process.env.BENCH_PROFILE;
+  if (trace) details.legacyResponse = {};
+  for (const [names, act, times, selector] of acts) {
+    const shot = trace ? `app.bench.traceResponse(() => { ${act} }, ${q(selector)}, i % 2 === 0)` : `app.bench.respond(() => { ${act} })`;
+    const all = await js(`const l = [];
+      for (let i = 0; i < ${times}; i++) {
+        ${profile ? beginResponseProfile : ''}
+        const r = await ${shot};
+        ${profile ? endResponseProfile : ''}
+        l.push(r); await new Promise((ok) => setTimeout(ok, 120));
+      } return l`);
     names.forEach((name, k) => {
-      const l = all.filter((_, i) => i % names.length === k);
+      const rows = all.filter((_, i) => i % names.length === k);
+      if (trace) details.legacyResponse[name] = rows;
+      const l = trace ? rows.map((r) => r.total) : rows;
       note(`${name}，到下一帧`, median(l)); inp.push(...l);
     });
   }
   // 照 INP 的算法：每 50 次操作忽略最慢的一次（偶尔会碰上一次完整的垃圾回收），剩下最慢的不超过 200 毫秒
   inp.sort((a, b) => b - a);
   console.log(`  ${inp.length} 次操作里最慢的三次：${inp.slice(0, 3).map(Math.round).join('、')} 毫秒`);
-  limit('操作响应（INP）', inp[Math.floor(inp.length / 50)], 200, ' 毫秒');
+  const score = inp[Math.floor(inp.length / 50)];
+  if (trace) {
+    const noop = [];
+    for (let i = 0; i < 12; i++) noop.push(await js('return app.bench.traceResponse(() => {})'));
+    details.legacyScheduler = noop;
+    details.legacyInp = score;
+  }
+  limit('操作响应（INP）', score, 200, ' 毫秒');
   await js('app.bench.type("")');
+  await same();
+  if (trace === 'inp') return;
+  if (trace === 'hotspots') details.legacyStream = [];
 
   const text = stream(1000, 6, 42), got = Object.fromEntries(TIERS.map((n) => [n, { work: [], gap: [], slow: [] }]));
   for (let i = 0; i < 3; i++) for (const n of TIERS) {
+    if (trace === 'hotspots' && n !== 4800) continue;
     const v = of(n)[i];
     await openTalk(v); await idle();
     c.say(v, 'status', 'running'); c.say(v, 'user', '流式'); await delay(200);
+    if (trace === 'hotspots') {
+      await js(`app.bench.measureStream("main", ${q(v.id)}); ${beginProfile}`);
+      await c.write(v, text, { size: 6, gap: 6 });
+      c.done(v);
+      await until('stats 到齐', () => js('return !!app.useC2.getState().items.at(-1)?.turnStats'));
+      const r = await js('const r = await app.bench.finishMeasure(); delete window.__benchSpan; return { ...r, spans: window.__spanRows };');
+      details.legacyStream.push(r);
+      const deltas = r.updates.filter((v) => v.phase === 'delta');
+      console.log(`  4800 条重预热剖析 #${i + 1}：${median(deltas.map((v) => v.work))} ms 中位数，${deltas.length} 次刷新`);
+      continue;
+    }
     await js('app.bench.watchStream()');
     await c.write(v, text, { size: 6, gap: 6 }); await delay(200);
     const r = await js('return app.bench.stopStream()');
@@ -100,12 +136,47 @@ test('点开对话、操作响应、流式输出', async () => {
     if (r.visible) { const m = median(r.intervals); got[n].gap.push(m); got[n].slow.push(r.intervals.filter((x) => x > 1.5 * m).length / r.intervals.length * 100); }
   }
   await same();
+  if (trace === 'hotspots') return;
   for (const n of TIERS) note(`流式，${n} 条，每次刷新占主线程`, median(got[n].work));
   limit('流式，每次刷新占主线程，1200 条是 300 条的几倍', median(got[1200].work) / median(got[300].work), 2, ' 倍');
   if (visible) {
     for (const n of TIERS) { note(`流式，${n} 条，帧间隔`, median(got[n].gap)); note(`流式，${n} 条，掉帧的比例`, median(got[n].slow), { unit: '%', base: false }); }
     limit('流式，帧间隔，1200 条是 300 条的几倍', median(got[1200].gap) / median(got[300].gap), 2, ' 倍');
   } else console.log('  窗口看不见，没量帧间隔');
+});
+
+test('阶段10 长回答和长历史', async () => {
+  details.streams = await longStreams({ world, openTalk, expand, median, same });
+  const history = {};
+  for (const [scenario, rows] of Object.entries(details.streams)) {
+    if (!rows.every((r) => r.visible)) console.log(`  ${scenario}：窗口看不见，没有有效绘制帧间隔`);
+    for (const k of ['work', 'workP95', 'gap', 'type', 'textWork', 'statsWork', 'finishFrame']) {
+      const l = rows.map((r) => r.summary[k]).filter((x) => x != null);
+      if (l.length) {
+        console.log(`  ${scenario} / ${k} ${Math.min(...l).toFixed(1)}–${Math.max(...l).toFixed(1)} ms，${l.length} 次`);
+        if (/^history/.test(scenario)) (history[scenario] ??= {})[k] = median(l);
+      }
+    }
+  }
+  for (const metric of ['work', 'gap']) {
+    if (history['history-300']?.[metric] && history['history-1200']?.[metric] != null) limit(`阶段10 流式 ${metric}，1200/300`, history['history-1200'][metric] / history['history-300'][metric], 2, ' 倍');
+  }
+});
+
+test('阶段10 启动', async () => {
+  details.startup = await startup({ median, same });
+  for (const name of ['typed', 'send', 'typedNav', 'sendNav']) {
+    const l = details.startup.map((r) => r[name]);
+    console.log(`  ${name}：${median(l)} ms [${Math.min(...l)}, ${Math.max(...l)}]，${l.length} 次`);
+  }
+});
+
+test('阶段10 响应分解', async () => {
+  details.interactions = await diagnoseInteractions({ world, openTalk, expand, median, same });
+  for (const { inp, medians } of details.interactions) {
+    console.log(`  INP：${inp} ms；分解：${JSON.stringify(medians)}`);
+    if (visible) limit('阶段10 前台操作响应（INP）', inp, 200, ' 毫秒');
+  }
 });
 
 test('内存', async () => {
@@ -115,11 +186,14 @@ test('内存', async () => {
   if (pids.length < 2) throw new Error('没找到网页进程');
   for (let r = 0; r < rounds; r++) {
     for (let i = 0; i < 20; i++) { await openTalk(c.get(`m-${i}`)); await delay(60); }
-    await squeeze(); used.push(footprint(pids));
+    const mb = footprint(pids);
+    if (mb === null) throw new Error('没读到测试进程内存');
+    used.push(mb);
   }
   await same();
   console.log(`  每轮之后：${used.map((x) => x.toFixed(0)).join('、')} MB（${pids.length} 个进程）`);
-  note('来回切 10 轮之后的内存', median(used.slice(-3)), { unit: 'MB' });
+  // 原基准是在广播内存压力后量的，不能和自然占用比。
+  note('来回切 10 轮之后的内存（不主动回收）', median(used.slice(-3)), { unit: 'MB' });
   // 后 5 轮的涨幅：头尾各取两轮平均，单次起伏影响小
   const late = used.slice(5), avg = (l) => l.reduce((a, b) => a + b) / l.length;
   limit('后 5 轮内存涨了', (avg(late.slice(-2)) / avg(late.slice(0, 2)) - 1) * 100, 5, '%');
@@ -131,11 +205,11 @@ test('和基准比', async () => {
   const machine = `${sys('sysctl', '-n', 'hw.model')}，${sys('sysctl', '-n', 'machdep.cpu.brand_string')}，macOS ${sys('sw_vers', '-productVersion')}，${visible ? '窗口在前台' : '窗口看不见'}`;
   const all = existsSync(baseFile) ? JSON.parse(readFileSync(baseFile, 'utf8')) : {}, base = all[machine];
   mkdirSync(out, { recursive: true });
-  const record = { at: new Date().toISOString(), commit: sys('git', '-C', root, 'rev-parse', '--short', 'HEAD'), machine, results };
+  const record = { at: new Date().toISOString(), commit: sys('git', '-C', root, 'rev-parse', '--short', 'HEAD'), machine, results, details };
   writeFileSync(join(out, `${record.at.replace(/[:.]/g, '-')}.json`), JSON.stringify(record, null, 2));
   if (process.env.C2DESK_BENCH_SAVE) {
     if (over.length) throw new Error(`有项目超标，不存成基准：\n${over.join('\n')}`);
-    const { machine: _, ...keep } = record;
+    const { machine: _, details: _details, ...keep } = record;
     all[machine] = { ...keep, results: { ...base?.results, ...results } };
     writeFileSync(baseFile, JSON.stringify(all, null, 2) + '\n');
     console.log(`  已存成基准：${machine}`); return;
@@ -149,4 +223,6 @@ test('和基准比', async () => {
   if (over.length) throw new Error(`超标 ${over.length} 项：\n${over.join('\n')}`);
 });
 
-await run('bench', tests, { always: '和基准比' });
+const only = process.argv[3];
+// The startup and interaction diagnostics are opt-in; the long streams are also part of the normal bench.
+await run('bench', only ? tests : tests.filter(([name]) => !name.startsWith('阶段10') || name.includes('长回答')), { always: '和基准比' });

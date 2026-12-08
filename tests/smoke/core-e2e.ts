@@ -47,6 +47,9 @@ const top = () => document.querySelector("dialog[open]") || document.querySelect
 const app = {
   invoke, native, useC2, useConn, conn, auto, backup, readParentPrefs, writeParentPrefs, listSnapshots, takeSnapshot,
   closeMain: () => getCurrentWebviewWindow().close(),
+  hideMain: () => getCurrentWebviewWindow().hide(),
+  focusMain: () => getCurrentWebviewWindow().setFocus(),
+  terminal: () => import("../../src/terminal"),
   useTestHome(url: string, pin: string) {
     if (new URL(url).hostname !== "127.0.0.1") throw new Error("测试主服必须在回环地址");
     Object.assign(HOME_SERVER, { u: url, p: pin, a: "" });

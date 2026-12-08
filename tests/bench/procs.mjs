@@ -4,7 +4,6 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 const webkit = () => execFileSync('ps', ['-axo', 'pid=,comm='], { encoding: 'utf8' }).split('\n')
   .filter((l) => /com\.apple\.WebKit\.(WebContent|Networking|GPU)$/.test(l.trim())).map((l) => Number(l.trim().split(/\s+/)[0]));
@@ -19,15 +18,6 @@ export function kind(pid) {
 export function watchWebkit() {
   const before = new Set(webkit());
   return () => webkit().filter((p) => !before.has(p));
-}
-
-/**
- * 让 WebKit 当成系统内存紧张：扔掉绘制缓存，做一次完整回收。这是 WebKit 自带的调试通知，这台电脑上的网页进程都会收到，只是清一次缓存。
- * 不清的话，窗口看得见时每切一次对话都攒一些缓存，到内存紧张才放，量出来一直在涨；真被抓着不放的东西清不掉，照样量得到。
- */
-export async function squeeze() {
-  execFileSync('notifyutil', ['-p', 'org.WebKit.lowMemory']);
-  await delay(2500);
 }
 
 /** 物理内存占用，和活动监视器的「内存」一列是同一个数，单位 MB。进程没了返回 null */

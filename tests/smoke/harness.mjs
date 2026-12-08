@@ -157,12 +157,12 @@ export const online = (ms) => until('在线', () => js('return app.useConn.getSt
 let child;
 const appEnv = { ...process.env };
 for (const k of ['NO_PROXY', 'no_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']) delete appEnv[k];
-export async function open(home) {
+export async function open(home, { env, benchStartup = false } = {}) {
   mkdirSync(join(home, 'Library/Application Support'), { recursive: true });
   mkdirSync(join(home, '../keys'), { recursive: true });
   child = spawn(binary, [], { stdio: ['ignore', 'pipe', 'pipe'], env: {
-    ...appEnv, HOME: home, CFFIXED_USER_HOME: home, C2DESK_TEST_KEYS: join(home, '../keys'), C2_KERNEL_ID: KERNEL,
-    C2DESK_START: `tests/smoke/core-e2e.html?port=${control.address().port}`,
+    ...appEnv, ...env, HOME: home, CFFIXED_USER_HOME: home, C2DESK_TEST_KEYS: join(home, '../keys'), C2_KERNEL_ID: KERNEL,
+    C2DESK_START: `tests/smoke/core-e2e.html?port=${control.address().port}${benchStartup ? '&benchStartup=1' : ''}`,
   } });
   children.add(child);
   child.out = ''; for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { child.out += d; logs += d; });
@@ -193,7 +193,7 @@ export const corePrefs = (home) => JSON.parse(readFileSync(dataFile(home, 'core-
 // ---- 已经登记好的账号，和服务器上的对话 ----
 const privacy = /PRIVACY_VERSION = "([^"]+)"/.exec(readFileSync(new URL('../../src/core/privacy-text.ts', import.meta.url), 'utf8'))[1];
 /** 用全新的 HOME 打开程序，已经同意条款、登记过 s 这台服务器。返回 home。 */
-export async function boot(name, s, prefs = {}) {
+export async function boot(name, s, prefs = {}, options) {
   const home = join(box, name, 'home');
   mkdirSync(join(home, 'Library/Application Support/C2Refresh'), { recursive: true });
   mkdirSync(join(home, '../keys'), { recursive: true });
@@ -202,7 +202,7 @@ export async function boot(name, s, prefs = {}) {
     privacy, active: 'c1', connected: true, autoConnect: true, folders: [], consent: 'skip', place: 'computer', autoMove: false,
     connections: [{ id: 'c1', name: '测试', url: s.url, pin, root: '', profile: 'e2e', joined: true }], ...prefs,
   }), { mode: 0o600 });
-  await open(home); await online();
+  await open(home, options); await online();
   return home;
 }
 

@@ -46,3 +46,15 @@ export function stream(count, size, seed) {
   for (let n = 0, i = 0; n < count * size; i++) { const t = [w.para, () => w.list(5), () => w.code(12), () => w.table(5)][i % 4](); parts.push(t); n += [...t].length + 2; }
   return [...parts.join('\n\n')].slice(0, count * size).join('');
 }
+
+/** End between complete Markdown blocks so the closing render sees valid code and tables. */
+export function longAnswer(length, seed) {
+  const w = writer(seed), end = '\n\n测量回答结束。';
+  let out = '';
+  for (let i = 0; ; i++) {
+    const block = [w.para, () => w.code(12), () => w.table(5), () => w.list(5)][i % 4]() + '\n\n';
+    if (out.length + block.length + end.length > length) break;
+    out += block;
+  }
+  return out + '字'.repeat(length - out.length - end.length) + end;
+}

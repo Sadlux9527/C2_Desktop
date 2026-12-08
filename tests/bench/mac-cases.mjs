@@ -1,0 +1,155 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { boot, js, q, server, shut, until } from '../smoke/harness.mjs';
+import { longAnswer, stream } from './data.mjs';
+
+export const beginProfile = `window.__spanRows = {}; window.__benchSpan = (name, start) => {
+  const t = typeof start === "number" ? start : performance.now();
+  try { if (typeof start === "function") return start(); }
+  finally { (window.__spanRows[name] ??= []).push(performance.now() - t); }
+};`;
+export const endProfile = 'delete window.__benchSpan; return window.__spanRows';
+export const beginResponseProfile = `${beginProfile}
+  const imports = [];
+  window.__benchImport = async (name, load) => {
+    const t = performance.now(), module = await load();
+    imports.push({ name, ms: performance.now() - t }); return module;
+  };`;
+export const endResponseProfile = `delete window.__benchSpan; delete window.__benchImport; r.spans = window.__spanRows; r.imports = imports;`;
+
+export async function setWindow() {
+  const mode = process.env.BENCH_WINDOW;
+  if (!mode) return;
+  if (mode !== 'visible' && mode !== 'hidden') throw new Error('BENCH_WINDOW: visible | hidden');
+  await js(mode === 'visible' ? 'await app.focusMain()' : 'await app.hideMain()');
+  await until(`测试窗口 ${mode}`, () => js(`return app.bench.visible() === ${mode === 'visible'}`));
+}
+
+export async function longStreams({ world, openTalk, expand, median, same }) {
+  const { s, c } = await world('long-streams');
+  for (const n of [20000, 50000]) for (const pane of ['main', 'split']) for (let i = 0; i < 3; i++) {
+    const v = c.add(`answer-${n}-${pane}-${i}`, `长回答 ${n} ${pane} ${i}`, [['user', '准备'], ['text', '准备好了'], ['stats', { ms: 1 }]], { folder: '/长回答' });
+    v.ready = '准备好了';
+  }
+  await boot('long-streams', s);
+  await setWindow(); await same();
+  // The existing world has 600 talks; the added entries must be visible as well.
+  await expand();
+  await until('长回答都在侧栏', () => js('return app.bench.expand() >= 612'));
+  const warm = c.get('t-1');
+  await openTalk(warm);
+  const all = {};
+  const profiling = !!process.env.BENCH_PROFILE;
+  const only = process.env.BENCH_STREAM_CASE ?? (profiling ? 'history-4800' : '');
+  const selected = (label) => !only || only.split(',').includes(label);
+  const measure = async (v, pane, label, text, size, profile = false) => {
+    if (pane === 'split') {
+      await js(`app.useC2.getState().openSplit(${q(v.id)})`);
+      await until('分屏历史画完', () => js('return document.querySelector(".split-chat .prose")?.textContent.includes("准备好了") && !app.useC2.getState().splitLoading'));
+    } else if (v.ready) await js(`return app.bench.open(${q(v.title)}, ${q(v.ready)})`);
+    else await openTalk(v);
+    c.say(v, 'status', 'running'); c.say(v, 'user', '流式测量');
+    const field = pane === 'main' ? 'items' : 'splitItems';
+    await until('本轮开始', () => js(`return app.useC2.getState().${field}.at(-1)?.text === "流式测量"`));
+    await js(`app.bench.measureStream(${q(pane)}, ${q(v.id)}); ${profile ? beginProfile : ''}`);
+    const typing = label.startsWith('history') ? (async () => {
+      await until('输出已经开始', () => js('return !!document.querySelector(".chat .streaming")'));
+      const r = await js('return app.bench.traceResponse(() => app.bench.type("字"))');
+      if (!await js('return document.querySelector(".primary-pane .composer textarea").value === "字"')) throw new Error('输入没有显示');
+      await js('app.bench.type("")');
+      return r;
+    })() : null;
+    await c.write(v, text, { size, gap: 6 });
+    c.done(v);
+    await until('正文和 stats 到齐', () => js(`const st = app.useC2.getState(), item = st.${field}.at(-1);
+      return item?.k === "ai" && !item.streaming && item.text.length === ${text.length} &&
+        !!item.turnStats && [...document.querySelectorAll(${q(pane === 'main' ? '.chat .m.ai .prose' : '.split-chat .m.ai .prose')})].at(-1)?.textContent.length > 0`));
+    const r = await js('return await app.bench.finishMeasure()');
+    const type = await typing;
+    if (v.ready && !await js(`return [...document.querySelectorAll(${q(pane === 'main' ? '.chat .m.ai:not(.streaming) .prose' : '.split-chat .m.ai:not(.streaming) .prose')})].at(-1)?.textContent.includes("测量回答结束。")`)) {
+      throw new Error('收尾正文没有画完');
+    }
+    if (profile) r.spans = await js(endProfile);
+    await same();
+    const work = r.updates.filter((u) => u.phase === 'delta').map((u) => u.work).sort((a, b) => a - b);
+    if (!work.length || !r.ended.length || !r.timeline.stats.length) throw new Error(`没有完整的流式/收尾样本：${label}`);
+    const summary = {
+      work: work.reduce((a, b) => a + b, 0) / work.length, workP95: work[Math.ceil(work.length * .95) - 1],
+      gap: r.visible && r.intervals.length ? median(r.intervals) : null, driverGap: r.intervals.length ? median(r.intervals) : null, type: type?.total,
+      textWork: r.ended.find((u) => u.phase === 'text')?.work,
+      statsWork: r.ended.find((u) => u.phase === 'stats')?.work,
+      finishFrame: Math.max(...r.ended.map((u) => u.frame)),
+    };
+    (all[label] ??= []).push({ ...r, summary, type });
+    console.log(`  ${label} #${all[label].length} ${JSON.stringify(summary)}`);
+    if (pane === 'split') await js('app.useC2.getState().closeSplit()');
+  };
+  const short = stream(1000, 6, 42);
+  for (let i = 0; i < 3; i++) for (const n of [300, 1200, 4800]) {
+    const label = `history-${n}`;
+    if (selected(label)) await measure(c.get(`l-${n}-${i}`), 'main', label, short, 6, profiling);
+  }
+  for (const n of [20000, 50000]) for (const pane of ['main', 'split']) for (let i = 0; i < 3; i++) {
+    const label = `answer-${n}-${pane}`;
+    if (selected(label)) await measure(c.get(`answer-${n}-${pane}-${i}`), pane, label, longAnswer(n, 42), 50, profiling);
+  }
+  return all;
+}
+
+export async function startup({ same }) {
+  const s = await server('startup'), all = [];
+  for (let i = 0; i < 5; i++) {
+    const t = Date.now();
+    await boot(`startup-${i}`, s, {}, { benchStartup: true });
+    const r = await until('能输入也能发送', async () => {
+      const b = await js('return app.bench.boot');
+      return b.typed && b.send && b;
+    }).catch(async (e) => {
+      const state = await js(`return { boot: app.bench.boot, conn: app.useC2.getState().conn,
+        draft: document.querySelector(".primary-pane .composer textarea")?.value,
+        disabled: document.querySelector(".primary-pane .inline-send")?.disabled }`);
+      throw new Error(`${e.message}: ${JSON.stringify(state)}`);
+    });
+    await same();
+    all.push({ typed: r.typed - t, send: r.send - t, typedNav: r.typedNav, sendNav: r.sendNav, visible: r.visible });
+    await shut();
+  }
+  return all;
+}
+
+export async function diagnoseInteractions({ world, openTalk, expand, median, same }) {
+  const all = [], profile = process.env.BENCH_PROFILE;
+  for (let j = 0; j < 3; j++) {
+    const { c, s } = await world(`inp-${j}`);
+    await boot(`inp-${j}`, s); await setWindow(); await expand(); await same();
+    await openTalk(c.get('l-1200-0'));
+    const scheduler = [];
+    for (let i = 0; i < 12; i++) scheduler.push(await js('return app.bench.traceResponse(() => {})'));
+    const raw = { type: [], settingsOpen: [], settingsClose: [], searchOpen: [], searchClose: [] };
+    for (const [name, act, selector] of [['type', '', ''], ['settings', ',', '.set-modal'], ['search', 'k', '.spal-dialog']]) {
+      for (let i = 0; i < 30; i++) {
+        const opening = i % 2 === 0;
+        const action = selector ? `app.bench.key(${q(act)})` : `app.bench.type(${q('字'.repeat(i + 1))})`;
+        const r = await js(`${profile ? beginResponseProfile : ''}
+          const r = await app.bench.traceResponse(() => ${action}, ${selector ? q(selector) : 'undefined'}, ${opening});
+          ${profile ? endResponseProfile : ''} return r;`);
+        raw[selector ? name + (opening ? 'Open' : 'Close') : name].push(r);
+        await delay(120);
+      }
+    }
+    await same();
+    const stats = Object.fromEntries(Object.entries(raw).map(([k, rows]) => {
+      const l = rows.filter((r, i) => i || k === 'type');
+      const spans = {
+        dispatch: l.map((r) => r.dispatch), channel: l.map((r) => r.channel), frameWait: l.map((r) => r.raf - r.dispatch),
+        afterFrame: l.map((r) => r.task - r.raf), layout: l.map((r) => r.total - r.task),
+        total: l.map((r) => r.total), dom: l.flatMap((r) => r.dom === null ? [] : [r.dom]),
+        animation: l.map((r) => Math.max(0, ...r.animations)),
+      };
+      return [k, Object.fromEntries(Object.entries(spans).map(([part, values]) => [part, values.length ? median(values) : null]))];
+    }));
+    const times = Object.values(raw).flat().map((r) => r.total).sort((a, b) => b - a);
+    all.push({ inp: times[Math.floor(times.length / 50)], raw, medians: stats, scheduler });
+    await shut();
+  }
+  return all;
+}

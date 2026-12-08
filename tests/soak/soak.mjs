@@ -6,14 +6,14 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { conversation, rng, writer } from '../bench/data.mjs';
-import { breakdown, kind, objects, squeeze, watchWebkit } from '../bench/procs.mjs';
+import { breakdown, kind, objects, watchWebkit } from '../bench/procs.mjs';
 import { alive, boot, chats, js, online, output, pid, q, run, server, until } from '../smoke/harness.mjs';
 
 spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore' });
 const minutes = Number(process.argv[3] ?? 120), seed = Number(process.env.SOAK_SEED ?? 1);
 const TALKS = 40, START = 204, FULL = 300; // 对话从 204 条开始，长到 300 条就换一个新的，总量不变，内存才有得比
 const r = rng(seed), int = (a, b) => a + Math.floor(r() * (b - a + 1)), pick = (l) => l[int(0, l.length - 1)], w = writer(seed);
-const out = join(import.meta.dirname, '../../tmp/soak', new Date().toISOString().replace(/[:.]/g, '-'));
+const out = join(process.env.C2DESK_E2E_OUT ?? join(import.meta.dirname, '../../tmp/soak'), new Date().toISOString().replace(/[:.]/g, '-'));
 const median = (l) => [...l].sort((a, b) => a - b)[l.length >> 1];
 
 async function soak() {
@@ -88,14 +88,18 @@ async function soak() {
 
   const webkit = watchWebkit();
   await boot('soak', s);
+  if (process.env.SOAK_HIDE) {
+    await js('await app.hideMain()');
+    await until('窗口藏起', () => js('return document.hidden'));
+  }
   await until('列表齐了', async () => (await js('return app.bench.expand()')) >= TALKS);
   await js('window.__soak = true');
   const procs = [pid(), ...webkit()].map((p) => ({ pid: p, kind: kind(p) })), rows = [], bad = [], t0 = Date.now(), end = t0 + minutes * 60_000;
-  if (procs.length < 2) throw new Error('没找到网页进程');
   const page = procs.find((p) => p.kind === '页面');
+  if (!page) throw new Error('没找到网页进程');
+  console.log(`  测试程序 PID ${pid()}；采样为自然占用，不触发 WebKit 内存回收`);
   const sample = async () => {
     const visible = await js('return app.bench.visible()'), dom = await js('return document.getElementsByTagName("*").length');
-    await squeeze();
     const by = {};
     for (const p of procs) {
       const b = breakdown(p.pid);
