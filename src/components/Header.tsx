@@ -1,4 +1,4 @@
-// 顶栏（DSH 第 3 批 + 能力 D：可点改名的会话标题、更多菜单含导出/归档/删除、权限标签、PR/CI 状态、对话/轨迹分段切换、轮次导航开关、工作区开关）。
+// 顶栏（DSH 第 3 批 + 能力 D：可点改名的会话标题、更多菜单含导出/归档/删除、PR/CI 状态、对话/轨迹分段切换、轮次导航开关、工作区开关）。
 // 12-02 照 DSH 截图整理右上角：只留「对话 / 轨迹」、⋯ 视图菜单（轮次导航、导航位置、分屏）、工作区图标三样；
 // 会话操作挪到标题旁的下拉箭头，和 DSH 一样。
 import { useEffect, useRef, useState } from "react";
@@ -39,11 +39,6 @@ function ViewTabs({ value, onChange }: { value: ViewMode; onChange: (v: ViewMode
     </div>
   );
 }
-
-const CONSENT_SHORT: Record<string, string> = {
-  exec: "命令前问",
-  all: "全确认",
-};
 
 function PrBadge({ folder }: { folder: string }) {
   const [pr, setPr] = useState<PrInfo | null>(null);
@@ -168,7 +163,6 @@ export function Header({
     session: st.sessions.find((c) => c.id === st.current),
     panelOpen: st.panelOpen,
     unseen: st.unseen.changes + st.unseen.output,
-    consent: st.prefs.consent,
     exporting: st.exporting,
     splitOpen: !!st.splitSession,
   })));
@@ -178,7 +172,7 @@ export function Header({
     turnNavPosition: u.turnNavPosition,
   })));
   const { setViewMode, setShowTurnNav, setTurnNavPosition } = useUiPrefs.getState();
-  const { rename, archive, remove, exportChat, togglePanel, openSettings, openSplit, closeSplit } = useC2.getState();
+  const { rename, archive, remove, exportChat, togglePanel, openSplit, closeSplit } = useC2.getState();
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -295,16 +289,6 @@ export function Header({
           {s.session?.local && <span className="meta folder-tag" title="保存在这台电脑上，发消息时会自动送回云端"><LaptopIcon size={12} />本机</span>}
           {folder && <span className="meta folder-tag" title={folder}><FolderIcon size={12} />{baseName(folder)}</span>}
           {folder && <PrBadge key={folder} folder={folder} />}
-          {CONSENT_SHORT[s.consent] && (
-            <button
-              type="button"
-              className="meta perm-meta"
-              title="当前本机工具权限模式（点击打开权限设置）"
-              onClick={() => openSettings("general")}
-            >
-              {CONSENT_SHORT[s.consent]}
-            </button>
-          )}
         </div>
       ) : null}
 

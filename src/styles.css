@@ -1623,7 +1623,6 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .top-more.is-open { background: var(--hover); color: var(--ink); }
 .top-more.is-open svg { rotate: 180deg; }
 .top-view-btn.is-open { background: var(--hover); color: var(--ink); }
-.perm-meta { cursor: pointer; color: var(--accent-ink) !important; background: var(--accent-soft) !important; }
 .top-utils { display: flex; align-items: center; gap: 6px; flex: none; transition: opacity var(--dur-feedback); }
 
 /* 顶栏「对话 / 轨迹」：照 DSH view-tabs.css，文字标签 + 2px 强调色下划线 */
