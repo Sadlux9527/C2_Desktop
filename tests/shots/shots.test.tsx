@@ -123,6 +123,16 @@ const turnFiles = async () => {
   await page.getByRole("button", { name: /^改了 4 个文件/ }).click();
 };
 shots["turn-files"] = turnFiles;
+
+/** 一轮里有一步失败：收起后的摘要上看得出来 */
+const failedTalk = [
+  { id: 1, at: T, kind: "user", text: "跑一下测试" },
+  { id: 2, at: T + 2, kind: "tool_call", text: 'fs_read({"path":"src/export.ts"})' }, { id: 3, at: T + 2, kind: "tool_result", text: "ok" },
+  { id: 4, at: T + 3, kind: "tool_call", text: 'exec({"command":"pnpm test"})' }, { id: 5, at: T + 5, kind: "tool_error", text: "exit 1\n2 条断言没过" },
+  { id: 6, at: T + 9, kind: "text", text: "测试没过：有两条断言失败，我先看报错。" },
+  { id: 7, at: T + 9, kind: "mark", text: "m1" },
+] as never;
+shots["steps-failed"] = async () => { st().open("d"); await history("d", failedTalk); };
 /** 选中最后一条回答里的一句：工具条浮在上面 */
 const selectAnswer = async () => {
   await talking();

@@ -94,6 +94,7 @@ export const Steps = memo(function Steps({ item }: { item: Extract<Item, { k: "s
   const summary = item.closed
     ? [item.ms ? `用时 ${secs(item.ms)}` : "", digest(item.steps)].filter(Boolean).join(" · ")
     : live ? lineOf(live) : `${n} 步`;
+  const failed = item.closed ? item.steps.filter((s) => "err" in s && s.err).length : 0;
 
   const merged = useMemo(() => (trace ? item.steps.map((step, i) => ({ kind: "single" as const, step, key: `t-${i}` })) : mergeFileSteps(item.steps)), [item.steps, trace]);
 
@@ -102,6 +103,7 @@ export const Steps = memo(function Steps({ item }: { item: Extract<Item, { k: "s
       <button type="button" className="steps-head" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         <ChevronRightIcon size={12} className="chev" />
         <Sweep className="steps-sum" text={summary} on={!item.closed} />
+        {failed > 0 && <span className="steps-err">· {failed} 步失败</span>}
       </button>
       <div className="steps-door" data-open={isOpen ? "1" : undefined}>
         <div className="steps-door-inner">

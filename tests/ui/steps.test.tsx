@@ -46,3 +46,37 @@ test("本机命令和合并文件收起时显示错误首行，展开后只显�
   await expect.element(page.getByText(`${fileError} 文件错误详情`, { exact: true })).toBeVisible();
   await expect.element(page.getByText(fileError, { exact: true })).not.toBeInTheDocument();
 });
+
+test("已结束的步骤里有失败时收起摘要标出失败步数，无失败或未结束时不显示", async () => {
+  useUiPrefs.getState().setViewMode("chat");
+  const bad = open(seal([
+    user("跑检查"),
+    call("fs_read", { path: "a.txt" }), result("ok"),
+    call("exec", { command: "false" }), ev("tool_error", "exit 1"),
+    stats(),
+  ]));
+  const ok = open(seal([
+    user("读文件"),
+    call("fs_read", { path: "b.txt" }), result("ok"),
+    stats(),
+  ]));
+  const running = open(seal([
+    user("还在跑"),
+    call("exec", { command: "false" }), ev("tool_error", "exit 1"),
+    call("exec", { command: "sleep 1" }),
+  ]), [], true);
+  await show(
+    <>
+      <Steps item={bad.items.find((x) => x.k === "steps")! as never} />
+      <Steps item={ok.items.find((x) => x.k === "steps")! as never} />
+      <Steps item={running.items.find((x) => x.k === "steps")! as never} />
+    </>,
+  );
+  await expect.element(page.getByText("· 1 步失败", { exact: true })).toBeVisible();
+  expect(page.getByText(/步失败/).elements()).toHaveLength(1);
+  const head = page.getByRole("button", { name: /1 步失败/ });
+  await expect.element(head).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(head);
+  await expect.element(head).toHaveAttribute("aria-expanded", "true");
+  await expect.element(page.getByText("· 1 步失败", { exact: true })).toBeVisible();
+});

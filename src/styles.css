@@ -422,6 +422,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .steps .chev { transition: transform var(--dsh-claude-timing-feedback, 120ms ease-out); }
 .steps.open .chev { transform: rotate(90deg); }
 .steps-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.steps-err { color: var(--bad); flex: none; white-space: nowrap; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -200% 0; } }
 .steps-door { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 200ms var(--ease), opacity 180ms var(--ease); }
 .steps-door[data-open="1"] { grid-template-rows: 1fr; opacity: 1; }
