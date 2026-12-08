@@ -129,7 +129,7 @@ async function takeOver(sure: boolean, first = !conns().length): Promise<boolean
   if (!sure && !(await ask({
     title: "退出官方 C2 Cloud，由 Urd 接管？",
     body: (first ? "会先把官方里的账号、权限、文件夹、MCP、定时任务等设置导入过来，再让它退出。\n" : "")
-      + "两边用的是同一个设备身份，只能有一个连着。官方里正在运行的命令会中断。",
+      + "官方和 Urd 共用这台电脑的登录，接管后由 Urd 连接，官方里正在运行的命令会中断。",
     ok: first ? "导入并接管" : "接管", cancel: "先不接管",
   }))) return false;
   if (first) {
@@ -272,8 +272,8 @@ async function act(step: ReturnType<typeof onStatus>, c: ConnRec) {
   if (step.tell) void tell({ title: step.act === "drop" ? "没能添加账号" : "已停止连接", body: step.tell, ok: "知道了" });
   if (step.back) {
     const ok = await ask({
-      title: "已在另一台电脑上使用",
-      body: "这个账号现在在你的另一台电脑上使用，这台已断开，但仍是登录状态。想回到这台用，点下面的按钮，另一台会自动断开。",
+      title: "换到另一台电脑上用了",
+      body: "这个账号现在在你的另一台电脑上用着。这台已断开连接，仍保持登录。想回到这台用，点下面的按钮，那台也一样保持登录。",
       ok: "在这台电脑继续", cancel: "先不用",
     });
     if (ok && !get().running && prefs().active === landing) await connect();

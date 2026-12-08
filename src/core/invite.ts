@@ -66,7 +66,7 @@ export function whyText(detail = ""): string {
   const zh = translateServerText(d);
   if (zh !== d) return zh;
   // 官方的表里没有译文的几句
-  if (/moved to another computer/.test(d)) return "这个账号已换到另一台电脑上，这台已停止连接。要回到这台，在「设置 → 账号与用量」点「重新激活当前账号…」，填这个账号的登录码。";
+  if (/moved to another computer/.test(d)) return "这台电脑的登录已失效，连接已停止。要继续在这台用，到「设置 → 账号与用量」点「重新激活当前账号…」，填这个账号的登录码。";
   if (/signed out/.test(d)) return "这台电脑已被退出登录，连接已停止。要继续用，请点「连接」。";
   if (/could not prove who it is|fingerprint|certificate/i.test(d)) return "服务器的证书对不上，没有连接。可能是当前网络在中间拦截，换个网络再试；一直这样请联系管理员。";
   return d;

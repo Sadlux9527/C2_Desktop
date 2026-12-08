@@ -101,8 +101,8 @@ test('慢快照：发送立即有提示，超时仍能发送且不会补记快�
 
 test('停连原因：逐个触发，停下不再试，中文说清楚，手动能连回来', async () => {
   for (const [said, zh] of [
-    ['this device is disabled', /已不在这个账号下/], ['this account has been blocked', /被拦下了/],
-    ['this account moved to another computer', /已换到另一台电脑/], ['this device was signed out', /已被退出登录/],
+    ['this device is disabled', /登录已失效。要继续用/], ['this account has been blocked', /被拦下了/],
+    ['this account moved to another computer', /连接已停止。要继续在这台用/], ['this device was signed out', /已被退出登录/],
   ]) {
     B.refuse = () => said; B.kick();
     await dialog(zh); await click('知道了'); await noDialog();
@@ -117,7 +117,7 @@ test('停连原因：逐个触发，停下不再试，中文说清楚，手动�
   }
   // 被自己的另一台电脑接手（官方 0.1.52）：停下，仍是登录状态，下次打开照常连；点一下回到这台
   B.refuse = () => 'this account was signed in on another computer; this one is signed out'; B.kick();
-  await dialog(/仍是登录状态/);
+  await dialog(/仍保持登录/);
   { const n = B.hellos.length; await delay(3500); assert.equal(B.hellos.length, n, '被接手后还在连'); }
   assert.equal((await prefs()).connected, true);
   B.refuse = () => null;
@@ -125,7 +125,7 @@ test('停连原因：逐个触发，停下不再试，中文说清楚，手动�
   assert.equal(B.hellos.at(-1).takeover, true);
   // 在另一台电脑上用着：不停，一直试，条上说明怎么办
   B.refuse = (h) => (h.takeover ? null : 'this account is online on another computer; connect here by hand to sign it out there'); B.kick();
-  await sees(/另一台会自动断开/);
+  await sees(/两台都保持登录/);
   const n = B.hellos.length; await until('还在重试', () => B.hellos.length > n);
   await click('重新连接'); await online();
   // 登记没了：要新的激活码。新码用新身份登记（旧身份可能已被停用，登记不回来）；被拒就换回原来的身份
