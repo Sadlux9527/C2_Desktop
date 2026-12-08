@@ -181,6 +181,7 @@ pub fn run() {
             c2::commands::conversations::conv_adopt,
             c2::commands::conversations::conv_list,
             c2::commands::conversations::conv_events,
+            c2::commands::conversations::conv_events_page,
             c2::commands::conversations::conv_search,
             c2::commands::desktop::pick_folder,
             c2::commands::desktop::notify,

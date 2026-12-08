@@ -275,19 +275,75 @@ pub(crate) fn conv_events(
     read_archive(&conv_path(&app, &account, &id)?)
 }
 fn read_archive(path: &std::path::Path) -> Result<Vec<serde_json::Value>, String> {
-    use std::io::BufRead;
+    let (mut r, count) = open_archive(path)?;
+    read_archive_events(&mut r, count)
+}
+
+fn open_archive(
+    path: &std::path::Path,
+) -> Result<(std::io::BufReader<std::fs::File>, u64), String> {
     let mut r = std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
     let head = conv_head(&mut r).ok_or("this file is not a conversation")?;
-    let n = head["events"].as_u64().unwrap_or(0);
+    Ok((r, head["events"].as_u64().unwrap_or(0)))
+}
+
+const SHORT_ARCHIVE: &str = "this conversation's file is cut short";
+
+fn read_archive_events(
+    r: &mut impl std::io::BufRead,
+    count: u64,
+) -> Result<Vec<serde_json::Value>, String> {
     let (mut events, mut line) = (Vec::new(), String::new());
-    for _ in 0..n {
+    for _ in 0..count {
         line.clear();
         if r.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            return Err("this conversation's file is cut short".into());
+            return Err(SHORT_ARCHIVE.into());
         }
         events.push(serde_json::from_str(&line).map_err(|e| e.to_string())?);
     }
     Ok(events)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ArchivePage {
+    first_id: u64,
+    events: Vec<serde_json::Value>,
+    more: bool,
+}
+
+/// Like cloud history, `before` is the exclusive event id, or absent for the latest page.
+#[tauri::command]
+pub(crate) async fn conv_events_page(
+    app: AppHandle,
+    account: String,
+    id: String,
+    before: Option<u64>,
+) -> Result<ArchivePage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_archive_page(&conv_path(&app, &account, &id)?, before)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn read_archive_page(path: &std::path::Path, before: Option<u64>) -> Result<ArchivePage, String> {
+    use std::io::BufRead;
+    const PAGE_SIZE: u64 = 400;
+    let (mut r, count) = open_archive(path)?;
+    let end = before.map_or(count, |id| id.saturating_sub(1).min(count));
+    let start = end.saturating_sub(PAGE_SIZE);
+    // The archive is newline-delimited. Skip the prefix without allocating or decoding events.
+    for _ in 0..start {
+        if r.skip_until(b'\n').map_err(|e| e.to_string())? == 0 {
+            return Err(SHORT_ARCHIVE.into());
+        }
+    }
+    Ok(ArchivePage {
+        first_id: start + 1,
+        events: read_archive_events(&mut r, end - start)?,
+        more: start > 0,
+    })
 }
 
 /// The conversations kept on this computer whose messages (the owner's or Claude's)
@@ -500,5 +556,57 @@ mod archive_tests {
         assert_eq!(read_archive(&file).unwrap()[0][2], "Fixture text");
         assert_eq!(conv_search_in(dir.path(), "fixture")[0]["id"], id);
         assert_eq!(std::fs::read_to_string(file).unwrap(), data);
+    }
+
+    #[test]
+    fn long_archive_pages_follow_exclusive_cursor_and_full_read_is_unchanged() {
+        use std::io::{BufWriter, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.c2conv");
+        let count = 1201;
+        let mut file = BufWriter::new(std::fs::File::create(&path).unwrap());
+        writeln!(file, "C2CONV1\n{{\"events\":{count}}}").unwrap();
+        let expected: Vec<_> = (1..=count)
+            .map(|id| serde_json::json!([id, "user", format!("Line {id}")]))
+            .collect();
+        for event in &expected {
+            writeln!(file, "{event}").unwrap();
+        }
+        file.flush().unwrap();
+        drop(file);
+
+        let latest = read_archive_page(&path, None).unwrap();
+        assert_eq!(latest.events.len(), 400);
+        let middle = read_archive_page(&path, Some(latest.first_id)).unwrap();
+        let older = read_archive_page(&path, Some(middle.first_id)).unwrap();
+        let first = read_archive_page(&path, Some(older.first_id)).unwrap();
+        assert_eq!([latest.first_id, middle.first_id, older.first_id, first.first_id], [802, 402, 2, 1]);
+        assert_eq!([latest.more, middle.more, older.more, first.more], [true, true, true, false]);
+        assert_eq!([first.events, older.events, middle.events, latest.events].concat(), expected);
+        assert_eq!(read_archive(&path).unwrap(), expected);
+
+        // The edges of the cursor: nothing is before the first event; past the end is the latest page.
+        for before in [Some(0), Some(1)] {
+            let none = read_archive_page(&path, before).unwrap();
+            assert!(none.events.is_empty() && !none.more);
+        }
+        for before in [Some(count + 1), Some(count + 500)] {
+            assert_eq!(read_archive_page(&path, before).unwrap().events, expected[801..]);
+        }
+    }
+
+    #[test]
+    fn archive_pages_of_an_empty_or_cut_short_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty.c2conv");
+        std::fs::write(&empty, "C2CONV1\n{\"events\":0}\n").unwrap();
+        let page = read_archive_page(&empty, None).unwrap();
+        assert!(page.events.is_empty() && !page.more);
+
+        // The head promises 500 events, the file holds 3: both the skipped part and the page notice.
+        let short = dir.path().join("short.c2conv");
+        std::fs::write(&short, "C2CONV1\n{\"events\":500}\n[1,\"user\",\"a\"]\n[2,\"user\",\"b\"]\n[3,\"user\",\"c\"]\n").unwrap();
+        assert_eq!(read_archive_page(&short, None).err().unwrap(), SHORT_ARCHIVE);
+        assert_eq!(read_archive_page(&short, Some(4)).unwrap().events.len(), 3);
     }
 }

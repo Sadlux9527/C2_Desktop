@@ -11,7 +11,7 @@ import { reportAttention } from "./attention";
 import { splitMessage } from "./attach/format";
 import { bootMark, clearOlderHistory, olderForHead, olderForPage, peekHistoryHead, readPage, readSessionsCache, rebaseOlder, rememberOlder, samePage, savePage, type HistoryPage } from "./history-cache";
 import { clearReadingPositions } from "./chat-scroll";
-import { localEvents } from "./cloud/convs";
+import { localEventsPage } from "./cloud/convs";
 import type { CloudRecord } from "./cloud/panel";
 import { setUploadNote, useUploads } from "./cloud/upload";
 import { cloudShell } from "./cloud/shell";
@@ -251,10 +251,9 @@ export const useC2 = create<C2State>((set, get, api) => {
   });
   const { account, isLocal, loadLocal } = sessionList;
   const localPage = async (id: string, before: number | undefined, isCurrent: () => boolean) => {
-    const all = await localEvents(account(), id);
+    const page = await localEventsPage(account(), id, before);
     if (!isCurrent()) return;
-    const end = before ? before - 1 : all.length, from = Math.max(0, end - 400);
-    onChat({ t: "history", session: id, before, events: all.slice(from, end), more: from > 0 });
+    onChat({ t: "history", session: id, before, ...page }, true);
   };
   /** 往对话里发东西之前：只在本机的先送回云端。失败时已经在那个对话里写明原因，再抛出来让发送停下。 */
   const ensureOnServer = async (id: string | null | undefined) => {
@@ -408,7 +407,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       : target.folder && !sessionInCloud(get(), target) ? folderDisplayName(target.folder, useUiPrefs.getState().folderAlias) : "";
     return [project, displayTitle(target.title)].filter(Boolean).join(" · ");
   };
-  const onChat = (v: any) => {
+  const onChat = (v: any, fromLocalPage = false) => {
     if (!v || typeof v !== "object") return;
     if (consumePrivateReply(v, get().localNote)) return;
     const s = get();
@@ -437,7 +436,8 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (chatExports.consumeTranscript(v)) return;
     if (v.t === "history") {
       if (!v.before) { onHandoffHistory(v.session, v.events || []); onHistoryUsers(s.prefs.active, v.session, v.events || []); }
-      if (chatExports.consumeHistory(v)) return;
+      // Local archive pages and full exports have independent IPC replies.
+      if (!fromLocalPage && chatExports.consumeHistory(v)) return;
       const evs: ChatEvent[] = v.events || [];
       const page = { events: evs, more: !!v.more };
       if (v.session === s.splitSession && splitTl && (!v.before || v.before === splitOldestId)) {

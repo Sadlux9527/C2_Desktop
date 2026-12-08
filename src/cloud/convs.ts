@@ -50,14 +50,25 @@ export function adoptFormer(me: string, former: unknown): Promise<number> | null
   })();
 }
 
-// 打开着的（最多主界面和分屏两个）留在内存里，往前翻页不用再读一遍文件
+type LocalEvent = [number, string, string];
+const chatEvents = (events: LocalEvent[], firstId: number): ChatEvent[] =>
+  events.map(([at, kind, text], i) => ({ id: firstId + i, at, kind, text }));
+
+export async function localEventsPage(account: string, id: string, before?: number) {
+  const page = await invoke<{ firstId: number; events: LocalEvent[]; more: boolean }>(
+    "conv_events_page", { account, id, before: before ?? null }, 30_000,
+  );
+  return { events: chatEvents(page.events, page.firstId), more: page.more };
+}
+
+// 导出和摘要仍读取完整归档；打开和翻页不会把整份归档放进这里。
 const opened = new Map<string, Promise<ChatEvent[]>>();
 export function localEvents(account: string, id: string, signal?: AbortSignal): Promise<ChatEvent[]> {
   const key = `${account}\0${id}`;
   let p = opened.get(key);
   if (!p) {
-    p = invoke<[number, string, string][]>("conv_events", { account, id }, 30_000)
-      .then((all) => all.map(([at, kind, text], i) => ({ id: i + 1, at, kind, text })));
+    p = invoke<LocalEvent[]>("conv_events", { account, id }, 30_000)
+      .then((all) => chatEvents(all, 1));
     p.catch(() => opened.delete(key));
     opened.set(key, p);
     if (opened.size > 2) opened.delete(opened.keys().next().value!);

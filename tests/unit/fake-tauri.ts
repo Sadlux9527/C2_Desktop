@@ -24,6 +24,12 @@ const outbox = new Map<string, Obj>();
 mockIPC((cmd, a) => {
   const args = (a ?? {}) as Obj;
   if (cmd in fake.on) return fake.on[cmd](args);
+  // 照 conversations.rs 的 read_archive_page：只配了整份归档（conv_events）的用例，按页读时从它切
+  if (cmd === "conv_events_page" && "conv_events" in fake.on) return Promise.resolve(fake.on.conv_events(args)).then((list) => {
+    const all = list as unknown[];
+    const end = args.before == null ? all.length : Math.min(Math.max(0, args.before - 1), all.length), start = Math.max(0, end - 400);
+    return { firstId: start + 1, events: all.slice(start, end), more: start > 0 };
+  });
   if (cmd === "core_prefs") { if (args.patch) fake.prefs = { ...fake.prefs, ...args.patch }; return fake.prefs; }
   if (cmd === "core_snapshot") return { generation: 1, seq: 0, events: [], outbox: [...outbox.values()] };
   if (cmd === "control") { fake.sent.push(args.msg); return null; }
