@@ -189,6 +189,7 @@ export function Composer({ home }: { home?: boolean }) {
   const hasCards = hasAtt || pc.cards.length > 0;
   const hasContent = !!text.trim() || imgs.length > 0 || hasCards || ups.length > 0;
   const [drop, setDrop] = useState(false);
+  const fileDragDepth = useRef(0);
   const [sending, setSending] = useState(false);
   const [rwSnap, setRwSnap] = useState<{ rec: SnapshotRecord; skipSummary: string } | null>(null);
   const [rwInterrupted, setRwInterrupted] = useState<RestoreJournal | null>(null);
@@ -317,11 +318,25 @@ export function Composer({ home }: { home?: boolean }) {
     const offLeave = transport.on("tauri://drag-leave", () => setDrop(false));
     const offDrop = transport.on("tauri://drag-drop", async (p: any) => {
       setDrop(false);
+      const pos = p?.position;
+      if (pos && document.elementFromPoint(pos.x / devicePixelRatio, pos.y / devicePixelRatio)?.closest(".secondary-pane")) return;
       const paths: string[] = Array.isArray(p?.paths) ? p.paths : [];
       addPaths(paths);
     });
     return () => { offEnter(); offLeave(); offDrop(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const leaveWindow = (e: DragEvent) => {
+      if (!fileDragDepth.current || e.relatedTarget) return;
+      if (e.target === window || e.target === document || e.target === document.documentElement) {
+        fileDragDepth.current = 0;
+        setDrop(false);
+      }
+    };
+    addEventListener("dragleave", leaveWindow);
+    return () => removeEventListener("dragleave", leaveWindow);
+  }, []);
 
   const put = (v: string, at: number | [number, number] = v.length) => { caret.current = at; setText(v); };
 
@@ -880,8 +895,16 @@ export function Composer({ home }: { home?: boolean }) {
         </div>
       )}
       <div className={"composer inline" + (home ? " is-home" : "") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasCards || ups.length ? " has-imgs" : "") + (!hasContent ? " draft-empty" : "") + (launching ? " launching" : "")}
-        onDragOver={(e) => { e.preventDefault(); setDrop(true); }} onDragLeave={() => setDrop(false)}
-        onDrop={(e) => { e.preventDefault(); setDrop(false); [...e.dataTransfer.files].forEach((f) => addFile(f)); }}>
+        onDragEnter={(e) => { if (e.dataTransfer.types.includes("Files") && fileDragDepth.current++ === 0) setDrop(true); }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+        onDragLeave={() => { if (fileDragDepth.current > 0 && --fileDragDepth.current === 0) setDrop(false); }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          fileDragDepth.current = 0;
+          setDrop(false);
+          [...e.dataTransfer.files].forEach((f) => addFile(f));
+        }}>
         <Mascot />
         {s.rewind && (() => {
           const rwChanges = changesSince(s.rewind.session, s.rewind.atMs);
