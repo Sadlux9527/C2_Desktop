@@ -654,19 +654,8 @@ export function Composer({ home }: { home?: boolean }) {
     try {
       const rwSession = s.rewind.session;
       const rwAtMs = s.rewind.atMs;
-      const acts = useC2.getState().activities;
-      const claudeTouched = [...new Set(
-        acts
-          .filter((a) => a.conv === rwSession && a.at >= rwAtMs && (a.tool === "fs_edit" || a.tool === "fs_write") && a.path)
-          .map((a) => a.path as string),
-      )];
-      const otherSessionPaths = [...new Set(
-        acts
-          .filter((a) => a.conv && a.conv !== rwSession && a.root === s.where && a.at >= rwAtMs && (a.tool === "fs_edit" || a.tool === "fs_write") && a.path)
-          .map((a) => a.path as string),
-      )];
-      const rwMod = await loadRewind();
-      const preview = await rwMod.previewRestore(s.where, target.id, { claudeTouchedPaths: claudeTouched, otherSessionPaths });
+      const [rwMod, actions] = await Promise.all([loadRewind(), import("../rewind/actions")]);
+      const preview = await actions.prepareSnapshotRestore(s.where, rwSession, rwAtMs, target.id);
       if (preview.protectedConflicts.length > 0) {
         useC2.getState().localNoteFor(rwSession, rwMod.formatRestoreConfirmBody(preview), "err");
         return false;
@@ -678,17 +667,11 @@ export function Composer({ home }: { home?: boolean }) {
         danger: true,
       });
       if (!ok) return false;
-      const res = await rwMod.restoreToSnapshot(s.where, target.id, { expectedCurrentTree: preview.currentTree });
-      if (!res.ok) {
-        useC2.getState().localNoteFor(rwSession, `文件恢复停在 ${res.stage} 阶段：${res.error || "未知错误"}（未重发对话）`, "err");
+      if (!await actions.applySnapshotRestore(s.where, rwSession, preview)) {
         setRwInterrupted(await rwMod.readInterruptedRestore(s.where).catch(() => null));
         return false;
       }
       setRwInterrupted(null);
-      useC2.getState().localNoteFor(
-        rwSession,
-        `已恢复工作区到该轮快照（还原 ${res.restoredCount ?? 0} 个文件，清理 ${res.removedCount ?? 0} 个新增文件；恢复前现场已备份为 ${res.preRestoreId}）`,
-      );
       return true;
     } catch (e: any) {
       useC2.getState().localNoteFor(s.rewind?.session ?? null, `准备文件恢复失败：${e?.message || String(e)}（未重发对话）`, "err");

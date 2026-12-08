@@ -247,6 +247,41 @@ test('从一条消息重来：之后的文件改动按选择保留或撤回，�
   assert.equal(old.events.length, count);
 });
 
+test('重跑这一轮：只重跑保留文件，选恢复则先恢复文件再重发', async () => {
+  const { s, c, work, start } = await scene('rerun-files', { folder: true });
+  const original = c.add('00000000-0000-0000-0000-00000000000a', '原对话', [], { folder: work });
+  const files = () => [readFileSync(join(work, 'a.txt'), 'utf8'), existsSync(join(work, 'b.txt'))];
+  writeFileSync(join(work, 'a.txt'), '原来的\n');
+  const rewound = [];
+  c.reply = async (v, m) => {
+    if (m.t === 'chat_rewind') rewound.push({ m, files: files() });
+    else {
+      const r = await s.call('exec', { command: "echo 改过的 > a.txt; echo 新文件 > b.txt" }, work);
+      assert.equal(r.error, undefined, q(r));
+    }
+    c.say(v, 'text', '改好了'); c.done(v);
+  };
+  const idle = () => until('这一轮结束', () => js('return !app.useC2.getState().sessions.some((x) => x.running)'));
+  await start(); await pick(original.title);
+  await send('改两个文件'); await shows('改好了'); await idle();
+  const rerun = async (label, count) => {
+    await js(`document.querySelector('[aria-label="重跑这一轮"]').click()`);
+    await dialog(/涉及 2 项文件变化/);
+    await click(label);
+    const item = await until('服务器收到重跑', () => rewound[count - 1]);
+    assert.equal(item.m.text, '改两个文件');
+    assert.equal(item.m.session, original.id);
+    await shows('改好了'); await idle();
+    return item.files;
+  };
+  assert.deepEqual(await rerun('只重跑', 1), ['改过的\n', true]);
+  await pick(original.title);
+  await until('切回原对话', () => js(`return app.useC2.getState().current === ${q(original.id)}`));
+  await shows('改好了');
+  assert.deepEqual(await rerun('恢复文件再重跑', 2), ['原来的\n', false]);
+  assert.deepEqual(files(), ['原来的\n', false]);
+});
+
 test('回答末尾列出这一轮改了哪些文件：编辑的、命令新建删除改名的都算，没改就不显示', async () => {
   const { s, c, work, start } = await scene('turn-files', { folder: true });
   writeFileSync(join(work, 'a.txt'), '一\n二\n三\n'); writeFileSync(join(work, '旧.txt'), '要删的\n'); writeFileSync(join(work, '原名.txt'), '内容不变\n'.repeat(9));

@@ -3,7 +3,7 @@ import { BookmarkIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, Penc
 import { WaitDots } from "./WaitDots";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { MOVE_TO_MODEL, overtimeMargin, useC2 } from "../store";
+import { convCloud, folderOf, MOVE_TO_MODEL, overtimeMargin, useC2 } from "../store";
 import { useUiPrefs } from "../ui-prefs";
 import { parseReviewFindings } from "../devflow";
 import type { Item } from "../timeline";
@@ -11,7 +11,7 @@ import { codeWrap, md, mdStreamParts } from "../markdown";
 import { Steps } from "./Steps";
 import { Arrive, SwapText, useArrive } from "./Motion";
 import { CardView } from "./Cards";
-import { ask, tell } from "./ui";
+import { ask, choose, tell } from "./ui";
 import { revealScan } from "../reveal";
 import { hydrateLocalImages } from "../localpath";
 import { useLocalLinks } from "./LocalLinks";
@@ -266,15 +266,46 @@ const AiMsg = memo(function AiMsg({
     }
   }, [streamParts, fullHtml, tailHtml, item.streaming, revealOn]);
 
+  const [checking, setChecking] = useState(false);
   const rerun = async () => {
-    if (!canRerun || busy || !turnUser) return;
-    const ok = await ask({
-      title: "重跑这一轮？",
-      body: "会开一个新对话并重新发送你刚才那条消息，原对话保持不变。",
-      ok: "重跑",
-    });
-    if (!ok) return;
-    await useC2.getState().send(turnUser.text, [], session, { session: session!, at: turnUser.mark!, atMs: turnUser.at * 1000 }).catch(() => {});
+    if (!session || !canRerun || busy || checking || !turnUser) return;
+    const title = "重跑这一轮？", body = "会开一个新对话并重新发送你刚才那条消息，原对话保持不变。";
+    const source = { ...useC2.getState(), current: session }, folder = folderOf(source);
+    const atMs = turnUser.at * 1000;
+    // 检查文件要等一会儿，确认框开着时也可能被带去别的对话：不在这个对话了就不动文件、不重跑
+    const here = () => useC2.getState().current === session || (source.localNoteFor(session, "切到了别的对话，这一轮没有重跑，文件也没动。", "warn"), false);
+    setChecking(true);
+    try {
+      const preview = folder && !convCloud(source) ? await (async () => {
+        const [rw, actions] = await Promise.all([import("../rewind"), import("../rewind/actions")]);
+        const snap = await rw.findSnapshotForRewind(folder, session, atMs, turnUser.mark);
+        if (!snap) return null;
+        const files = await actions.prepareSnapshotRestore(folder, session, atMs, snap.id);
+        return files.diffs.length ? { files, rw, actions } : null;
+      })().catch((e) => {
+        source.localNoteFor(session, `没能检查要恢复的文件：${e?.message || String(e)}`, "err");
+        return null;
+      }) : null;
+      if (!here()) return;
+      const blocked = preview?.files.protectedConflicts ?? [];
+      if (preview && !blocked.length) {
+        const choice = await choose({
+          title, body: `${body}\n\n这一轮之后工作区里的文件有改动，可以先恢复到这一轮之前再重跑。\n${preview.rw.formatRestoreConfirmBody(preview.files)}`,
+          ok: "只重跑", extra: "恢复文件再重跑",
+        });
+        if (choice === "cancel") return;
+        if (choice === "extra" && !(here() && await preview.actions.applySnapshotRestore(folder, session, preview.files).catch((e) => {
+          source.localNoteFor(session, `准备文件恢复失败：${e?.message || String(e)}（未重发对话）`, "err");
+          return false;
+        }))) return;
+      } else if (!await ask(blocked.length ? {
+        title, ok: "只重跑",
+        body: `${body}\n\n这一轮之后工作区里的文件有改动，但有 ${blocked.length} 项超限或被忽略的文件挡着（${blocked.slice(0, 3).map((c) => c.protectedPath).join("、")}${blocked.length > 3 ? " 等" : ""}），没法自动恢复，只能在现在的文件上重跑。`,
+      } : { title, body, ok: "重跑" })) return;
+      await useC2.getState().send(turnUser.text, [], session, { session, at: turnUser.mark!, atMs }).catch(() => {});
+    } finally {
+      setChecking(false);
+    }
   };
 
   const ts = item.turnStats;
@@ -337,8 +368,8 @@ const AiMsg = memo(function AiMsg({
               <button
                 type="button"
                 className="act-ic"
-                disabled={busy}
-                title={busy ? "等这一轮停下来再重跑" : "开新对话重新生成这一轮回答"}
+                disabled={busy || checking}
+                title={busy ? "等这一轮停下来再重跑" : checking ? "正在检查这一轮改过的文件…" : "开新对话重新生成这一轮回答"}
                 aria-label="重跑这一轮"
                 onClick={rerun}
               >

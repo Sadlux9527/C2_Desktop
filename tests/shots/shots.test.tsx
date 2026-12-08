@@ -3,6 +3,7 @@ import { chat, fake, history, push } from "../ui/mount";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { emit } from "@tauri-apps/api/event";
 import App from "../../src/App";
 import { saveHomePrefs } from "../../src/components/Home";
 import { put, useDisk } from "../ui/disk";
@@ -135,6 +136,29 @@ const failedTalk = [
 /** 回答中按了一次 Esc：停止按钮旁的提示 */
 shots["stop-confirm"] = async () => { await talking(); await page.getByRole("combobox").click(); await userEvent.keyboard("{Escape}"); };
 shots["steps-failed"] = async () => { st().open("d"); await history("d", failedTalk); };
+/** 有本机对话在跑时关窗口：退出前问一句 */
+shots["exit-confirm"] = async () => { await talking(); await emit("urd-exit-requested", "close"); await expect.element(page.getByRole("dialog", { name: "退出 Urd？" })).toBeVisible(); };
+/** 这一轮改过文件、留有快照：重跑前可以先把文件恢复回去 */
+shots["rerun-files"] = async () => {
+  const base = fake.on.native;
+  fake.on.native = (m: any) => {
+    const a = m.args ?? m;
+    if (m.op === "fs.stat" && a.path === F) return { path: F, realpath: F, exists: true, type: "dir" };
+    if (m.op === "fs.large") return { files: [] };
+    if (m.op === "fs.usage") return { freeBytes: 4 * 1024 ** 3 };
+    if (m.op === "proc.run") return { code: 0, stdout: a.args[0] === "write-tree" ? "T9" : a.args.includes("--name-status") && a.args.at(-2) === "T1" ? turnGit["--name-status"] : "", stderr: "", truncated: false };
+    return base(m);
+  };
+  const pid = projectSnapId(F);
+  put(`/data/snapshots/${pid}.meta.json`, JSON.stringify({ snapshots: [{
+    id: "s1", projectId: pid, folder: F, session: "d", atMs: T * 1000 - 300, kind: "turn", tree: "T1", commit: "c", turnMark: "m0",
+    skippedLarge: [], skippedIgnoredCount: 0, skippedIgnoredSample: [],
+  }] }));
+  useC2.setState({ activities: [] });
+  st().open("d"); await history("d", [{ id: 0, at: T - 100, kind: "mark", text: "m0" }, ...(turnTalk as never[])] as never);
+  await page.getByRole("button", { name: "重跑这一轮" }).click();
+  await expect.element(page.getByRole("dialog", { name: "重跑这一轮？" })).toBeVisible();
+};
 /** 选中最后一条回答里的一句：工具条浮在上面 */
 const selectAnswer = async () => {
   await talking();
@@ -192,6 +216,7 @@ test("拍图", { timeout: 300_000 }, async () => {
       await page.viewport(1280, 820);
       fake.on.native = native;
       closeAllPopovers();
+      document.querySelector<HTMLElement>(".dlg-host:not([data-leaving]) .dlg-actions .ghost")?.click();
       getSelection()?.removeAllRanges();
       useDrafts.setState({ buckets: {} });
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
