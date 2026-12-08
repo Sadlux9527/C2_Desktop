@@ -64,3 +64,107 @@ test("窗口在后台时来了提问，系统通知标题写明项目名和对�
     await expect.poll(() => notices.at(-1)).toEqual({ title, body: "Claude 向你提出了一个问题" });
   }
 });
+
+test("单选题点选项只选中不直接发，点提交或已选中项按 Enter 才发", async () => {
+  await list(conv("single"));
+  useC2.getState().open("single");
+  await show(<Chat />);
+  await chat({
+    t: "event",
+    session: "single",
+    kind: "question",
+    text: JSON.stringify({ id: "q1", questions: [{ question: "选哪个", options: [{ label: "甲" }, { label: "乙" }] }] }),
+  });
+
+  const optA = page.getByRole("radio", { name: "甲" });
+  const submit = page.getByRole("button", { name: "提交", exact: true });
+  await expect.element(submit).toBeDisabled();
+
+  // 点击只选中，不发出去
+  await userEvent.click(optA);
+  await expect.element(optA).toHaveAttribute("aria-checked", "true");
+  await expect.element(submit).toBeEnabled();
+  expect(got("chat_answer")).toEqual([]);
+
+  // 点提交才发
+  await userEvent.click(submit);
+  await expect.poll(() => got("chat_answer").map((m) => [m.id, m.answer])).toEqual([
+    ["q1", { answers: { "选哪个": "甲" } }],
+  ]);
+
+  // 键盘：未选中项按 Enter 先选中不发；已在选中项上按 Enter 才发
+  await chat({
+    t: "event",
+    session: "single",
+    kind: "question",
+    text: JSON.stringify({ id: "q2", questions: [{ question: "再选一个", options: [{ label: "丙" }, { label: "丁" }] }] }),
+  });
+  const optC = page.getByRole("radio", { name: "丙" });
+  await expect.element(optC).toBeVisible();
+  (optC.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(optC).toHaveAttribute("aria-checked", "true");
+  expect(got("chat_answer")).toHaveLength(1);
+
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => got("chat_answer").map((m) => [m.id, m.answer])).toEqual([
+    ["q1", { answers: { "选哪个": "甲" } }],
+    ["q2", { answers: { "再选一个": "丙" } }],
+  ]);
+});
+
+test("计划卡标题用图标，意见框按 Cmd/Ctrl+Enter 发回修改，输入法组合中不发", async () => {
+  await list(conv("plan"));
+  useC2.getState().open("plan");
+  await show(<Chat />);
+  await chat({ t: "event", session: "plan", kind: "plan", text: JSON.stringify({ id: "p1", plan: "步骤 1" }) });
+
+  const heading = page.getByRole("heading", { name: "Claude 的计划", exact: true });
+  await expect.element(heading).toBeVisible();
+  expect(heading.element().textContent).not.toContain("📋");
+  expect(heading.element().closest(".qhead")?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+
+  await userEvent.click(page.getByRole("button", { name: "提修改意见", exact: true }));
+  const box = page.getByPlaceholder(/哪里要改/);
+  await userEvent.fill(box, "改一下第二步");
+
+  // 输入法组合中按 Cmd+Enter 不发送
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    box.element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true, ...ime }));
+  }
+  expect(got("chat_answer")).toEqual([]);
+
+  await userEvent.click(box);
+  await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+  await expect.poll(() => got("chat_answer").map((m) => [m.id, m.answer])).toEqual([
+    ["p1", { approve: false, feedback: "改一下第二步" }],
+  ]);
+
+  // Ctrl+Enter 同样生效
+  await chat({ t: "event", session: "plan", kind: "plan", text: JSON.stringify({ id: "p2", plan: "步骤 2" }) });
+  await userEvent.click(page.getByRole("button", { name: "提修改意见", exact: true }));
+  const box2 = page.getByPlaceholder(/哪里要改/);
+  await userEvent.fill(box2, "换个方案");
+  await userEvent.click(box2);
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await expect.poll(() => got("chat_answer").map((m) => [m.id, m.answer])).toEqual([
+    ["p1", { approve: false, feedback: "改一下第二步" }],
+    ["p2", { approve: false, feedback: "换个方案" }],
+  ]);
+});
+
+test("单选题：在没选中的选项上按住 Enter 不放，只选中、不提交", async () => {
+  await list(conv("hold"));
+  useC2.getState().open("hold");
+  await show(<Chat />);
+  await chat({ t: "event", session: "hold", kind: "question", text: JSON.stringify({ id: "q1", questions: [{ question: "选哪个", options: [{ label: "甲" }, { label: "乙" }] }] }) });
+  const opt = page.getByRole("radio", { name: "乙" });
+  await expect.element(opt).toBeVisible();
+  const button = opt.element() as HTMLButtonElement;
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(opt).toHaveAttribute("aria-checked", "true");
+  button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("button", { name: "提交", exact: true })).toBeEnabled();
+  expect(got("chat_answer")).toEqual([]);
+});

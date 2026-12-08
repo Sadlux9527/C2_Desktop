@@ -3,7 +3,7 @@ import { memo, useState } from "react";
 import type { Item } from "../timeline";
 import { useC2 } from "../store";
 import { md } from "../markdown";
-import { CheckIcon } from "./icons";
+import { CheckIcon, PlanIcon } from "./icons";
 import { useArrive } from "./Motion";
 import { DiffView } from "./Cloud";
 
@@ -80,7 +80,11 @@ function Question({ data, answer, disabled, send }: { data: any; answer?: any; d
                     else np[i] = [o.label];
                     const no = others.slice(); if (!q.multiSelect) no[i] = "";
                     setPicks(np); setOthers(no);
-                    if (single) send(collect(np, no));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    // 选中以后再按一次才提交；按住不放时重复发的那几下不算
+                    if (single && e.key === "Enter" && on && !e.repeat) { e.preventDefault(); send(collect()); }
                   }}
                 >
                   <span className={"qmark" + (q.multiSelect ? " box" : " radio") + (on ? " on" : "")} aria-hidden="true" />
@@ -137,7 +141,7 @@ function Plan({ data, disabled, send }: { data: any; disabled: boolean; send: (a
   const [fb, setFb] = useState<string | null>(null);
   return (
     <>
-      <div className="qhead"><h2 className="qt">📋 Claude 的计划</h2></div>
+      <div className="qhead"><PlanIcon size={15} className="qhead-ic" /><h2 className="qt">Claude 的计划</h2></div>
       <div className="prose plan" dangerouslySetInnerHTML={{ __html: md(data.plan || "") }} />
       {!disabled && fb === null && (
         <div className="qfoot qrow">
@@ -147,7 +151,17 @@ function Plan({ data, disabled, send }: { data: any; disabled: boolean; send: (a
       )}
       {!disabled && fb !== null && (
         <div className="qfoot fb">
-          <textarea rows={2} autoFocus placeholder="哪里要改？（也可以留空，让 Claude 重新想）" value={fb} onChange={(e) => setFb(e.target.value)} />
+          <textarea
+            rows={2}
+            autoFocus
+            placeholder="哪里要改？（也可以留空，让 Claude 重新想）"
+            value={fb}
+            onChange={(e) => setFb(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send({ approve: false, feedback: fb.trim() }); }
+            }}
+          />
           <div className="qrow">
             <button type="button" className="primary" onClick={() => send({ approve: false, feedback: fb.trim() })}>发回修改</button>
             <button type="button" className="ghost" onClick={() => setFb(null)}>取消</button>
