@@ -21,10 +21,10 @@ export function SnippetsTab() {
     <div className="set-pane">
       <h3>提示片段（在输入框打 <code>;名称</code> 插入）</h3>
       <div className="snip-add">
-        <input type="text" className="set-input" placeholder="简短名称，例如 review" value={name} onChange={(e) => setName(e.target.value)} />
+        <input type="text" className="set-input" placeholder="简短名称，同名会覆盖" value={name} onChange={(e) => setName(e.target.value)} />
         <textarea className="set-textarea" rows={3} placeholder="片段正文内容…" value={val} onChange={(e) => setVal(e.target.value)} />
         <div className="set-actions">
-          <button type="button" className="primary" disabled={!name.trim() || !val.trim()} onClick={add}>添加 / 覆盖片段</button>
+          <button type="button" className="primary" disabled={!name.trim() || !val.trim()} onClick={add}>保存片段</button>
         </div>
       </div>
       {snippets.length ? (

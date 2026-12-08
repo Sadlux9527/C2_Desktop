@@ -679,8 +679,9 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .qfoot { padding: 10px 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .qrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .qrow .hint { padding: 0; font-size: 12px; color: var(--ink-3); }
-.primary { padding: 7px 16px; border-radius: 9px; background: var(--ink); color: var(--canvas); font-weight: 500; }
-.primary:not(:disabled):hover { opacity: 0.88; }
+.primary { padding: 7px 16px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-weight: 500; transition: background-color var(--dur-feedback), color var(--dur-feedback); }
+.primary:not(:disabled):hover { background: var(--accent-hover); opacity: 1; }
+.primary:disabled, .p-btn.primary:disabled, .msg-ed-btn.save:disabled { background: var(--surface-2); color: var(--ink-4); border-color: transparent; opacity: 1; }
 .ghost { padding: 7px 14px; border-radius: 9px; color: var(--ink-2); }
 .ghost:hover { background: var(--surface-2); }
 .danger { padding: 7px 16px; border-radius: 9px; color: var(--bad); box-shadow: inset 0 0 0 0.5px var(--border-3); }
