@@ -40,6 +40,7 @@ import { createSettingsSlice } from "./store/settings";
 import { consumePrivateReply, consumeServiceReply } from "./store/service-events";
 import { bindConnection, REWIND_LOST } from "./store/connection";
 import { noteFirstToken } from "./store/wait-timing";
+import { createStreamBatch } from "./store/stream-batch";
 
 export type { SettingsTab, ExportFormat, SearchTab, Session, CloudState, Consent, MascotMood, Account, Snippet, ConsentMode, Prefs, Rewind, ShellRun, SwitchJob, UpdateNotice, CloudDownload, Delta, UpdateSummary, UpdateJob, UpdateView, CtlJob } from "./store/types";
 export * from "./store/panel-tabs";
@@ -108,57 +109,17 @@ export const useC2 = create<C2State>((set, get, api) => {
   const flash = (m: MascotMood, ms = 2600) => { clearTimeout(flashTimer); set({ flash: m }); flashTimer = window.setTimeout(() => set({ flash: null }), ms); };
   const touch = (kind: string) => set({ lastActivity: Date.now(), lastKind: kind });
 
-  // 高频流式增量按动画帧合并（rAF）：同一帧里来的多个 delta / thinking_delta 合并成一次 Timeline 更新和一次 Zustand set，
-  // 遇到非增量事件、切换会话或回合结束前立即同步 flush，保证顺序和首字耗时统计完全一致。
-  let streamRaf = 0;
-  let pendingDelta = "";
-  let pendingThink = "";
-  let pendingDirty = false;
-  let pendingKind = "";
-  let pendingAt = 0;
-  const resetStream = () => {
-    if (streamRaf) { cancelAnimationFrame(streamRaf); streamRaf = 0; }
-    pendingDelta = ""; pendingThink = ""; pendingDirty = false; pendingKind = ""; pendingAt = 0;
-  };
-  const flushStream = () => {
-    if (streamRaf) { cancelAnimationFrame(streamRaf); streamRaf = 0; }
-    if (!pendingDelta && !pendingThink && !pendingDirty) return;
-    const d = pendingDelta, th = pendingThink, k = pendingKind, at = pendingAt;
-    pendingDelta = ""; pendingThink = ""; pendingDirty = false; pendingKind = ""; pendingAt = 0;
-    if (tl && tl.session === get().current) {
-      tl.removeStarting();
-      if (th) tl.apply("thinking_delta", th);
-      if (d) tl.apply("delta", d);
-      sync(k ? { lastActivity: at || Date.now(), lastKind: k } : undefined);
-    }
-  };
-  const scheduleStream = () => {
-    if (!streamRaf) streamRaf = requestAnimationFrame(flushStream);
-  };
-
-  let splitRaf = 0;
-  let splitDelta = "";
-  let splitThink = "";
-  let splitDirty = false;
-  const resetSplitStream = () => {
-    if (splitRaf) { cancelAnimationFrame(splitRaf); splitRaf = 0; }
-    splitDelta = ""; splitThink = ""; splitDirty = false;
-  };
-  const flushSplitStream = () => {
-    if (splitRaf) { cancelAnimationFrame(splitRaf); splitRaf = 0; }
-    if (!splitDelta && !splitThink && !splitDirty) return;
-    const d = splitDelta, th = splitThink;
-    splitDelta = ""; splitThink = ""; splitDirty = false;
-    if (splitTl && splitTl.session === get().splitSession) {
-      splitTl.removeStarting();
-      if (th) splitTl.apply("thinking_delta", th);
-      if (d) splitTl.apply("delta", d);
-      syncSplit();
-    }
-  };
-  const scheduleSplitStream = () => {
-    if (!splitRaf) splitRaf = requestAnimationFrame(flushSplitStream);
-  };
+  const stream = createStreamBatch({
+    timeline: () => tl && tl.session === get().current ? tl : null,
+    sync: (kind, at) => sync(kind ? { lastActivity: at || Date.now(), lastKind: kind } : undefined),
+    trackActivity: true,
+  });
+  const splitStream = createStreamBatch({
+    timeline: () => splitTl && splitTl.session === get().splitSession ? splitTl : null,
+    sync: () => syncSplit(),
+  });
+  const { flush: flushStream, reset: resetStream } = stream;
+  const { flush: flushSplitStream, reset: resetSplitStream } = splitStream;
 
   const appendActivity = bindActivity(set, get);
 
@@ -621,14 +582,11 @@ export const useC2 = create<C2State>((set, get, api) => {
     }
     if (v.session === s.splitSession && splitTl) {
       if (kind === "delta" || kind === "thinking_delta") {
-        if (kind === "delta") { if (splitThink) flushSplitStream(); splitDelta += (v.text ?? ""); }
-        else { if (splitDelta) flushSplitStream(); splitThink += (v.text ?? ""); }
-        scheduleSplitStream();
+        splitStream.enqueue(kind, v.text);
       } else if (kind === "agent_text") {
-        if (splitDelta || splitThink) flushSplitStream();
+        splitStream.flushText();
         splitTl.apply(kind, v.text);
-        splitDirty = true;
-        scheduleSplitStream();
+        splitStream.queueAgentSync();
       } else {
         flushSplitStream();
         splitTl.removeStarting();
@@ -647,25 +605,18 @@ export const useC2 = create<C2State>((set, get, api) => {
       }
       return;
     }
-    const prevKind = pendingKind || s.lastKind;
-    const prevAt = pendingAt || s.lastActivity;
+    const prevKind = stream.lastKind || s.lastKind;
+    const prevAt = stream.lastAt || s.lastActivity;
     noteFirstToken(v.session, prevKind, prevAt, kind);
     if (kind === "delta" || kind === "thinking_delta") {
-      if (kind === "delta") { if (pendingThink) flushStream(); pendingDelta += (v.text ?? ""); }
-      else { if (pendingDelta) flushStream(); pendingThink += (v.text ?? ""); }
-      pendingKind = kind;
-      pendingAt = Date.now();
-      scheduleStream();
+      stream.enqueue(kind, v.text);
       return;
     }
     if (kind === "agent_text") {
-      if (pendingDelta || pendingThink) flushStream();
+      stream.flushText();
       tl.removeStarting();
       tl.apply(kind, v.text);
-      pendingDirty = true;
-      pendingKind = kind;
-      pendingAt = Date.now();
-      scheduleStream();
+      stream.queueAgentSync();
       return;
     }
     flushStream();
