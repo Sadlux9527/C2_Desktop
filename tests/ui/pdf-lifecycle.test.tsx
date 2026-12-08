@@ -2,14 +2,19 @@ import "./mount";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import { createElement, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import PdfView from "../../src/components/files/PdfView";
 import { run } from "../../src/nativeDoc";
 import { fake } from "../unit/fake-tauri";
 import { put, useDisk } from "./disk";
 import { textPdf } from "./samples";
 
-afterEach(() => { document.getElementById("pdf-root")?.remove(); });
+let root: Root | undefined;
+afterEach(() => {
+  root?.unmount();
+  root = undefined;
+  document.getElementById("pdf-root")?.remove();
+});
 
 beforeEach(() => useDisk());
 
@@ -53,7 +58,7 @@ test("preview renders at the current width and updates the page count on replace
       createElement("button", { onClick: () => setPath("/two.pdf") }, "replace"),
       createElement(PdfView, { path, rel: path, size: 1, rev: path }));
   }
-  const root = createRoot(host); root.render(createElement(Harness));
+  root = createRoot(host); root.render(createElement(Harness));
   await expect.element(page.getByText("One")).toBeVisible();
   const pageEl = document.querySelector<HTMLElement>(".fv-page")!;
   await expect.poll(() => pageEl.clientHeight).toBeGreaterThan(100);
@@ -63,5 +68,4 @@ test("preview renders at the current width and updates the page count on replace
   await page.getByRole("button", { name: "replace" }).click();
   await expect.element(page.getByText("Two")).toBeVisible();
   await expect.element(page.getByText("1 / 1", { exact: true })).toBeVisible();
-  root.unmount();
 });
