@@ -49,7 +49,7 @@ export function finishStep(s: CloudStep, text: string): CloudStep {
 }
 export const stepDoneId = (text: string) => String(json(text).id ?? "");
 
-/** 和 timeline.toolKind 同一套分类，图标和收起后的摘要共用。 */
+/** 和 step-display.toolKind 同一套分类，图标和收起后的摘要共用。 */
 export function cloudKind(name: string) {
   return name === "Bash" ? "run" : /^(Read|Glob|Grep|LS)$/.test(name) ? "read"
     : /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name) ? "edit"

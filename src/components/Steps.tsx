@@ -3,7 +3,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentIcon, ChevronRightIcon, FileEditIcon, FileIcon, GlobeIcon, McpIcon, PackageIcon, ScreenIcon, TerminalIcon, ThinkIcon, type Icon } from "./icons";
 import { RollCount, Sweep } from "./Motion";
 import type { Item, Step } from "../timeline";
-import { toolKind, toolLine } from "../timeline";
+import { toolKind, toolLine } from "../step-display";
 import { useC2 } from "../store";
 import { useUiPrefs, type ThinkMode } from "../ui-prefs";
 import { md } from "../markdown";
