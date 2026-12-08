@@ -96,7 +96,7 @@
 
 .st-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
 .st-dot.st-unread { background: var(--dsh-claude-status-unread); }
-.st-dot.st-await { background: var(--dsh-claude-status-awaiting); }
+.st-dot.st-await { background: var(--st-await); }
 .conv-lead { flex: none; width: 12px; display: inline-flex; align-items: center; justify-content: center; margin-right: -1px; }
 .day-status { flex: none; display: inline-flex; align-items: center; margin-left: 4px; }
 

@@ -53,6 +53,7 @@
   --link-underline: var(--dsh-claude-link-underline);
   --code-ink: var(--dsh-claude-inline-code-fg);
   --ok: var(--dsh-claude-tone-green); --bad: var(--dsh-claude-tone-red); --warn: var(--dsh-claude-tone-yellow);
+  --st-await: var(--dsh-claude-status-awaiting);
   --focus-ring: var(--dsw-focus-ring-color);
 
   /* 阴影：一般卡片（输入框、提问卡）、弹层、对话框 */
@@ -72,6 +73,9 @@
   --ease: var(--dsh-claude-ease-out);
 
   color-scheme: light;
+}
+:root[data-mode="light"] {
+  --st-await: #b87f00;
 }
 :root[data-mode="dark"] {
   color-scheme: dark;
@@ -1168,7 +1172,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 .top .grow { flex: 1; }
 .rpanel-toggle { position: relative; flex: none; }
 /* 工作区收着时有新改动 / 输出：图标右上角一枚小数字 */
-.rpanel-badge { position: absolute; top: -2px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--on-accent); font: 600 9.5px/14px var(--font-ui); font-style: normal; text-align: center; pointer-events: none; box-shadow: 0 0 0 1.5px var(--canvas); }
+.rpanel-badge { position: absolute; top: -2px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--dsh-claude-status-unread); color: #fff; font: 600 9.5px/14px var(--font-ui); font-style: normal; text-align: center; pointer-events: none; box-shadow: 0 0 0 1.5px var(--canvas); }
 
 .rpanel { position: relative; flex: none; display: flex; flex-direction: column; height: 100%; background: transparent; border-left: var(--hairline) solid var(--border-2); padding: 0 12px 10px; min-width: 300px; max-width: 65vw; z-index: 20; }
 .rpanel .pgrip { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 2; }
@@ -1369,7 +1373,7 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 .p-badge { flex: none; font: 500 11px/1.2 var(--font-code); padding: 2px 6px; border-radius: var(--r-xs); }
 .p-badge.good { background: color-mix(in oklch, var(--ok) 15%, transparent); color: var(--ok); }
 .p-badge.bad { background: color-mix(in oklch, var(--bad) 15%, transparent); color: var(--bad); }
-.p-badge.run { background: var(--accent-soft); color: var(--accent); }
+.p-badge.run { background: var(--surface); color: var(--ink-2); }
 .p-out-pre { margin: 0; padding: 8px 10px; max-height: 280px; overflow: auto; font: 12px/1.5 var(--font-code); background: var(--code-block); white-space: pre-wrap; word-break: break-word; }
 .p-out-pre .stderr { color: var(--bad); }
 .p-cmdbar { flex: none; display: flex; gap: 6px; padding-top: 6px; border-top: var(--hairline) solid var(--divider); }
@@ -1451,7 +1455,7 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 /* DSH settings-cards / settings-brand / typeface-cards / settings-zoom */
 .dsh-card { border: 1px solid var(--border-1); border-radius: 12px; background: var(--card); transition: border-color var(--dur-feedback), box-shadow var(--dur-feedback), background-color var(--dur-feedback); }
 .dsh-card:hover { border-color: var(--border-3); }
-.dsh-card.is-active, .dsh-card.is-open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.dsh-card.is-active, .dsh-card.is-open { border-color: var(--accent); box-shadow: 0 0 0 0.5px var(--accent); background: color-mix(in oklch, var(--accent) 4%, var(--card)); }
 
 .pal-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 2px; }
 .pal-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 14px 12px; text-align: left; }
@@ -1501,10 +1505,10 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 .set-block .pv-reduced-note { display: none; }
 :root[data-motion="reduced"] .set-block .pv-reduced-note { display: block; }
 .pv-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
-.pv-card { appearance: none; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 64px; padding: 14px 12px; box-sizing: border-box; border: 1px solid var(--border-1); border-radius: 12px; background: var(--card); color: var(--ink-2); font: inherit; transition: border-color var(--dsh-claude-timing-feedback), box-shadow var(--dsh-claude-timing-feedback); }
+.pv-card { appearance: none; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 64px; padding: 14px 12px; box-sizing: border-box; border: 1px solid var(--border-1); border-radius: 12px; background: var(--card); color: var(--ink-2); font: inherit; transition: border-color var(--dsh-claude-timing-feedback), box-shadow var(--dsh-claude-timing-feedback), background-color var(--dsh-claude-timing-feedback); }
 button.pv-card { cursor: pointer; }
 button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
-.pv-card[data-active] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pv-card[data-active] { border-color: var(--accent); box-shadow: 0 0 0 0.5px var(--accent); background: color-mix(in oklch, var(--accent) 4%, var(--card)); }
 .pv-label { font-size: 13px; font-weight: 500; line-height: 20px; color: var(--ink); }
 /* 进行中：直接借侧栏那一行的样子，只是不响应悬停 */
 .pv-ongoing-sample.conv { width: 100%; height: auto; min-height: 20px; padding: 0; gap: 8px; font-size: 12px; line-height: 20px; cursor: inherit; background: none; flex-wrap: nowrap; }
@@ -1771,7 +1775,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .split-title-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 68%; height: 28px; padding: 0 8px; margin-left: -4px; border-radius: 7px; color: var(--ink); font-size: 13.5px; font-weight: 500; transition: background var(--dur-feedback); min-width: 0; }
 .split-title-btn:hover, .split-title-btn.open { background: var(--hover); }
 .split-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.split-head .run { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: breathe 1.6s ease-in-out infinite; flex: none; }
+.split-head .run { width: 7px; height: 7px; border-radius: 50%; background: var(--dsh-claude-status-running); animation: status-breathe var(--dsh-claude-period-status-breathe) var(--dsh-claude-ease-in-out) infinite; flex: none; }
 .split-chat { flex: 1; min-height: 0; overflow-x: clip; overflow-y: scroll; overflow-anchor: none; }
 .split-col { padding: 12px 18px 28px; }
 .split-dock { flex: none; padding: 8px 16px 12px; background: var(--canvas); border-top: var(--hairline) solid var(--divider); }
