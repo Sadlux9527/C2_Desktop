@@ -29,13 +29,14 @@ export function SplitPane() {
     items: st.splitItems,
     hasMore: st.splitHasMore,
     loading: st.splitLoading,
+    historyError: st.splitHistoryError,
     sessions: st.sessions,
     conn: st.conn,
     current: st.current,
     activeAccount: st.prefs.active,
   })));
   const viewMode = useUiPrefs((st) => st.viewMode);
-  const { openSplit, closeSplit, swapSplit, loadOlderSplit, sendSplit, stopSplit } = useC2.getState();
+  const { openSplit, closeSplit, swapSplit, loadOlderSplit, reloadHistory, sendSplit, stopSplit } = useC2.getState();
 
   const draftScope = `${s.activeAccount || ""}::${s.id || "__split__"}`;
   const text = useDrafts((st) => draftBucketOf(draftScope)(st).text);
@@ -187,6 +188,8 @@ export function SplitPane() {
               {s.loading ? "加载中…" : "加载更早的内容"}
             </button>
           )}
+          {s.loading && !s.items.length && <div className="chat-loading" role="status">正在加载对话…</div>}
+          {s.historyError && <><div className="chat-loading" role="status">{s.historyError}</div><button type="button" className="more" onClick={() => reloadHistory(true)}>重新加载</button></>}
           {s.items.map((it) => {
             if (it.k === "user") {
               const sp = splitMessage(it.text);

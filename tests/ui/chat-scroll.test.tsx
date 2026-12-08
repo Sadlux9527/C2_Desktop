@@ -1,5 +1,5 @@
 import { chat, conv, got, list, push, show } from "./mount";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
 import { useC2 } from "../../src/store";
@@ -44,6 +44,25 @@ async function start(id: string) {
   useC2.getState().open(id);
   await show(<View />);
 }
+
+test("打开对话的首屏回包丢了，重新加载只发一次", async () => {
+  const id = "missing-head";
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await list(conv(id));
+    useC2.getState().open(id);
+    await vi.advanceTimersByTimeAsync(60_000);
+  } finally { vi.useRealTimers(); }
+  await show(<View />);
+  const reload = page.getByRole("button", { name: "重新加载" });
+  await expect.element(reload).toBeVisible();
+  expect(got("chat_history")).toHaveLength(1);
+  await reload.click();
+  await expect.element(page.getByText("正在加载对话…")).toBeVisible();
+  expect(got("chat_history").map((m) => m.session)).toEqual([id, id]);
+  await reply(id, seal([user("重新加载成功")]));
+  await expect.element(page.getByText("重新加载成功")).toBeVisible();
+});
 
 async function readAt(turn: number) {
   const el = userRow(turn);

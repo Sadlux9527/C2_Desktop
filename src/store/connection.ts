@@ -14,6 +14,7 @@ interface ConnectionHooks {
   loadPrefsFromC2(): void;
   isLocal(id: string): boolean;
   loadHistory(id: string): void;
+  cancelHistory(): void;
   mark(label: string): void;
   giveBack(u: Waiting, why: string): void;
   account(): string;
@@ -24,7 +25,7 @@ interface ConnectionHooks {
 export const REWIND_LOST = "「从这里重来」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）";
 
 export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
-  const { mark, isLocal, loadHistory, loadPrefsFromC2, giveBack, account, loadLocal, cancelExports } = hooks;
+  const { mark, isLocal, loadHistory, cancelHistory, loadPrefsFromC2, giveBack, account, loadLocal, cancelExports } = hooks;
   const { on, onConn, onInfo, invoke } = transport;
   let resetsAsked = false;
   const refreshHistory = () => {
@@ -39,6 +40,7 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
   onConn((conn, connDetail) => {
     set({ conn, connDetail });
     mark(`conn ${conn}`);
+    if (conn !== "ready") cancelHistory();
     if (conn === "ready") {
       if (isCoreMode) {
         void loadPrefsFromC2();
@@ -69,8 +71,9 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     const raw = String(p || "");
     const next = raw.split("|")[0] || raw;
     const prev = get().status;
-    set({ status: next });
-    if (next !== "online") cancelExports();
+    const stoppedWithError = isCoreMode && raw.startsWith("stopped|");
+    set({ status: next, ...(stoppedWithError ? { consents: [], consentReplies: new Set<string>() } : {}) });
+    if (next !== "online") { cancelHistory(); cancelExports(); }
     setOnline(next === "online");
     if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });

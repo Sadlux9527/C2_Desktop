@@ -13,8 +13,7 @@ export const persistToC2 = async (get: GetC2, patch: Record<string, unknown>) =>
 };
 
 type Slice = Pick<C2State,
-  "settingsTab" | "ccValues" | "ccSaving" | "instructions"
-  | "instSaving" | "instNotice" | "accountInfo" | "cardNotice"
+  "settingsTab" | "cardNotice"
   | "acctAsk" | "mcpState" | "adminNet" | "setConsentMode"
   | "setLocalPref" | "saveSnippets" | "openSettings" | "closeSettings"
   | "fetchCCSettings" | "saveCCSettings" | "fetchInstructions" | "saveInstructions"
@@ -45,9 +44,7 @@ export function createSettingsSlice(set: SetC2, get: GetC2): Slice {
   };
   return {
     settingsTab: null,
-    ccValues: null, ccSaving: false,
-    instructions: null, instSaving: false, instNotice: "",
-    accountInfo: null, cardNotice: null, acctAsk: "",
+    cardNotice: null, acctAsk: "",
     mcpState: [], adminNet: true,
     async setConsentMode(mode) {
       try {

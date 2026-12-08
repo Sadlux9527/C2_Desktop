@@ -45,6 +45,22 @@ test("点一下打开那个对话，并标成当前", async () => {
   expect(got("chat_history").map((m) => m.session)).toEqual(["w2"]);
 });
 
+test("重连只收到列表也显示等待确认，新到的实时问题不被列表盖掉", async () => {
+  const waiting = page.getByLabelText("等待确认");
+  await push("c2ly-status", "offline");
+  await push("c2ly-status", "online");
+  await list(conv("w0", "工作 0", { running: true, waiting: "approve" }));
+  await expect.element(waiting).toBeVisible();
+  await list(conv("w0", "工作 0", { running: true }));
+  await expect.element(waiting).not.toBeInTheDocument();
+  await chat({ t: "event", session: "w0", kind: "question", text: JSON.stringify({ id: "q", questions: [] }) });
+  await list(conv("w0", "列表刚刷新", { running: true }));
+  await expect.element(row("列表刚刷新")).toBeVisible();
+  await expect.element(waiting).toBeVisible();
+  await chat({ t: "event", session: "w0", kind: "text", text: "继续了" });
+  await expect.element(waiting).not.toBeInTheDocument();
+});
+
 test("手动排序可见对话时保留筛选隐藏项的相对位置", async () => {
   const prefs = useUiPrefs.getState();
   await list(

@@ -13,7 +13,7 @@ export type SearchTab = "all" | "sessions" | "folders" | "skills" | "actions";
 
 export interface Session {
   id: string; title?: string; running?: boolean; archived?: boolean; updated_at: number;
-  folder?: string; project_id?: string; project?: string; device?: string;
+  folder?: string; project_id?: string; project?: string; device?: string; waiting?: string;
   /** C2 Cloud：只存在这台电脑上，服务器没有（cloud/convs.ts）；size 是文件大小 */
   local?: boolean; size?: number;
   /** C2 Cloud：这个对话在这台电脑上跑（没有就是在云端容器里跑）；开始时定下，之后不变 */
@@ -71,6 +71,7 @@ export interface C2State {
   conn: ConnState; connDetail?: string; status: string; member: string; usage: any;
   sessions: Session[]; current: string | null;
   items: Item[]; todos: Timeline["todos"]; context: number; compactedFrom: number | null; stats: SessionStats; hasMore: boolean; loading: boolean;
+  historyError: string;
   consents: Consent[];
   consentReplies: ReadonlySet<string>;
   rememberedConsentCommands: Set<string>;
@@ -114,6 +115,7 @@ export interface C2State {
   splitItems: Item[];
   splitHasMore: boolean;
   splitLoading: boolean;
+  splitHistoryError: string;
   // 设置中心（能力 B + 界面第 6 批）
   settingsTab: SettingsTab | null;
   ccValues: Record<string, any> | null; ccSaving: boolean;
@@ -146,7 +148,7 @@ export interface C2State {
   continueTask(session: string): Promise<void>;
   markUnread(id: string): void;
   open(id: string): void; newChat(): void; send(text: string, images: { media_type: string; data: string }[], expectedSession?: string | null, directRewind?: Pick<Rewind, "session" | "at" | "atMs">, onSession?: (session: string) => void): Promise<void>;
-  stop(): void; loadOlder(automatic?: boolean): boolean; answer(session: string, qid: string, answer: unknown): Promise<void>;
+  stop(): void; loadOlder(automatic?: boolean): boolean; reloadHistory(split?: boolean): void; answer(session: string, qid: string, answer: unknown): Promise<void>;
   consentReply(id: string, allow: boolean, remember?: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;
   setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "filesPlace" | "exportWork", value: any): Promise<void>;
   saveSnippets(snippets: Snippet[]): void;

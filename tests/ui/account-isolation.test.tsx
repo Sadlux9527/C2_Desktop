@@ -1,5 +1,7 @@
-import { chat, conv, got, list, push } from "./mount";
+import { chat, conv, got, list, push, show } from "./mount";
 import { afterEach, expect, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { Composer } from "../../src/components/Composer";
 import { useC2 } from "../../src/store";
 import { cloudList } from "../../src/cloud/files";
 import { cloudTermLive, endCloudTerm, openCloudTerm } from "../../src/cloud/term";
@@ -13,6 +15,36 @@ afterEach(async () => {
   for (const u of useUploads.getState().list) dropUpload(u.id);
   if (state().prefs.active !== "c1") await state().switchAccount("c1");
   await push("c2ly-status", "online");
+});
+
+test("首页计划模式不跟到另一个账号", async () => {
+  state().newChat();
+  await show(<Composer />);
+  const input = page.getByRole("combobox");
+  await input.click();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(page.getByRole("button", { name: "计划模式" })).toBeVisible();
+  await state().switchAccount("c2");
+  await expect.poll(() => state().prefs.active).toBe("c2");
+  await push("c2ly-status", "online");
+  await input.fill("这是乙账号的第一条");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect.poll(() => got("chat_send").map((m) => ({ text: m.text, plan: !!m.plan }))).toEqual([{ text: "这是乙账号的第一条", plan: false }]);
+});
+
+test("在同一账号切回对话时保留计划模式", async () => {
+  await list(conv("plan-a"), conv("plan-b"));
+  state().open("plan-a");
+  await show(<Composer />);
+  const input = page.getByRole("combobox");
+  const plan = page.getByRole("button", { name: "计划模式" });
+  await input.click();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(plan).toBeVisible();
+  state().open("plan-b");
+  await expect.element(plan).not.toBeInTheDocument();
+  state().open("plan-a");
+  await expect.element(plan).toBeVisible();
 });
 
 test("switching accounts closes cloud panes and cancels requests from the previous account", async () => {

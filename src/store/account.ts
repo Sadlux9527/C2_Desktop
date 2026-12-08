@@ -7,6 +7,24 @@ import type { Session, Account, Prefs, SwitchJob, C2State, SetC2, GetC2 } from "
 import { saved, loadUsageCache } from "./local-cache";
 import { resetAccountServices } from "./service-events";
 
+type AccountUi = Pick<C2State,
+  "sessions" | "awaitingSessions" | "unreadSessions" | "draftInsert" | "loading" | "planBy"
+  | "hits" | "searching" | "convMove" | "downloads" | "cloudUndone" | "cloudBangs"
+  | "consents" | "consentReplies" | "rememberedConsentCommands" | "autoAllowedConsent"
+  | "usage" | "member" | "accountInfo" | "cloudState" | "handoff"
+  | "ccValues" | "ccSaving" | "instructions" | "instSaving" | "instNotice">;
+
+export function accountUiDefaults(cached?: Partial<Pick<AccountUi, "sessions" | "unreadSessions">>): AccountUi {
+  return {
+    sessions: [...(cached?.sessions ?? [])], awaitingSessions: {}, unreadSessions: { ...cached?.unreadSessions },
+    draftInsert: null, loading: false, planBy: {},
+    hits: {}, searching: false, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
+    consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
+    usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
+    ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
+  };
+}
+
 interface AccountHooks {
   cacheAfterLogin(active: string): void;
   loadLocal(): void;
@@ -67,13 +85,8 @@ export function bindAccount(set: SetC2, get: GetC2, hooks: AccountHooks) {
     hooks.resetSessionState();
     resetAccountServices();
     set({
-      sessions: [], awaitingSessions: {}, unreadSessions: {}, draftInsert: null, loading: false,
-      hits: {}, searching: false, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
+      ...accountUiDefaults(),
       shell: get().shell.filter((r) => !r.cloud),
-      consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
-      usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
-      // 这两份按账号存在服务器上：不清的话，设置页显示的是上一个账号的值，长期指令还会存到新账号里
-      ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
       ...more,
     });
   };

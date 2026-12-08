@@ -15,7 +15,7 @@ const SESSIONS_KEY = "c2-refresh-sessions-v1";
 const mem = new Map<string, CachedPage>();
 const inflight = new Map<string, Promise<CachedPage | null>>();
 const pageKey = (session: string, account: string) => account ? JSON.stringify([account, session]) : session;
-type HistoryPage = Pick<CachedPage, "events" | "more">;
+export type HistoryPage = Pick<CachedPage, "events" | "more">;
 // 翻过的页不落盘。保留那次的首页，供首页前移时衔接，也不受首页缓存淘汰影响。
 const olderHistory = new Map<string, HistoryPage & { head: HistoryPage }>();
 
@@ -26,7 +26,10 @@ export function peekHistoryHead(session: string, account: string): HistoryPage |
 }
 
 export function olderForHead(session: string, account: string, head: HistoryPage): HistoryPage | undefined {
-  const saved = olderHistory.get(pageKey(session, account));
+  return olderForPage(head, olderHistory.get(pageKey(session, account)));
+}
+
+export function olderForPage(head: HistoryPage, saved: (HistoryPage & { head: HistoryPage }) | undefined): HistoryPage | undefined {
   const first = head.events[0]?.id;
   if (!saved || !head.more || !first) return;
   if (first === saved.head.events[0]?.id) return saved;

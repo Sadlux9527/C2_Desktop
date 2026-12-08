@@ -1,5 +1,5 @@
 // 会话与时间线的协调入口，各功能共用一个 Zustand store。
-import { bindAccount } from "./store/account";
+import { accountUiDefaults, bindAccount } from "./store/account";
 import { createWorkspaceActions } from "./store/workspace";
 import { bindActivity } from "./store/activity";
 import { createSessionList } from "./store/session-list";
@@ -9,7 +9,7 @@ import { control, isCoreMode, isEmbedded, readParentPrefs, readParentUsage, tran
 import { Timeline, emptyStats, type ChatEvent, type Item } from "./timeline";
 import { reportAttention } from "./attention";
 import { splitMessage } from "./attach/format";
-import { bootMark, clearOlderHistory, olderForHead, peekHistoryHead, readPage, readSessionsCache, rebaseOlder, rememberOlder, samePage, savePage } from "./history-cache";
+import { bootMark, clearOlderHistory, olderForHead, olderForPage, peekHistoryHead, readPage, readSessionsCache, rebaseOlder, rememberOlder, samePage, savePage, type HistoryPage } from "./history-cache";
 import { clearReadingPositions } from "./chat-scroll";
 import { localEvents } from "./cloud/convs";
 import type { CloudRecord } from "./cloud/panel";
@@ -64,6 +64,8 @@ function flushSessionNotes(sid: string) {
 }
 let splitTl: Timeline | null = null;
 let splitOldestId: number | undefined;
+let splitHead: HistoryPage | null = null;
+let splitOlder: HistoryPage | undefined;
 let splitPending: Extract<Item, { k: "user" }>[] = [];
 let splitPendingId = 0;
 let wantNew = false;
@@ -94,9 +96,9 @@ export const useC2 = create<C2State>((set, get, api) => {
       set(extra);
     }
   };
-  const syncSplit = () => {
+  const syncSplit = (extra?: Partial<C2State>) => {
     if (splitTl && splitTl.session === get().splitSession) {
-      set({ splitItems: splitPending.length ? splitTl.items.concat(splitPending) : splitTl.items });
+      set({ splitItems: splitPending.length ? splitTl.items.concat(splitPending) : splitTl.items, ...extra });
     }
   };
   const removeSplitEcho = (text: string, at?: number) => {
@@ -259,35 +261,52 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (id && isLocal(id) && !(await get().sendConvBack(id))) throw new Error("对话没能送回云端");
   };
 
-  type HistoryRequest = { before?: number; timer?: number };
+  type HistoryRequest = { before?: number; timer: number; local: boolean; failed(detail: string): void };
   const historyRequests = new WeakMap<Timeline, HistoryRequest>();
   // null: 自动翻页失败，等按钮成功翻过这一页才恢复。
   const autoHistory = new Map<string, number | null>();
-  const clearHistoryRequest = (timeline: Timeline) => {
-    clearTimeout(historyRequests.get(timeline)?.timer);
+  const clearHistoryRequest = (timeline: Timeline | null) => {
+    if (!timeline) return;
+    const ticket = historyRequests.get(timeline);
     historyRequests.delete(timeline);
+    if (ticket && ![tl, splitTl].some((open) => open && historyRequests.get(open) === ticket)) clearTimeout(ticket.timer);
+  };
+  const cancelHistory = () => {
+    for (const open of [tl, splitTl]) {
+      const ticket = open && historyRequests.get(open);
+      if (ticket && !ticket.local) ticket.failed("连接断开了");
+    }
   };
   const loadHistory = (id: string, before?: number, automatic = false) => {
     if (!automatic) cancelExportForHistory(id);
     const s = get();
     const main = id === s.current && (!before || before === oldestId) ? tl : null;
     const split = id === s.splitSession && (!before || before === splitOldestId) ? splitTl : null;
-    const ticket: HistoryRequest = { before };
-    if (main) { clearHistoryRequest(main); historyRequests.set(main, ticket); }
-    if (split) historyRequests.set(split, ticket);
-    if (main || split) set({ ...(main ? { loading: true } : {}), ...(split ? { splitLoading: true } : {}) });
+    const local = isLocal(id);
     const stillMain = () => main && tl === main && get().current === id && historyRequests.get(main) === ticket;
     const stillSplit = () => split && splitTl === split && get().splitSession === id && historyRequests.get(split) === ticket;
     const failed = (detail: string) => {
       const why = `对话没有加载出来：${detail}`;
       if (main && stillMain()) {
-        if (automatic) autoHistory.set(id, null);
-        clearHistoryRequest(main); main.note(why, "err"); sync({ loading: false });
+        if (before != null) autoHistory.set(id, null);
+        clearHistoryRequest(main);
+        if (before == null && !main.items.some((it) => it.k !== "note")) sync({ loading: false, historyError: why });
+        else { main.note(why, "err"); sync({ loading: false }); }
       }
-      if (split && stillSplit()) { clearHistoryRequest(split); split.note(why, "err"); set({ splitLoading: false }); syncSplit(); }
+      if (split && stillSplit()) {
+        clearHistoryRequest(split);
+        if (before == null && !split.items.some((it) => it.k !== "note")) syncSplit({ splitLoading: false, splitHistoryError: why });
+        else { split.note(why, "err"); syncSplit({ splitLoading: false }); }
+      }
     };
-    if (automatic) ticket.timer = window.setTimeout(() => failed("等待历史回包超时"), 12_000);
-    const source = isLocal(id)
+    const ticket: HistoryRequest = { before, local, failed, timer: main || split ? window.setTimeout(() => failed("等待历史回包超时"), 12_000) : 0 };
+    if (main) { clearHistoryRequest(main); historyRequests.set(main, ticket); }
+    if (split) { clearHistoryRequest(split); historyRequests.set(split, ticket); }
+    if (main || split) set({
+      ...(main ? { loading: true, historyError: "" } : {}),
+      ...(split ? { splitLoading: true, splitHistoryError: "" } : {}),
+    });
+    const source = local
       ? localPage(id, before, () => !!(stillMain() || stillSplit()))
       : control({ t: "chat_history", session: id, before: before ?? null });
     source.catch((e) => failed(e?.message || String(e)));
@@ -315,7 +334,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     },
   });
   const { loadPrefsFromC2 } = accountState;
-  const resetConnectionQuota = bindConnection(set, get, { mark, isLocal, loadHistory, loadPrefsFromC2, giveBack, account, loadLocal, cancelExports: () => resetChatExports() });
+  const resetConnectionQuota = bindConnection(set, get, { mark, isLocal, loadHistory, cancelHistory, loadPrefsFromC2, giveBack, account, loadLocal, cancelExports: () => resetChatExports() });
   const updates = createUpdateSlice(set, get);
   // 刷新后补读原版记着的最近一次额度，不然左下角额度要等 C2 下一次推送才出来
   if (isEmbedded) setTimeout(() => { const u = readParentUsage(); if (u && typeof u === "object" && !get().usage) set({ usage: u }); }, 0);
@@ -419,23 +438,32 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (v.t === "history") {
       if (!v.before) { onHandoffHistory(v.session, v.events || []); onHistoryUsers(s.prefs.active, v.session, v.events || []); }
       if (chatExports.consumeHistory(v)) return;
+      const evs: ChatEvent[] = v.events || [];
+      const page = { events: evs, more: !!v.more };
       if (v.session === s.splitSession && splitTl && (!v.before || v.before === splitOldestId)) {
-        if (!v.before) resetSplitStream();
-        else flushSplitStream();
         const curSplit = s.sessions.find((c) => c.id === s.splitSession);
-        splitTl.loadPage(v.events || [], !!v.before, !!curSplit?.running, !!v.more);
-        if (!v.before) showReturnNotes(splitTl, s.prefs.active);
-        if (v.events?.length) splitOldestId = v.events[0].id;
-        if (!v.before && !curSplit?.running) splitTl.expireCards();
-        if (!v.before) for (const e of v.events || []) if (e.kind === "user") removeSplitEcho(e.text, e.at);
-        set({ splitHasMore: !!v.more, ...(finishHistory(splitTl, v.before, splitOldestId, !!v.more) ? { splitLoading: false } : {}) });
-        syncSplit();
+        const running = !!curSplit?.running;
+        if (v.before) {
+          flushSplitStream();
+          splitTl.loadPage(evs, true, running, page.more);
+          if (splitHead) splitOlder = { events: splitOlder ? evs.concat(splitOlder.events) : evs, more: page.more };
+        } else {
+          resetSplitStream();
+          splitOlder = olderForPage(page, splitHead && splitOlder ? { ...splitOlder, head: splitHead } : undefined);
+          splitHead = page;
+          splitTl.loadPage(evs, false, running, page.more);
+          if (splitOlder?.events.length) splitTl.loadPage(splitOlder.events, true, running, splitOlder.more);
+          showReturnNotes(splitTl, s.prefs.active);
+          if (!running) splitTl.expireCards();
+          for (const e of evs) if (e.kind === "user") removeSplitEcho(e.text, e.at);
+        }
+        splitOldestId = splitOlder?.events[0]?.id ?? (v.before && !evs.length ? splitOldestId : evs[0]?.id);
+        const hasMore = splitOlder?.more ?? page.more;
+        syncSplit({ splitHasMore: hasMore, ...(finishHistory(splitTl, v.before, splitOldestId, hasMore) ? { splitLoading: false, splitHistoryError: "" } : {}) });
         if (v.session !== s.current) return;
       }
       if (v.session !== s.current || !tl || (v.before && v.before !== oldestId)) return;
       const cur = s.sessions.find((c) => c.id === s.current);
-      const evs: ChatEvent[] = v.events || [];
-      const page = { events: evs, more: !!v.more };
       const owner = s.prefs.active;
       const retained = v.before ? undefined : rebaseOlder(v.session, owner, page);
       let same = false;
@@ -481,7 +509,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         if (idleMsg) tl.note(idleMsg, "warn", true);
       }
       const hasMore = retained?.more ?? page.more;
-      sync({ hasMore, ...(finishHistory(tl, v.before, oldestId, hasMore) ? { loading: false } : {}) }); return;
+      sync({ hasMore, ...(finishHistory(tl, v.before, oldestId, hasMore) ? { loading: false, historyError: "" } : {}) }); return;
     }
     if (v.t !== "event") return;
     const kind: string = v.kind;
@@ -499,6 +527,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         const sentHere = wantNew;
         wantNew = false;
         resetStream();
+        clearHistoryRequest(tl);
         tl = new Timeline(v.session, rewinding ? undefined : null);
         latestHistory = null;
         rewinding = false;
@@ -510,7 +539,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         set((st) => ({
           current: v.session,
           hasMore: false,
-          loading: false,
+          loading: false, historyError: "",
           panelFile: null,
           panelTurn: null,
           planBy: { ...st.planBy, [v.session]: st.planBy[""] || false, "": false },
@@ -534,10 +563,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       const nextRunning = v.text === "running";
       const patch: Partial<C2State> = { sessions: s.sessions.map((c) => (c.id === v.session ? { ...c, running: nextRunning } : c)) };
       if (!nextRunning && v.session) {
-        if (s.awaitingSessions[v.session]) {
-          const { [v.session]: _drop, ...rest } = s.awaitingSessions;
-          patch.awaitingSessions = rest;
-        }
+        Object.assign(patch, sessionList.liveWaiting(v.session, false));
         if (was && v.session !== s.current && v.session !== s.splitSession) {
           patch.unreadSessions = { ...s.unreadSessions, [v.session]: true };
         }
@@ -563,23 +589,19 @@ export const useC2 = create<C2State>((set, get, api) => {
     }
     if (kind === "plan" && v.text === "off") { set({ planBy: { ...s.planBy, [v.session]: false } }); return; }
     if (kind === "question") {
-      if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
+      if (v.session) set(sessionList.liveWaiting(v.session, true));
       reportAttention("question", "Claude 向你提出了一个问题", noticeTitle(v.session, "等你回答"));
     }
     if (kind === "plan" && v.text !== "off") {
-      if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
+      if (v.session) set(sessionList.liveWaiting(v.session, true));
       reportAttention("plan", "Claude 提交了执行计划，等你审批", noticeTitle(v.session, "计划待审批"));
     }
     if (kind === "approve") {
-      if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
+      if (v.session) set(sessionList.liveWaiting(v.session, true));
       reportAttention("permission", "Claude 想执行一个操作，等你允许", noticeTitle(v.session, "需要你批准"));
     }
     if ((kind === "delta" || kind === "text" || kind === "thinking_delta" || kind === "tool_call") && v.session && s.awaitingSessions[v.session]) {
-      set((st) => {
-        if (!st.awaitingSessions[v.session]) return st;
-        const { [v.session]: _drop, ...rest } = st.awaitingSessions;
-        return { awaitingSessions: rest };
-      });
+      set(sessionList.liveWaiting(v.session, false));
     }
     if (kind === "queued") { if (!v.session || v.session === s.current) { flushStream(); tl?.note(/restarting for an update/.test(String(v.text)) ? "服务器正在更新，你的消息已经存下，更新完会自动开始。" : "服务器繁忙，你的消息正在排队，请稍等…"); sync({ lastActivity: Date.now(), lastKind: "queued" }); } return; }
     if (kind === "error" && !v.session) {
@@ -705,16 +727,15 @@ export const useC2 = create<C2State>((set, get, api) => {
   })();
 
   return {
-    conn: "connecting", status: "", member: "", usage: null,
-    sessions: bootSessions, current: null,
-    items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, loading: false,
-    consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
+    ...accountUiDefaults({ sessions: bootSessions, unreadSessions: saved.unread }),
+    conn: "connecting", status: "", current: null,
+    items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, historyError: "",
     prefs: {
       folders: [], lastFolder: "", model: "", effort: "", name: "", accounts: [], active: "", snippets: [], editor: "vscode",
       consent: "skip", denyAsk: false, writesInFolder: false, net: true, hooks: false, keepRunning: false, mcp: [], askFirst: false, filesPlace: "", exportWork: false, me: "",
     },
-    model: "", effort: "", folder: "", planBy: {}, newPlace: "computer",
-    filter: "", hits: {}, searching: false,
+    model: "", effort: "", folder: "", newPlace: "computer",
+    filter: "",
     flash: null, lastActivity: Date.now(), lastKind: "",
     error: "",
     switchJob: null,
@@ -724,8 +745,6 @@ export const useC2 = create<C2State>((set, get, api) => {
     turnSaving: {},
     turnRev: 0,
     ...createPanelSlice(set, get, appendActivity),
-    draftInsert: null,
-    handoff: null,
     async startHandoff(id) {
       const s = get(), session = id || s.current;
       if (!session) { set({ error: "先打开一个对话。" }); return; }
@@ -747,7 +766,6 @@ export const useC2 = create<C2State>((set, get, api) => {
         get().localNoteFor(session, `交接摘要没有开始写：${e?.message || e}`, "err");
       }
     },
-    convMove: null,
     btwOpen: false,
     btwReturnSession: null,
     crossOpen: null,
@@ -756,12 +774,11 @@ export const useC2 = create<C2State>((set, get, api) => {
     splitItems: [],
     splitHasMore: false,
     splitLoading: false,
+    splitHistoryError: "",
     ...createSettingsSlice(set, get),
     searchOpen: false,
     searchTab: "all",
     shortcutsOpen: false,
-    unreadSessions: saved.unread ?? {},
-    awaitingSessions: {},
     exporting: false,
     ...createCloudFilesSlice(set, get),
 
@@ -789,6 +806,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (id === get().current && tl) return;
       cachedNotesApplied = null;
       resetStream();
+      clearHistoryRequest(tl);
       tl = new Timeline(id); oldestId = undefined; latestHistory = null; echoText = null; wantNew = false; rewinding = false;
       openedAt = performance.now(); cacheShown = null;
       const t0 = openedAt;
@@ -849,7 +867,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         mark(`缓存先画 ${page.events.length} 条，点开后 ${Math.round(performance.now() - t0)}ms`);
       });
     },
-    newChat() { resetStream(); tl = null; latestHistory = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); },
+    newChat() { resetStream(); clearHistoryRequest(tl); tl = null; latestHistory = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, loading: false, historyError: "", rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); },
     async send(typed, images, expectedSession, directRewind, onSession) {
       const s = get();
       const cur = s.current;
@@ -943,13 +961,14 @@ export const useC2 = create<C2State>((set, get, api) => {
       loadHistory(current, before, automatic);
       return true;
     },
+    reloadHistory(split = false) {
+      const s = get();
+      const id = split ? s.splitSession : s.current;
+      if (id && (split ? s.splitHistoryError : s.historyError)) loadHistory(id);
+    },
     async answer(session, qid, answer) {
       await control({ t: "chat_answer", session, id: qid, answer });
-      set((st) => {
-        if (!st.awaitingSessions[session]) return st;
-        const { [session]: _drop, ...rest } = st.awaitingSessions;
-        return { awaitingSessions: rest };
-      });
+      set(sessionList.liveWaiting(session, false));
     },
     consentReply(id, allow, remember) {
       const c = get().consents.find((ask) => ask.id === id);
@@ -1057,9 +1076,12 @@ export const useC2 = create<C2State>((set, get, api) => {
         return;
       }
       resetSplitStream();
+      clearHistoryRequest(splitTl);
       splitTl = new Timeline(id);
       showReturnNotes(splitTl, st.prefs.active);
       splitOldestId = undefined;
+      splitHead = null;
+      splitOlder = undefined;
       splitPending = [];
       set((s) => {
         const unreadSessions = s.unreadSessions[id!]
@@ -1071,10 +1093,13 @@ export const useC2 = create<C2State>((set, get, api) => {
     },
     closeSplit() {
       resetSplitStream();
+      clearHistoryRequest(splitTl);
       splitTl = null;
       splitOldestId = undefined;
+      splitHead = null;
+      splitOlder = undefined;
       splitPending = [];
-      set({ splitSession: null, splitItems: [], splitHasMore: false, splitLoading: false });
+      set({ splitSession: null, splitItems: [], splitHasMore: false, splitLoading: false, splitHistoryError: "" });
     },
     swapSplit() {
       const st = get();

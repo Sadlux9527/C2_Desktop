@@ -1,10 +1,66 @@
-import { chat, conv, fake, got, history, list, push } from "./mount";
-import { afterEach, expect, test } from "vitest";
+import { chat, conv, fake, got, history, list, push, show } from "./mount";
+import { afterEach, expect, test, vi } from "vitest";
+import { page } from "vitest/browser";
+import { Chat } from "../../src/components/Chat";
+import { SplitPane } from "../../src/components/SplitPane";
 import { useC2 } from "../../src/store";
 import { seal, text, user } from "../unit/events";
 
 const state = useC2.getState;
 afterEach(() => { delete fake.on.core_send_tracked; delete fake.on.control; state().closeSplit(); });
+
+test.each([
+  { pane: "主区", split: false, disconnect: false },
+  { pane: "分屏", split: true, disconnect: false },
+  { pane: "主区", split: false, disconnect: true },
+  { pane: "分屏", split: true, disconnect: true },
+])("$pane 手动翻页丢回包后可用原游标重试（断线：$disconnect）", async ({ split, disconnect }) => {
+  const id = `missing-older-${split}-${disconnect}`;
+  const events = seal([user("再上一页"), user("上一页"), user("这一页")]);
+  const before = events[2].id;
+  await list(conv(id));
+  if (split) state().openSplit(id); else state().open(id);
+  await chat({ t: "history", session: id, events: events.slice(2), more: true });
+  await show(split ? <SplitPane /> : <Chat />);
+  const more = page.getByRole("button", { name: "加载更早的内容" });
+  await expect.element(more).toBeEnabled();
+  try {
+    if (disconnect) {
+      await more.click();
+      await expect.element(page.getByRole("button", { name: "加载中…" })).toBeDisabled();
+      await push("c2ly-status", "offline");
+    } else {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        (more.element() as HTMLButtonElement).click();
+        await vi.advanceTimersByTimeAsync(60_000);
+      } finally { vi.useRealTimers(); }
+    }
+    await expect.element(more).toBeEnabled();
+    await expect.element(page.getByText("这一页")).toBeVisible();
+    expect(got("chat_history").filter((m) => m.before != null)).toMatchObject([{ session: id, before }]);
+    if (disconnect) {
+      await push("c2ly-status", "online");
+      await chat({ t: "history", session: id, events: events.slice(2), more: true });
+      await expect.element(more).toBeEnabled();
+    }
+    await more.click();
+    expect(got("chat_history").filter((m) => m.before != null)).toMatchObject([{ session: id, before }, { session: id, before }]);
+    await chat({ t: "history", session: id, before, events: events.slice(1, 2), more: true });
+    const previous = () => [...document.querySelectorAll(".m.user .bubble")].filter((el) => el.textContent === "上一页");
+    await expect.poll(() => previous().length).toBe(1);
+    await chat({ t: "history", session: id, before, events: events.slice(1, 2), more: false });
+    await chat({ t: "history", session: id, events: events.slice(2), more: true });
+    await expect.element(more).toBeEnabled();
+    await more.click();
+    const next = events[1].id;
+    expect(got("chat_history").filter((m) => m.before != null).map((m) => m.before)).toEqual([before, before, next]);
+    expect(previous()).toHaveLength(1);
+    await chat({ t: "history", session: id, before: next, events: events.slice(0, 1), more: false });
+  } finally {
+    if (disconnect) await push("c2ly-status", "online");
+  }
+});
 
 test("上一轮最后的分屏回答排在下一条提问之前", async () => {
   await list(conv("split", "分屏", { running: true }));

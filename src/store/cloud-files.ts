@@ -4,15 +4,11 @@ import { cloudUndo } from "../cloud/panel";
 import { useUploads } from "../cloud/upload";
 import type { CloudDownload, C2State, SetC2, GetC2 } from "./types";
 
-type Slice = Pick<C2State,
-  "downloads" | "cloudUndone" | "cloudBangs" | "cloudState" | "fetchCloud" | "undoCloud"
-  | "downloadCloudFile" | "showDownload">;
+type Slice = Pick<C2State, "fetchCloud" | "undoCloud" | "downloadCloudFile" | "showDownload">;
 
 export function createCloudFilesSlice(set: SetC2, get: GetC2): Slice {
   const { invoke } = transport;
   return {
-    downloads: {},
-    cloudState: null, cloudUndone: {}, cloudBangs: [],
     fetchCloud() { control({ t: "cloud_get" }).catch(() => {}); },
     async undoCloud(rec, later) {
       if (!rec.ok || rec.undone || rec.running || !rec.path) return false;

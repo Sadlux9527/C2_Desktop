@@ -532,11 +532,13 @@ export function Chat() {
 }
 
 function ChatView({ scope }: { scope: string }) {
-  const { items, hasMore, loading, loadOlder, current, running } = useC2(useShallow((s) => ({
+  const { items, hasMore, loading, historyError, loadOlder, reloadHistory, current, running } = useC2(useShallow((s) => ({
     items: s.items,
     hasMore: s.hasMore,
     loading: s.loading,
+    historyError: s.historyError,
     loadOlder: s.loadOlder,
+    reloadHistory: s.reloadHistory,
     current: s.current,
     running: !!s.sessions.find((c) => c.id === s.current)?.running,
   })));
@@ -876,6 +878,7 @@ function ChatView({ scope }: { scope: string }) {
             loadOlder();
           }}>{loading ? "加载中…" : "加载更早的内容"}</button>}
           {loading && !items.length && current && <div className="chat-loading" role="status">正在加载对话…</div>}
+          {historyError && current && <><div className="chat-loading" role="status">{historyError}</div><button type="button" className="more" onClick={() => reloadHistory()}>重新加载</button></>}
           {items.map((it) => (
             <RowWrap
               key={it.id}

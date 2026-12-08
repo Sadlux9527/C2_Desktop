@@ -21,6 +21,7 @@ const SEARCH_REPLY_MS = 10_000;
 
 export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2State>["subscribe"], { loadHistory, mark, queueNote }: SessionHooks) {
   const backJobs = new Map<string, Promise<boolean>>();
+  const recentWaiting = new Set<string>();
   let searchTimer = 0;
   let replyTimer = 0;
   let sessionsFromServer = false;
@@ -46,17 +47,22 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
     if (pending.q === q && !pending.wait) settle(part);
   };
   // 断线后服务器不会再回这一次了
-  subscribe(() => { if (pending.server && !online()) settle("server"); });
+  subscribe((_st, was) => {
+    if (!online()) {
+      if (pending.server) settle("server");
+      if (was?.status === "online" && was.conn === "ready") recentWaiting.clear();
+    }
+  });
   const onServer = (list: Session[]) => list.filter((c) => !c.local);
   const account = () => String(get().usage?.me || get().prefs.me || "");
   const isLocal = (id: string | null | undefined) => !!id && !!get().sessions.find((c) => c.id === id)?.local;
   /** 服务器的列表 + 本机的。两边都有时听服务器的；服务器的列表还没来（只有缓存）时听本机的。 */
-  const setLists = (server: Session[]) => {
+  const setLists = (server: Session[], awaitingSessions = get().awaitingSessions) => {
     const was = new Set(get().sessions.filter((c) => c.local).map((c) => c.id));
     const mine = new Set(localList.map((c) => c.id));
     const base = sessionsFromServer ? server : server.filter((c) => !mine.has(c.id));
     const there = new Set(base.map((c) => c.id));
-    set({ sessions: base.concat(localList.filter((c) => !there.has(c.id))) });
+    set({ sessions: base.concat(localList.filter((c) => !there.has(c.id))), awaitingSessions });
     // 开着的对话换了地方（两边的事件编号不同）：重新加载，往前翻才接得上
     const st = get();
     for (const id of new Set([st.current, st.splitSession])) {
@@ -77,13 +83,24 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
     const { current, splitSession, handoff } = get();
     if (current && ids.has(current)) get().newChat();
     if (splitSession && ids.has(splitSession)) get().closeSplit();
-    for (const id of ids) { takeSummary(id); dropPage(id, get().prefs.active); }
+    for (const id of ids) { recentWaiting.delete(id); takeSummary(id); dropPage(id, get().prefs.active); }
     if (handoff && ids.has(handoff)) dropHandoff();
     set((st) => ({
       awaitingSessions: Object.fromEntries(Object.entries(st.awaitingSessions).filter(([id]) => !ids.has(id))),
       unreadSessions: Object.fromEntries(Object.entries(st.unreadSessions).filter(([id]) => !ids.has(id))),
       handoff: handoff && ids.has(handoff) ? null : st.handoff,
     }));
+  }
+
+  function liveWaiting(id: string, waiting: boolean): Partial<C2State> {
+    if (waiting) recentWaiting.add(id);
+    else recentWaiting.delete(id);
+    const was = get().awaitingSessions;
+    if (!!was[id] === waiting) return {};
+    const awaitingSessions = { ...was };
+    if (waiting) awaitingSessions[id] = true;
+    else delete awaitingSessions[id];
+    return { awaitingSessions };
   }
 
   function receiveList(list: Session[]) {
@@ -96,13 +113,17 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
     const gone = s.sessions.filter((c) => !c.local && !now.has(c.id) && !localList.some((l) => l.id === c.id));
     const archived = list.filter((c) => c.archived).map((c) => c.id);
     const version = accountVersion;
-    setLists(list);
-    const finished = s.sessions.filter((c) => c.running && now.has(c.id) && !now.get(c.id)?.running);
-    if (finished.length) set((st) => {
-      const awaitingSessions = { ...st.awaitingSessions };
-      for (const c of finished) delete awaitingSessions[c.id];
-      return { awaitingSessions };
-    });
+    let awaitingSessions = s.awaitingSessions;
+    for (const c of list) {
+      // 列表可能比刚到的问题更早生成，先让实时事件赢一次。
+      const recent = recentWaiting.delete(c.id);
+      const marked = !!awaitingSessions[c.id], waiting = !!c.waiting || (recent && marked);
+      if (waiting === marked) continue;
+      if (awaitingSessions === s.awaitingSessions) awaitingSessions = { ...awaitingSessions };
+      if (waiting) awaitingSessions[c.id] = true;
+      else delete awaitingSessions[c.id];
+    }
+    setLists(list, awaitingSessions);
     const clean = () => {
       if (version !== accountVersion) return;
       const known = new Map(get().sessions.map((c) => [c.id, c]));
@@ -122,6 +143,7 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
     clearTimeout(replyTimer);
     pending = { q: "", wait: false, server: false, local: false };
     backJobs.clear();
+    recentWaiting.clear();
     found = { q: "", server: {}, local: {} };
     localList = [];
     sessionsFromServer = false;
@@ -217,5 +239,5 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
       }, 250);
     },
   };
-  return { actions, receiveList, reset, cacheAfterLogin, isLocal, account, loadLocal, showHits };
+  return { actions, receiveList, liveWaiting, reset, cacheAfterLogin, isLocal, account, loadLocal, showHits };
 }
