@@ -511,8 +511,7 @@ export function Composer({ home }: { home?: boolean }) {
         ...own.map((c) => ({ v: "/" + c.name + " ", n: "/" + c.name, d: (c.kind === "skill" ? "技能" : "项目命令") + (c.desc ? " · " + c.desc : "") })),
       ], (x) => x.n.slice(1));
     } else if (pw.kind === "snip") {
-      const q = pw.w.slice(1).toLowerCase();
-      items = s.prefs.snippets.filter((sn) => sn.n.toLowerCase().includes(q)).slice(0, 12)
+      items = fuzzy(pw.w.slice(1), s.prefs.snippets, (sn) => sn.n, (sn) => sn.v).slice(0, 12)
         .map((sn) => ({ v: sn.v, n: sn.n, d: sn.v.replace(/\s+/g, " ").slice(0, 60) }));
     } else {
       if (!s.where) { setPop(null); return; }

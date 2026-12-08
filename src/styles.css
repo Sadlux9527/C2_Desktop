@@ -1587,6 +1587,8 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 :root[data-motion="reduced"] .pv-enter[data-enter="flight"] .pv-enter-bubble:not([data-standing]) { transform: translateY(10px) scale(0.92); }
 .mcp-list { display: flex; flex-direction: column; gap: 8px; }
 .mcp-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--r-pop); border: var(--hairline) solid var(--border-2); background: var(--card); }
+.mcp-card[data-editing] { border-color: var(--accent); }
+.mcp-card > .set-actions { flex: none; }
 .mcp-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .mcp-info b { font-size: 13.5px; color: var(--ink); }
 .mcp-acts { display: flex; align-items: center; gap: 8px; flex: none; }

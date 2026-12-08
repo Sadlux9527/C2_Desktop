@@ -140,3 +140,41 @@ test("自定义强调色太浅时，按钮上的字换成深色；够深的照�
   updateTheme({ custom: {} });
   expect(onAccent()).toBe("");
 });
+
+test("提示片段可编辑、改名不留旧条目，编辑中可取消", async ({ onTestFinished }) => {
+  const prev = useC2.getState().prefs.snippets;
+  onTestFinished(() => useC2.getState().saveSnippets(prev));
+  useC2.getState().saveSnippets([
+    { n: "review", v: "请逐行审查变更" },
+    { n: "sum", v: "总结要点" },
+  ]);
+
+  await tab("提示片段");
+  await expect.element(page.getByText(";review")).toBeVisible();
+  const editBtns = page.getByRole("button", { name: "编辑", exact: true });
+  await userEvent.click(editBtns.first());
+
+  const nameInput = page.getByPlaceholder("简短名称，同名会覆盖");
+  const bodyInput = page.getByPlaceholder("片段正文内容…");
+  await expect.element(nameInput).toHaveValue("review");
+  await expect.element(bodyInput).toHaveValue("请逐行审查变更");
+
+  // 取消编辑清空表单且不改动数据
+  await userEvent.click(page.getByRole("button", { name: "取消", exact: true }));
+  await expect.element(nameInput).toHaveValue("");
+  await expect.element(bodyInput).toHaveValue("");
+  await expect.element(page.getByRole("button", { name: "取消", exact: true })).not.toBeInTheDocument();
+
+  // 重新编辑并改名、改正文，保存后替换原条目不留旧名
+  await userEvent.click(editBtns.first());
+  await userEvent.fill(nameInput, "code-review");
+  await userEvent.fill(bodyInput, "请重点检查边界条件和错误处理");
+  await userEvent.click(page.getByRole("button", { name: "保存修改", exact: true }));
+
+  await expect.element(page.getByText(";code-review")).toBeVisible();
+  await expect.element(page.getByText(";review")).not.toBeInTheDocument();
+  await expect.poll(() => useC2.getState().prefs.snippets).toEqual([
+    { n: "code-review", v: "请重点检查边界条件和错误处理" },
+    { n: "sum", v: "总结要点" },
+  ]);
+});

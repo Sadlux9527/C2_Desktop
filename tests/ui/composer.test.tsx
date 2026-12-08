@@ -153,3 +153,19 @@ test("按一次 Esc 后按住不放、或接着打字，再按 Esc 都不算第�
   expect(got("chat_stop")).toEqual([]);
   await userEvent.fill(box, "");
 });
+
+test("输入分号弹层用模糊匹配找提示片段并能插入", async ({ onTestFinished }) => {
+  const prev = useC2.getState().prefs.snippets;
+  onTestFinished(() => useC2.getState().saveSnippets(prev));
+  useC2.getState().saveSnippets([
+    { n: "code-review", v: "请逐行审查这份改动" },
+    { n: "release-notes", v: "整理本次发布说明" },
+  ]);
+  await userEvent.click(box);
+  await userEvent.fill(box, ";cr");
+  const opt = page.getByRole("option", { name: /code-review/ });
+  await expect.element(opt).toBeVisible();
+  await userEvent.click(opt);
+  await expect.element(box).toHaveValue("请逐行审查这份改动");
+  await userEvent.fill(box, "");
+});
