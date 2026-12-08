@@ -18,8 +18,8 @@ CI 每次推送都会在 `windows-latest` 上跑 `pnpm verify`。这份说明用
 ## 2. 拉仓库、装依赖
 
 ```powershell
-git clone https://github.com/Sadlux9527/C2_Desktop.git
-cd C2_Desktop
+git clone https://github.com/Sadlux9527/Urd-Desktop.git
+cd Urd-Desktop
 rustup install
 pnpm install --frozen-lockfile
 pnpm exec playwright install webkit chromium

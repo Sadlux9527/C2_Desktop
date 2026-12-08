@@ -7,7 +7,7 @@ import { useC2 } from "../store";
 import { ask } from "./ui";
 
 const mb = (n: number) => (n / 1048576).toFixed(1);
-const NOTES = "https://github.com/Sadlux9527/C2_Desktop/releases/tag/v";
+const NOTES = "https://github.com/Sadlux9527/Urd-Desktop/releases/tag/v";
 
 export function AppUpdateBar() {
   const s = useAppUpdate();

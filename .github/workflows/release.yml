@@ -139,7 +139,7 @@ jobs:
           updaterJsonPreferNsis: true
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }} -- --locked
 
-      # 构建来源证明：下载的人可以用 gh attestation verify <文件> -R Sadlux9527/C2_Desktop
+      # 构建来源证明：下载的人可以用 gh attestation verify <文件> -R Sadlux9527/Urd-Desktop
       # 核对包是不是这条流水线打出来的。只加证明，不改签名和打包。
       - name: 构建来源证明（macOS）
         if: runner.os == 'macOS'
