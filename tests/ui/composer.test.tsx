@@ -1,9 +1,10 @@
-import { conv, got, list, show } from "./mount";
+import { conv, got, hide, list, show } from "./mount";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Composer } from "../../src/components/Composer";
 import { DOUBLE_ESC_MS } from "../../src/esc-stop";
 import { useC2 } from "../../src/store";
+import { useUiPrefs } from "../../src/ui-prefs";
 
 const box = page.getByRole("combobox");
 const el = () => box.element() as HTMLTextAreaElement;
@@ -167,5 +168,33 @@ test("输入分号弹层用模糊匹配找提示片段并能插入", async ({ on
   await expect.element(opt).toBeVisible();
   await userEvent.click(opt);
   await expect.element(box).toHaveValue("请逐行审查这份改动");
+  await userEvent.fill(box, "");
+});
+
+test("输入框 Markdown 预览收起后全局记住，换对话重挂后仍保持收起", async ({ onTestFinished }) => {
+  onTestFinished(() => useUiPrefs.getState().setComposerMdFolded(false));
+  await userEvent.fill(box, "## 标题\n\n- **要点一**");
+  await expect.element(page.getByText("Markdown 预览")).toBeVisible();
+  await expect.element(page.getByText("要点一")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "收起", exact: true }));
+  await expect.element(page.getByRole("button", { name: "展开", exact: true })).toBeVisible();
+  expect(document.querySelector(".composer-md-body")).toBeNull();
+  expect(JSON.parse(localStorage.getItem("c2-refresh") || "{}").composerMdFolded).toBe(true);
+
+  // 换个对话并重新挂载 Composer（模拟首页/对话页切换）
+  await userEvent.fill(box, "");
+  hide();
+  await list(conv("md-fold-next", "下一个对话"));
+  useC2.getState().open("md-fold-next");
+  await show(<Composer />);
+  await userEvent.fill(box, "## 另一段\n\n- **依然收起**");
+  await expect.element(page.getByText("Markdown 预览")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "展开", exact: true })).toBeVisible();
+  expect(document.querySelector(".composer-md-body")).toBeNull();
+
+  await userEvent.click(page.getByRole("button", { name: "展开", exact: true }));
+  await expect.element(page.getByText("依然收起")).toBeVisible();
+  expect(JSON.parse(localStorage.getItem("c2-refresh") || "{}").composerMdFolded).toBe(false);
   await userEvent.fill(box, "");
 });

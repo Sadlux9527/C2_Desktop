@@ -89,6 +89,7 @@ export interface UiPrefsState {
   messageEnter: MessageEnter;
   composerGap: ComposerGap;
   composerMarkdown: boolean;
+  composerMdFolded: boolean;
   diffWrap: boolean;
   thinkMode: ThinkMode;
 
@@ -120,6 +121,7 @@ export interface UiPrefsState {
   setMessageEnter(m: MessageEnter): void;
   setComposerGap(g: ComposerGap): void;
   setComposerMarkdown(on: boolean): void;
+  setComposerMdFolded(on: boolean): void;
   setDiffWrap(on: boolean): void;
   setThinkMode(m: ThinkMode): void;
 
@@ -149,6 +151,7 @@ export const useUiPrefs = create<UiPrefsState>((set, get) => ({
   messageEnter: initMain.messageEnter === "grow" ? "grow" : "flight",
   composerGap: initMain.composerGap === "compact" || initMain.composerGap === "roomy" ? initMain.composerGap : "theme",
   composerMarkdown: initMain.composerMarkdown !== false,
+  composerMdFolded: !!initMain.composerMdFolded,
   diffWrap: !!initMain.diffWrap,
   thinkMode: initThink(),
 
@@ -177,6 +180,7 @@ export const useUiPrefs = create<UiPrefsState>((set, get) => ({
   setMessageEnter(m) { saveMain({ messageEnter: m }); set({ messageEnter: m }); },
   setComposerGap(g) { saveMain({ composerGap: g }); set({ composerGap: g }); },
   setComposerMarkdown(on) { saveMain({ composerMarkdown: on }); set({ composerMarkdown: on }); },
+  setComposerMdFolded(on) { saveMain({ composerMdFolded: on }); set({ composerMdFolded: on }); },
   setDiffWrap(on) { saveMain({ diffWrap: on }); set({ diffWrap: on }); },
   setThinkMode(m) {
     try { localStorage.setItem(LS_THINK, m); } catch { /* */ }

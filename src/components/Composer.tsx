@@ -144,12 +144,15 @@ export function Composer({ home }: { home?: boolean }) {
     rewind: s.rewind, shell: s.shell, context: s.context, compactedFrom: s.compactedFrom, stats: s.stats, where: folderOf(s),
     draftInsert: s.draftInsert,
   })));
-  const composerMarkdown = useUiPrefs((st) => st.composerMarkdown);
+  const { composerMarkdown, composerMdFolded } = useUiPrefs(useShallow((st) => ({
+    composerMarkdown: st.composerMarkdown,
+    composerMdFolded: st.composerMdFolded,
+  })));
+  const { setComposerMdFolded } = useUiPrefs.getState();
   const {
     send, stop, setPick, togglePlan, localNote, runShell, dropShell, cancelRewind, changesSince, restoreSince,
     createWorktree, pickWorkspace,
   } = useC2.getState();
-  const [mdFolded, setMdFolded] = useState(false);
   const attn = useAttentionPrefs();
   const corePrompt = useCorePrompt();
   // 按「账号 + 会话」隔离草稿正文、待发附件、图片与回退带回卡片，跨首页/对话/分屏共享同一响应式存储
@@ -1029,19 +1032,19 @@ export function Composer({ home }: { home?: boolean }) {
             </div>
           )}
           {composerMarkdown && !bang && !pop && hasRichMarkdown(text) && (
-            <div className={"composer-md-live" + (mdFolded ? " is-folded" : "")} aria-label="Markdown 实时预览">
+            <div className={"composer-md-live" + (composerMdFolded ? " is-folded" : "")} aria-label="Markdown 实时预览">
               <div className="composer-md-head">
                 <span className="composer-md-tag">Markdown 预览</span>
                 <button
                   type="button"
                   className="composer-md-toggle"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setMdFolded((v) => !v)}
+                  onClick={() => setComposerMdFolded(!composerMdFolded)}
                 >
-                  {mdFolded ? "展开" : "收起"}
+                  {composerMdFolded ? "展开" : "收起"}
                 </button>
               </div>
-              {!mdFolded && <div className="prose composer-md-body" dangerouslySetInnerHTML={{ __html: md(text, true, { bare: true }) }} />}
+              {!composerMdFolded && <div className="prose composer-md-body" dangerouslySetInnerHTML={{ __html: md(text, true, { bare: true }) }} />}
             </div>
           )}
           <div className="input-box">
