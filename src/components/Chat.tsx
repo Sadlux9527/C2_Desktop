@@ -26,6 +26,7 @@ import type { TurnSpan } from "../turn-files";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
 import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToComposer, type Picked } from "../quote";
+import { captureReading, readingPositions, restoreReading } from "../chat-scroll";
 
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
 
@@ -524,6 +525,11 @@ function useStreamSlide(col: React.RefObject<HTMLDivElement | null>) {
 }
 
 export function Chat() {
+  const scope = useC2((s) => `${s.prefs.active}::${s.current ?? ""}`);
+  return <ChatView key={scope} scope={scope} />;
+}
+
+function ChatView({ scope }: { scope: string }) {
   const { items, hasMore, loading, loadOlder, current, running } = useC2(useShallow((s) => ({
     items: s.items,
     hasMore: s.hasMore,
@@ -560,6 +566,9 @@ export function Chat() {
   const prevH = useRef(0);
   const prevFirst = useRef<number | undefined>(undefined);
   const arrived = useArrivals(items, current);
+  const pendingReading = useRef<ReturnType<typeof captureReading> | undefined>(undefined);
+  const lastReading = useRef<ReturnType<typeof captureReading> | undefined>(undefined);
+  const shown = useRef(items);
 
   // 为每条 ai 消息找到所属这一轮的 user 消息（供「重跑这一轮」）
   const turnUserById = useMemo(() => {
@@ -586,13 +595,17 @@ export function Chat() {
   }, [items, running]);
 
   useLayoutEffect(() => {
-    follow.current = true;
-    anchorTurnId.current = null;
-    anchoredUsers.current.clear();
-    holdUntil.current = 0;
-    setPad(0);
-    setBelow(false);
-  }, [current, setPad]);
+    const positions = readingPositions();
+    const saved = current ? positions.get(scope) : undefined;
+    pendingReading.current = saved === "bottom" ? undefined : saved;
+    follow.current = !pendingReading.current;
+    const el = box.current!, c = col.current!;
+    return () => {
+      if (!current || pendingReading.current || !shown.current.length) return;
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      positions.set(scope, follow.current && atBottom ? "bottom" : captureReading(el, c, shown.current));
+    };
+  }, [current, scope]);
   // 步骤日志、计划卡片里的本机图片（回答正文由 AiMsg 自己填）
   useLayoutEffect(() => { hydrateLocalImages(col.current); }, [items]);
   const slide = useStreamSlide(col);
@@ -617,7 +630,8 @@ export function Chat() {
   }, []);
 
   useLayoutEffect(() => {
-    const el = box.current; if (!el) return;
+    const el = box.current, c = col.current; if (!el || !c) return;
+    shown.current = items;
     const first = items[0]?.id;
     if (runningRef.current && !running) holdUntil.current = performance.now() + 1500;
     runningRef.current = running;
@@ -635,6 +649,7 @@ export function Chat() {
 
     // 回答首行定位：刚发出新提问时定位到该轮起点（提问很长时直接贴近回答首行），底部只补刚好够用的留白
     if (chatAnchor && freshUser && latestUser) {
+      pendingReading.current = undefined;
       const targetId = latestUser.id;
       anchoredUsers.current.add(targetId);
       anchorTurnId.current = targetId;
@@ -665,6 +680,28 @@ export function Chat() {
         sc.scrollTop = m.targetTop;
         lastTop.current = sc.scrollTop;
       });
+      prevH.current = el.scrollHeight; prevFirst.current = first;
+      return;
+    }
+
+    const saved = pendingReading.current;
+    if (saved) {
+      if (!items.length) return;
+      pendingReading.current = undefined;
+      follow.current = !restoreReading(el, c, items, saved);
+      if (!follow.current) {
+        lastReading.current = captureReading(el, c, items);
+        lastTop.current = el.scrollTop;
+        settle();
+        setBelow(true);
+        prevH.current = el.scrollHeight; prevFirst.current = first;
+        return;
+      }
+    } else if (!follow.current && anchorTurnId.current === null && prevFirst.current !== first &&
+      lastReading.current && restoreReading(el, c, items, lastReading.current)) {
+      lastReading.current = captureReading(el, c, items);
+      lastTop.current = el.scrollTop;
+      settle();
       prevH.current = el.scrollHeight; prevFirst.current = first;
       return;
     }
@@ -747,6 +784,7 @@ export function Chat() {
         onPointerDown={(e) => { if (e.target === e.currentTarget) anchorTurnId.current = null; /* 拖滚动条 */ }}
         onScroll={(e) => {
           const el = e.currentTarget, top = el.scrollTop;
+          if (pendingReading.current) return;
           if (top < lastTop.current - 1) anchorTurnId.current = null;
           lastTop.current = top;
           // 往上滚时收掉视口以下的留白，看不见，也不影响位置
@@ -754,6 +792,7 @@ export function Chat() {
           const atBottom = el.scrollHeight - top - el.clientHeight < 80;
           follow.current = anchorTurnId.current === null && atBottom;
           if (atBottom) setBelow(false);
+          lastReading.current = follow.current || !col.current ? undefined : captureReading(el, col.current, shown.current);
           prevH.current = el.scrollHeight;
         }}>
         <div className="col-clip">

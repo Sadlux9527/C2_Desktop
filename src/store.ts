@@ -9,7 +9,8 @@ import { control, isCoreMode, isEmbedded, readParentPrefs, readParentUsage, tran
 import { Timeline, emptyStats, type ChatEvent, type Item } from "./timeline";
 import { reportAttention } from "./attention";
 import { splitMessage } from "./attach/format";
-import { bootMark, peekPage, readPage, readSessionsCache, samePage, savePage } from "./history-cache";
+import { bootMark, clearOlderHistory, olderForHead, peekHistoryHead, readPage, readSessionsCache, rebaseOlder, rememberOlder, samePage, savePage } from "./history-cache";
+import { clearReadingPositions } from "./chat-scroll";
 import { localEvents } from "./cloud/convs";
 import type { CloudRecord } from "./cloud/panel";
 import { setUploadNote, useUploads } from "./cloud/upload";
@@ -71,6 +72,7 @@ let pendingSendSnap: { folder: string; snapId: string } | null = null;
 const turnSnapshots = new Map<string, string | null>();
 const SEND_SNAPSHOT_WAIT_MS = 5000;
 let oldestId: number | undefined;
+let latestHistory: { events: ChatEvent[]; more: boolean } | null = null;
 /** 先用本机缓存画出来的那一页（服务器回包到了就清掉）；以及这次打开是什么时候点的，记耗时用 */
 let cacheShown: { session: string; events: ChatEvent[] } | null = null;
 let openedAt = 0;
@@ -250,6 +252,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     resetSessionState() {
       turnSnapshots.clear(); pendingSessionNotes.clear();
       oldestId = undefined;
+      clearOlderHistory(); clearReadingPositions();
       deskCreationListener = undefined;
       sessionList.reset(); resetConnectionQuota(); resetChatExports();
     },
@@ -365,9 +368,13 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (v.session !== s.current || !tl) return;
       const cur = s.sessions.find((c) => c.id === s.current);
       const evs: ChatEvent[] = v.events || [];
+      const page = { events: evs, more: !!v.more };
+      const owner = s.prefs.active;
+      const retained = v.before ? undefined : rebaseOlder(v.session, owner, page);
       let same = false;
       if (!v.before) {
-        savePage(v.session, evs, !!v.more, s.prefs.active);
+        latestHistory = page;
+        savePage(v.session, evs, page.more, owner);
         // 缓存先画的那一页和服务器的一样（对话没在跑、没新内容）：不重画，省得整列闪一下
         same = !!cacheShown && cacheShown.session === v.session && !cur?.running && samePage(cacheShown.events, evs);
         if (cachedNotesApplied && cachedNotesApplied.session === v.session) {
@@ -385,9 +392,11 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (!same) {
         if (!v.before) resetStream();
         else flushStream();
-        tl.loadPage(evs, !!v.before, !!cur?.running, !!v.more);
+        tl.loadPage(evs, !!v.before, !!cur?.running, page.more);
+        if (retained?.events.length) tl.loadPage(retained.events, true, !!cur?.running, retained.more);
       }
-      if (v.events?.length) oldestId = v.events[0].id;
+      if (v.before && v.before === oldestId && latestHistory) rememberOlder(v.session, owner, latestHistory, page);
+      oldestId = retained?.events[0]?.id ?? (v.before && !evs.length ? oldestId : evs[0]?.id);
       if (!v.before && !cur?.running) tl.expireCards();
       if (!v.before) {
         flushSessionNotes(v.session);
@@ -396,7 +405,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         const idleMsg = checkIdleAdvice(v.session, tl.context, !!cur?.running, cloudOn(get()), get().handoff === v.session);
         if (idleMsg) tl.note(idleMsg, "warn", true);
       }
-      sync({ hasMore: !!v.more, ...(finishHistory(tl, v.before) ? { loading: false } : {}) }); return;
+      sync({ hasMore: retained?.more ?? page.more, ...(finishHistory(tl, v.before) ? { loading: false } : {}) }); return;
     }
     if (v.t !== "event") return;
     const kind: string = v.kind;
@@ -415,6 +424,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         wantNew = false;
         resetStream();
         tl = new Timeline(v.session, rewinding ? undefined : null);
+        latestHistory = null;
         rewinding = false;
         if (echoText != null) { tl.apply("user", echoText); tl.note("正在启动 Claude…", "starting"); }
         oldestId = undefined;
@@ -703,17 +713,20 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (id === get().current && tl) return;
       cachedNotesApplied = null;
       resetStream();
-      tl = new Timeline(id); oldestId = undefined; echoText = null; wantNew = false; rewinding = false;
+      tl = new Timeline(id); oldestId = undefined; latestHistory = null; echoText = null; wantNew = false; rewinding = false;
       openedAt = performance.now(); cacheShown = null;
       const t0 = openedAt;
       const accountId = get().prefs.active;
-      const memHit = peekPage(id, accountId);
+      const memHit = peekHistoryHead(id, accountId);
+      const retained = memHit && olderForHead(id, accountId, memHit);
       const running = !!get().sessions.find((c) => c.id === id)?.running;
       if (memHit) {
         // 内存命中（已打开过或侧栏按下已预取）：同步直接画出，0ms 无空白帧
+        latestHistory = memHit;
         tl.loadPage(memHit.events, false, running, memHit.more);
+        if (retained?.events.length) tl.loadPage(retained.events, true, running, retained.more);
         if (!running) tl.expireCards();
-        if (memHit.events.length) oldestId = memHit.events[0].id;
+        oldestId = retained?.events[0]?.id ?? memHit.events[0]?.id;
         cacheShown = { session: id, events: memHit.events };
       }
       const queued = pendingSessionNotes.get(id);
@@ -733,7 +746,7 @@ export const useC2 = create<C2State>((set, get, api) => {
           context: tl!.context,
           compactedFrom: tl!.compactedFrom,
           stats: tl!.stats,
-          hasMore: memHit ? memHit.more : false,
+          hasMore: retained?.more ?? memHit?.more ?? false,
           rewind: null,
           panelFile: null,
           panelTurn: null,
@@ -749,6 +762,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         // 服务器已经回了、或者已经切走了，就不用缓存
         if (!page || !tl || tl.session !== id || get().current !== id || get().prefs.active !== accountId || openedAt !== t0) return;
         const stillRunning = !!get().sessions.find((c) => c.id === id)?.running;
+        latestHistory = page;
         tl.loadPage(page.events, false, stillRunning, page.more);
         if (!stillRunning) tl.expireCards();
         if (page.events.length) oldestId = page.events[0].id;
@@ -757,7 +771,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         mark(`缓存先画 ${page.events.length} 条，点开后 ${Math.round(performance.now() - t0)}ms`);
       });
     },
-    newChat() { resetStream(); tl = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); },
+    newChat() { resetStream(); tl = null; latestHistory = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); },
     async send(typed, images, expectedSession, directRewind, onSession) {
       const s = get();
       const cur = s.current;

@@ -31,6 +31,6 @@ export function open(events: ChatEvent[], cuts: number[] = [], running = false):
 }
 
 /** 界面上看得见的内容：去掉条目编号，和只对新消息有意义的标记。 */
-export const seen = (items: Item[]) => items.map((it) => { const { id: _id, ...rest } = it as Item & { fresh?: boolean; mark?: unknown }; delete rest.fresh; delete rest.mark; return JSON.parse(JSON.stringify(rest)); });
+export const seen = (items: Item[]) => items.map((it) => { const { id: _id, eventId: _eventId, ...rest } = it as Item & { fresh?: boolean; mark?: unknown }; delete rest.fresh; delete rest.mark; return JSON.parse(JSON.stringify(rest)); });
 export const steps = (t: Timeline) => t.items.flatMap((it) => (it.k === "steps" ? it.steps : []));
 export const totals = ({ turns, steps: n, agents, ms, requests, input, output }: Timeline["stats"]) => ({ turns, steps: n, agents, ms, requests, input, output });

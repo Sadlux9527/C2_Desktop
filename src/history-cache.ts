@@ -15,6 +15,39 @@ const SESSIONS_KEY = "c2-refresh-sessions-v1";
 const mem = new Map<string, CachedPage>();
 const inflight = new Map<string, Promise<CachedPage | null>>();
 const pageKey = (session: string, account: string) => account ? JSON.stringify([account, session]) : session;
+type HistoryPage = Pick<CachedPage, "events" | "more">;
+// 翻过的页不落盘。保留那次的首页，供首页前移时衔接，也不受首页缓存淘汰影响。
+const olderHistory = new Map<string, HistoryPage & { head: HistoryPage }>();
+
+export function clearOlderHistory() { olderHistory.clear(); }
+
+export function peekHistoryHead(session: string, account: string): HistoryPage | null {
+  return peekPage(session, account) ?? olderHistory.get(pageKey(session, account))?.head ?? null;
+}
+
+export function olderForHead(session: string, account: string, head: HistoryPage): HistoryPage | undefined {
+  const saved = olderHistory.get(pageKey(session, account));
+  const first = head.events[0]?.id;
+  if (!saved || !head.more || !first) return;
+  if (first === saved.head.events[0]?.id) return saved;
+  const inOlder = saved.events.findIndex((e) => e.id === first);
+  if (inOlder >= 0) return { events: saved.events.slice(0, inOlder), more: saved.more };
+  const inHead = saved.head.events.findIndex((e) => e.id === first);
+  if (inHead > 0) return { events: saved.events.concat(saved.head.events.slice(0, inHead)), more: saved.more };
+  if (saved.head.events.at(-1)?.id === first - 1) return { events: saved.events.concat(saved.head.events), more: saved.more };
+}
+
+export function rememberOlder(session: string, account: string, head: HistoryPage, page: HistoryPage) {
+  const previous = olderForHead(session, account, head);
+  olderHistory.set(pageKey(session, account), { head, events: previous ? page.events.concat(previous.events) : page.events, more: page.more });
+}
+
+export function rebaseOlder(session: string, account: string, head: HistoryPage): HistoryPage | undefined {
+  const key = pageKey(session, account), older = olderForHead(session, account, head);
+  if (!head.more) olderHistory.delete(key);
+  else if (older) olderHistory.set(key, { ...older, head });
+  return older;
+}
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openDb(): Promise<IDBDatabase | null> {
@@ -133,6 +166,7 @@ export function savePage(session: string, events: ChatEvent[], more: boolean, ac
 
 export function dropPage(session: string, account = "") {
   const key = pageKey(session, account);
+  olderHistory.delete(key);
   mem.delete(key);
   inflight.delete(key);
   void openDb().then((db) => { try { db?.transaction(STORE, "readwrite").objectStore(STORE).delete(key); } catch { /* */ } });

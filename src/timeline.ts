@@ -15,7 +15,7 @@ export type Step =
 
 export interface TurnStats { tokens: number; ms: number; costUsd: number }
 
-export type Item =
+export type Item = { eventId?: number } & (
   // mark：从这条重来时接在哪里（上一轮最后一条的 Claude Code id）；null 是对话开头；undefined 是不知道，不能重来
   | { k: "user"; id: number; text: string; at: number; images?: string[]; mark?: string | null; fresh?: boolean }
   | { k: "ai"; id: number; text: string; streaming: boolean; at: number; turnStats?: TurnStats }
@@ -25,7 +25,7 @@ export type Item =
   | { k: "file"; id: number; path: string; name: string; size: number; note: string }
   | { k: "resume"; id: number; text: string; live: boolean; canceled?: boolean; session: string }
   // more：任务到了单次上限，带「继续」；handoff：带「带摘要开新对话」
-  | { k: "note"; id: number; text: string; tone?: "err" | "warn" | "starting"; more?: boolean; handoff?: boolean };
+  | { k: "note"; id: number; text: string; tone?: "err" | "warn" | "starting"; more?: boolean; handoff?: boolean });
 
 export interface ChatEvent { kind: string; text: string; at?: number; id?: number }
 
@@ -67,7 +67,7 @@ function sameStep(a: Step, b: Step): boolean {
   }
 }
 function sameItem(a: Item, b: Item): boolean {
-  if (a.k !== b.k) return false;
+  if (a.k !== b.k || a.eventId !== b.eventId) return false;
   switch (a.k) {
     case "user": return b.k === "user" && a.text === b.text && a.mark === b.mark && a.at === b.at;
     case "ai": return b.k === "ai" && a.text === b.text && a.streaming === b.streaming && a.turnStats?.tokens === b.turnStats?.tokens && a.turnStats?.ms === b.turnStats?.ms;
@@ -148,7 +148,9 @@ export class Timeline {
     c.at = at;
   }
 
+  private eventId?: number;
   private push(it: Item) {
+    if (this.eventId !== undefined) it.eventId = this.eventId;
     if (this.batching) { this.items.push(it); return this.items.length - 1; }
     this.items = [...this.items, it];
     return this.items.length - 1;
@@ -277,7 +279,10 @@ export class Timeline {
       case "text": {
         if (!this.inTurn) this.newTurn();
         this.endGroup();
-        if (this.streaming !== null) this.set(this.streaming, { ...(this.items[this.streaming] as any), text, streaming: false });
+        if (this.streaming !== null) {
+          const m = this.items[this.streaming] as Extract<Item, { k: "ai" }>;
+          this.set(this.streaming, { ...m, eventId: this.eventId ?? m.eventId, text, streaming: false });
+        }
         else this.push({ k: "ai", id: nid(), text, streaming: false, at });
         this.streaming = null;
         return;
@@ -472,7 +477,7 @@ export class Timeline {
       this.mcpOff.clear(); this.head = new PageHead();
       this.batching = true;
       try {
-        for (const r of events) this.apply(r.kind, r.text, r.at, true);
+        this.replay(events);
         if (!running) { this.closeTurn(); this.endHead(); }
         // 缓存先画后再收服务器回包：相同前缀直接复用旧 Item 对象与 id，React 跳过重渲染且不闪屏
         if (prevItems.length) {
@@ -501,7 +506,7 @@ export class Timeline {
     if (!more) { sub.lastMark = null; sub.firstTurn = { user: 0, results: 0 }; }
     sub.batching = true;
     try {
-      for (const r of events) sub.apply(r.kind, r.text, r.at, true);
+      sub.replay(events);
       // 只补原来那一页的第一条。拼接之后第一条可能已经属于更早的页。
       const first = this.items.findIndex((it) => it.k === "user");
       const user = this.items[first];
@@ -529,6 +534,17 @@ export class Timeline {
     };
   }
 
+  private replay(events: ChatEvent[]) {
+    try {
+      for (const r of events) {
+        this.eventId = r.id || undefined;
+        this.apply(r.kind, r.text, r.at, true);
+      }
+    } finally {
+      this.eventId = undefined;
+    }
+  }
+
   /** 这一轮结束了：后面的内容和更早那一页的结尾无关 */
   private endHead() { this.head.turn = this.head.group = this.head.tool = false; }
 
@@ -554,7 +570,7 @@ export class Timeline {
       const a = sub.items[into] as Extract<Item, { k: "steps" }>, b = this.items[from] as Extract<Item, { k: "steps" }>;
       gone.add(b.id);
       // 编号用后一组的，展开着的不会合上；整页只有这一组时用前一组的，界面靠第一条变了没有来认出「往前翻了一页」
-      sub.items[into] = { ...b, id: into === 0 ? a.id : b.id, steps: [...a.steps.map((s) => ("live" in s ? { ...s, live: false } : s)) as Step[], ...b.steps] };
+      sub.items[into] = { ...b, id: into === 0 ? a.id : b.id, eventId: a.eventId ?? b.eventId, steps: [...a.steps.map((s) => ("live" in s ? { ...s, live: false } : s)) as Step[], ...b.steps] };
     }
 
     // 下标都要挪
