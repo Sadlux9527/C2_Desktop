@@ -27,13 +27,18 @@ test("工作区多时可按路径区分同名目录，键盘编辑正常且关�
   const query = "/current/beta/projects";
   await userEvent.fill(search, query);
   const input = search.element() as HTMLInputElement;
-  await userEvent.keyboard("{Home}");
-  expect(input.selectionStart).toBe(0);
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(input.selectionStart).toBe(query.length - 1);
   await userEvent.keyboard("{ArrowRight}");
-  expect(input.selectionStart).toBe(1);
-  await userEvent.keyboard("{End}");
   expect(input.selectionStart).toBe(query.length);
+  // macOS 的 Home / End 按系统约定不移动输入框光标，其他系统移到首尾；菜单都不能抢焦点。
+  const mac = /Mac/.test(navigator.userAgent);
+  await userEvent.keyboard("{Home}");
   await expect.element(search).toHaveFocus();
+  if (!mac) expect(input.selectionStart).toBe(0);
+  await userEvent.keyboard("{End}");
+  await expect.element(search).toHaveFocus();
+  if (!mac) expect(input.selectionStart).toBe(query.length);
   await expect.element(add).toBeVisible();
   await expect.element(page.getByRole("menuitemradio", { name: /shared.*alpha/ })).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("menuitemradio", { name: /shared.*beta/ }));
