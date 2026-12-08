@@ -27,7 +27,7 @@ import {
   takeBack, watchUnacked, whereOf, type SentFrom, type Waiting,
 } from "./cloud/send";
 import { displayTitle } from "./title";
-import type { Session, MascotMood, C2State } from "./store/types";
+import type { Session, MascotMood, C2State, Consent } from "./store/types";
 import { folderOf, cloudOn, convCloud } from "./store/selectors";
 import { save, saved } from "./store/local-cache";
 import { createPanelSlice } from "./store/panel";
@@ -271,10 +271,43 @@ export const useC2 = create<C2State>((set, get, api) => {
     get().localNote(left < 0 ? "Claude 登录已经失效，到 设置 → 云端与登录 重新登录。" : `Claude 登录还有 ${left} 天失效，失效后无法对话。到 设置 → 云端与登录 重新登录。`, "warn");
   };
   on("c2ly-policy", (p: any) => { if (p && typeof p === "object" && "network" in p) set({ adminNet: p.network !== false }); });
+  const showConsent = (c: Consent) => {
+    set((s) => ({ consents: [...s.consents.filter((ask) => ask.id !== c.id), c] }));
+    reportAttention("permission", `${c.tool || "工具"}：${String(c.summary || "等待确认").slice(0, 90)}`, "需要你批准");
+  };
+  const replyToConsent = async (c: Consent, allow: boolean, mode?: "remember" | "auto") => {
+    const { consentReplies, rememberedConsentCommands } = get();
+    if (consentReplies.has(c.id)) return;
+    set({ consentReplies: new Set(consentReplies).add(c.id) });
+    let delivered: boolean;
+    try {
+      delivered = await invoke<boolean>("consent_reply", { id: c.id, allow });
+    } catch {
+      if (get().rememberedConsentCommands !== rememberedConsentCommands) return;
+      const replies = new Set(get().consentReplies);
+      replies.delete(c.id);
+      set({ consentReplies: replies });
+      if (mode === "auto") showConsent(c);
+      else get().localNote("权限选择发送失败，请重试。", "err");
+      return;
+    }
+    // forgetAccount replaces the set, so a reply from the old account cannot change the new one.
+    if (get().rememberedConsentCommands !== rememberedConsentCommands) return;
+    if (mode === "auto") {
+      if (delivered === true) set({ autoAllowedConsent: c.summary });
+      return;
+    }
+    if (delivered === true && mode === "remember") rememberedConsentCommands.add(c.summary);
+    set((s) => ({ consents: s.consents.filter((ask) => ask.id !== c.id) }));
+    if (delivered === false) get().localNote("这条权限请求已结束。", "warn");
+  };
   on("c2ly-consent", (q: any) => {
     if (!q || !q.id) return;
-    set((s) => ({ consents: [...s.consents.filter((c) => c.id !== String(q.id)), { id: String(q.id), tool: q.tool, summary: q.summary, at: Date.now() }] }));
-    reportAttention("permission", `${q.tool || "工具"}：${String(q.summary || "等待确认").slice(0, 90)}`, "需要你批准");
+    const c = { id: String(q.id), tool: q.tool, summary: q.summary, at: Date.now() };
+    const { consentReplies, rememberedConsentCommands } = get();
+    if (consentReplies.has(c.id)) return;
+    if (c.tool === "exec" && rememberedConsentCommands.has(c.summary)) void replyToConsent(c, true, "auto");
+    else showConsent(c);
   });
   on("c2ly-activity", (a: any) => {
     if (!a || typeof a !== "object" || !a.tool) return;
@@ -589,7 +622,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     conn: "connecting", status: "", member: "", usage: null,
     sessions: bootSessions, current: null,
     items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, loading: false,
-    consents: [],
+    consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
     prefs: {
       folders: [], lastFolder: "", model: "", effort: "", name: "", accounts: [], active: "", snippets: [], editor: "vscode",
       consent: "skip", denyAsk: false, writesInFolder: false, net: true, hooks: false, keepRunning: false, mcp: [], askFirst: false, filesPlace: "", exportWork: false, me: "",
@@ -816,14 +849,9 @@ export const useC2 = create<C2State>((set, get, api) => {
         return { awaitingSessions: rest };
       });
     },
-    async consentReply(id, allow) {
-      try {
-        const delivered = await invoke("consent_reply", { id, allow });
-        set((s) => ({ consents: s.consents.filter((c) => c.id !== id) }));
-        if (delivered === false) get().localNote("这条权限请求已结束。", "warn");
-      } catch {
-        get().localNote("权限选择发送失败，请重试。", "err");
-      }
+    consentReply(id, allow, remember) {
+      const c = get().consents.find((ask) => ask.id === id);
+      if (c) void replyToConsent(c, allow, allow && remember && c.tool === "exec" ? "remember" : undefined);
     },
     togglePlan() { const k = get().current || ""; set((s) => ({ planBy: { ...s.planBy, [k]: !s.planBy[k] } })); },
     ...sessionList.actions,

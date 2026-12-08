@@ -70,7 +70,8 @@ export function bindAccount(set: SetC2, get: GetC2, hooks: AccountHooks) {
       sessions: [], awaitingSessions: {}, unreadSessions: {}, draftInsert: null, loading: false,
       hits: {}, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
       shell: get().shell.filter((r) => !r.cloud),
-      consents: [], usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
+      consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
+      usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
       // 这两份按账号存在服务器上：不清的话，设置页显示的是上一个账号的值，长期指令还会存到新账号里
       ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
       ...more,

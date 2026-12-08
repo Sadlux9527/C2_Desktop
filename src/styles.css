@@ -1063,6 +1063,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 
 /* 权限确认（卡片主体与 .qcard 共用，这里只保留容器与代码样式） */
 .asks { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.consent-note { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask code { display: block; font: 12.5px/1.5 var(--font-code); padding: 8px 10px; border-radius: 8px; background: var(--surface); white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
 .ask .row { display: flex; gap: 8px; align-items: center; }
 .ask .left { margin-left: auto; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }

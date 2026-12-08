@@ -72,6 +72,9 @@ export interface C2State {
   sessions: Session[]; current: string | null;
   items: Item[]; todos: Timeline["todos"]; context: number; compactedFrom: number | null; stats: SessionStats; hasMore: boolean; loading: boolean;
   consents: Consent[];
+  consentReplies: ReadonlySet<string>;
+  rememberedConsentCommands: Set<string>;
+  autoAllowedConsent: string | null;
   prefs: Prefs; model: string; effort: string; folder: string; planBy: Record<string, boolean>;
   /** 下一个新对话在哪跑。每次都从本机开始，选云端只管那一个，不存盘（官方 0.1.49 起） */
   newPlace: "cloud" | "computer";
@@ -144,7 +147,7 @@ export interface C2State {
   markUnread(id: string): void;
   open(id: string): void; newChat(): void; send(text: string, images: { media_type: string; data: string }[], expectedSession?: string | null, directRewind?: Pick<Rewind, "session" | "at" | "atMs">, onSession?: (session: string) => void): Promise<void>;
   stop(): void; loadOlder(): void; answer(session: string, qid: string, answer: unknown): Promise<void>;
-  consentReply(id: string, allow: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;
+  consentReply(id: string, allow: boolean, remember?: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;
   setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "filesPlace" | "exportWork", value: any): Promise<void>;
   saveSnippets(snippets: Snippet[]): void;
   openSettings(tab?: SettingsTab): void; closeSettings(): void;
