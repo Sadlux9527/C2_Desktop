@@ -316,7 +316,7 @@ export function McpTab() {
                     </div>
                   </div>
                   {open && (
-                    <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div style={{ borderTop: "1px solid var(--border-2)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
                       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <select
                           className="set-sel"

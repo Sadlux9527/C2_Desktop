@@ -29,7 +29,7 @@ const COLOR_FIELDS: { key: keyof CustomColors; label: string; varName: string; a
 type FontOpt<T extends string> = { value: T; label: string; desc: string; family: string };
 
 const PROSE_OPTS: FontOpt<ProseFont>[] = [
-  { value: "serif", label: "Anthropic 衬线", desc: "默认长文阅读衬线体", family: "var(--dsh-claude-font-serif)" },
+  { value: "serif", label: "Anthropic 衬线", desc: "长文阅读衬线体", family: "var(--dsh-claude-font-serif)" },
   { value: "serif-song", label: "衬线 + 中文宋体", desc: "英文 Anthropic 衬线，中文思源宋体（没装则用系统宋体）", family: PROSE_SONG_STACK },
   { value: "sans", label: "无衬线", desc: "与界面一致的现代无衬线", family: "var(--dsw-font-family)" },
   { value: "system", label: "系统默认", desc: "苹方 / SF Pro 原生体", family: "-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif" },

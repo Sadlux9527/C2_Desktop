@@ -13,7 +13,7 @@ export interface Palette {
 }
 
 export const PALETTES: Palette[] = [
-  { id: "claude", name: "默认", accent: "#d97757", swatches: ["#d97757", "#ffffff", "#191919", "#161616"] },
+  { id: "claude", name: "Claude", accent: "#d97757", swatches: ["#d97757", "#ffffff", "#191919", "#161616"] },
   { id: "urd", name: "Urd", accent: "#4f45b0", swatches: ["#4f45b0", "#e0b04f", "#ffffff", "#17171d"] },
   { id: "deepseek", name: "DeepSeek", accent: "#4d6bfe", swatches: ["#4d6bfe", "#fbfcff", "#13161d", "#0f1115"] },
   { id: "parchment", name: "羊皮纸", accent: "#b5673a", swatches: ["#b5673a", "#f7f1e3", "#1d1a16", "#2a241c"] },
@@ -55,13 +55,13 @@ export interface Theme {
 
 const KEY = "c2-refresh-theme";
 const DEFAULT: Theme = {
-  palette: "claude",
+  palette: "urd",
   appearance: "system",
   motion: "system",
   zoom: 1,
   fontScale: 1,
   uiFont: "default",
-  proseFont: "serif",
+  proseFont: "sans",
   codeFont: "anthropic",
   custom: {},
 };
@@ -91,13 +91,17 @@ const CODE_FONTS: Record<CodeFont, string | null> = {
   system: `ui-monospace,'SF Mono',Menlo,Monaco,monospace`,
 };
 
+/** 这两项的默认值后来换过。以前存过主题设置、但里面没有这两项的，照当时的默认来 */
+const DEFAULT_WHEN_SAVED: Pick<Theme, "palette" | "proseFont"> = { palette: "claude", proseFont: "serif" };
+
 export function loadTheme(): Theme {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || "{}");
+    const saved = localStorage.getItem(KEY);
+    const raw = JSON.parse(saved || "{}");
     // 剔除已下架的壁纸大字段，避免旧配置中的 base64 data URL 反复序列化占用配额
     const { wallpaper: _w, wallpaperOpacity: _wo, wallpaperBlur: _wb, ...rest } = raw || {};
     if (rest.brandMode === "claude") rest.brandMode = "default";
-    return { ...DEFAULT, ...rest, custom: { ...(rest.custom || {}) } };
+    return { ...DEFAULT, ...(saved ? DEFAULT_WHEN_SAVED : {}), ...rest, custom: { ...(rest.custom || {}) } };
   } catch {
     return { ...DEFAULT, custom: {} };
   }
@@ -169,7 +173,7 @@ export function applyTheme(t: Theme, withFlip = false, persist = true) {
     else root.style.removeProperty(k);
   };
   setOrDel("--font-ui", UI_FONTS[t.uiFont || "default"]);
-  setOrDel("--font-prose", PROSE_FONTS[t.proseFont || "serif"]);
+  setOrDel("--font-prose", PROSE_FONTS[t.proseFont || DEFAULT.proseFont]);
   setOrDel("--font-code", CODE_FONTS[t.codeFont || "anthropic"]);
 
   // 自定义颜色覆写

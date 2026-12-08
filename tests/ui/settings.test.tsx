@@ -1,9 +1,10 @@
 import { chat, fake, push, show } from "./mount";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SettingsModal } from "../../src/components/Settings";
 import { switchTo } from "../../src/core/conn";
 import { useC2 } from "../../src/store";
+import { applyTheme, loadTheme } from "../../src/theme";
 
 const tab = (name: string) => userEvent.click(page.getByRole("dialog").getByRole("button", { name }).first());
 
@@ -71,4 +72,59 @@ test("Esc 关掉设置", async () => {
   expect(useC2.getState().settingsTab).toBe("general");
   await userEvent.keyboard("{Escape}");
   await expect.poll(() => useC2.getState().settingsTab).toBe(null);
+});
+
+afterEach(() => {
+  localStorage.removeItem("c2-refresh-theme");
+  applyTheme(loadTheme(), false, false);
+});
+
+test("新装默认配色是 Urd、原默认改名 Claude，正文默认无衬线且衬线仍可选", async () => {
+  localStorage.removeItem("c2-refresh-theme");
+  applyTheme(loadTheme(), false, false);
+
+  expect(document.documentElement.dataset.palette).toBe("urd");
+  expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("var(--font-ui)");
+
+  await tab("外观与动效");
+  const palettes = page.getByRole("radiogroup", { name: "配色方案" });
+  await expect.element(palettes.getByRole("radio", { name: "Urd" })).toHaveAttribute("aria-checked", "true");
+  await expect.element(palettes.getByRole("radio", { name: "Claude" })).toHaveAttribute("aria-checked", "false");
+  await expect.element(palettes.getByRole("radio", { name: "默认" })).not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("radiogroup", { name: "外观分类" }).getByRole("radio", { name: "文字" }));
+  const proseCard = page.getByRole("button", { name: /正文字体/ });
+  await expect.element(proseCard.getByText("无衬线", { exact: true })).toBeVisible();
+
+  await userEvent.click(proseCard);
+  await expect.element(page.getByRole("menuitemradio", { name: /^无衬线/ })).toHaveAttribute("aria-checked", "true");
+  const serifOpt = page.getByRole("menuitemradio", { name: /^Anthropic 衬线/ });
+  await expect.element(serifOpt).toBeVisible();
+  await expect.element(page.getByRole("menuitemradio", { name: /^衬线 \+ 中文宋体/ })).toBeVisible();
+  await userEvent.click(serifOpt);
+  await expect.element(proseCard.getByText("Anthropic 衬线", { exact: true })).toBeVisible();
+  expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("");
+});
+
+test("存过主题设置、但那时还没有配色和正文字体这两项的，也照原来的 Claude 配色和衬线", () => {
+  localStorage.setItem("c2-refresh-theme", JSON.stringify({ appearance: "dark" }));
+  applyTheme(loadTheme(), false, false);
+  expect(document.documentElement.dataset.palette).toBe("claude");
+  expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("");
+});
+
+test("已经存过主题设置时，保留原来的 Claude 配色和衬线正文不变", async () => {
+  localStorage.setItem("c2-refresh-theme", JSON.stringify({ palette: "claude", proseFont: "serif" }));
+  applyTheme(loadTheme(), false, false);
+
+  expect(document.documentElement.dataset.palette).toBe("claude");
+  expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("");
+
+  await tab("外观与动效");
+  const palettes = page.getByRole("radiogroup", { name: "配色方案" });
+  await expect.element(palettes.getByRole("radio", { name: "Claude" })).toHaveAttribute("aria-checked", "true");
+  await expect.element(palettes.getByRole("radio", { name: "Urd" })).toHaveAttribute("aria-checked", "false");
+
+  await userEvent.click(page.getByRole("radiogroup", { name: "外观分类" }).getByRole("radio", { name: "文字" }));
+  await expect.element(page.getByRole("button", { name: /正文字体/ }).getByText("Anthropic 衬线", { exact: true })).toBeVisible();
 });
