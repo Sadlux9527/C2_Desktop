@@ -82,11 +82,12 @@ export function McpTab() {
   const pickMcpb = async () => {
     setBusy(true); setNote("");
     try {
-      const dlg = await native.call<{ cancelled?: boolean; paths?: string[] }>("dlg.open", {
+      const dlg = await native.pickFiles({
         title: "选择 .mcpb 扩展包（首版支持自带依赖的 Node stdio 服务）",
         multiple: false,
-      });
-      if (dlg.cancelled || !dlg.paths?.length) return;
+      }, 60_000);
+      if (dlg.status === "unavailable") { setNote("打开或校验 .mcpb 失败：原生通道不可用"); return; }
+      if (dlg.status !== "picked") return;
       if (inspecting?.stagingRel) await cancelInspectMcpb(inspecting.stagingRel);
       const res = await inspectMcpb(dlg.paths[0]);
       setInspecting(res);

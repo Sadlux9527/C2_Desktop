@@ -225,3 +225,23 @@ export const ocr = (path: string, page?: number) => call<OcrResult>("doc.ocr", {
 export interface SnapshotResult { png: string; width: number; height: number; bytes: number }
 export const snapshot = (opts: { rect?: { x: number; y: number; width: number; height: number }; maxWidth?: number; win?: number } = {}) =>
   call<SnapshotResult>("win.snapshot", opts, 15_000);
+
+export interface PickFilesOptions {
+  multiple?: boolean;
+  title?: string;
+  dirsOnly?: boolean;
+}
+
+export type PickFilesResult =
+  | { status: "picked"; paths: string[] }
+  | { status: "cancelled" }
+  | { status: "unavailable" };
+
+/** 调原生选文件 / 选文件夹对话框。这个窗口没有原生通道时返回 unavailable（由调用方决定要不要退回网页的文件框），取消返回 cancelled。
+ *  有通道就直接问，不先看握手：握手没成、或者这个操作不认识，都照 call 原样抛出来。 */
+export async function pickFiles(opts: PickFilesOptions = {}, timeoutMs = 600_000): Promise<PickFilesResult> {
+  if (!handler()) return { status: "unavailable" };
+  const r = await call<{ paths?: string[]; cancelled?: boolean }>("dlg.open", { ...opts }, timeoutMs);
+  if (r.cancelled || !r.paths?.length) return { status: "cancelled" };
+  return { status: "picked", paths: r.paths };
+}

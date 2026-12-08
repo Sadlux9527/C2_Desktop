@@ -8,7 +8,7 @@ import { control, transport } from "../bridge";
 import * as native from "../native";
 import { onReconnect } from "./files";
 import { serverText } from "./settings";
-import { fileSize, noNative, readPart } from "./upload";
+import { fileSize, readPart } from "./upload";
 
 interface Backup {
   ex: { state: "" | "busy" | "done" | "bad"; got: number; path: string; error: string };
@@ -82,12 +82,11 @@ export async function pickImport(): Promise<string | null> {
   if (im) return null;
   let path = "";
   try {
-    const r = await native.call<{ paths?: string[] }>("dlg.open", { multiple: false, title: "选择以前导出的文件（.tgz）" }, 600_000);
-    path = r.paths?.[0] || "";
+    const r = await native.pickFiles({ multiple: false, title: "选择以前导出的文件（.tgz）" });
+    if (r.status === "picked") path = r.paths[0] || "";
+    else if (r.status === "unavailable") path = (await transport.invoke<string[]>("pick_files"))?.[0] || "";
   } catch (e) {
-    if (!noNative(e)) { setIm({ state: "bad", error: msgOf(e) }); return null; }
-    try { path = (await transport.invoke<string[]>("pick_files"))?.[0] || ""; }
-    catch (x) { setIm({ state: "bad", error: msgOf(x) }); return null; }
+    setIm({ state: "bad", error: msgOf(e) }); return null;
   }
   if (!path) return null;
   if (!/\.(tgz|gz)$/i.test(path)) { setIm({ state: "bad", error: "这不是导出文件（应为 .tgz）。" }); return null; }

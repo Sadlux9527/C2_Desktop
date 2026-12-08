@@ -123,8 +123,9 @@ function SourcesTab({ folder, pid }: { folder: string; pid: string }) {
     setNote("");
     let paths: string[] = [];
     try {
-      const r = await native.call<{ paths?: string[] }>("dlg.open", { multiple: true, title: "选择要放进项目的资料" }, 600_000);
-      paths = r.paths ?? [];
+      const r = await native.pickFiles({ multiple: true, title: "选择要放进项目的资料" });
+      if (r.status === "unavailable") { setNote("没打开选择框：原生通道不可用"); return; }
+      if (r.status === "picked") paths = r.paths;
     } catch (e) { setNote("没打开选择框：" + errText(e)); return; }
     const bad: string[] = [];
     for (const [i, p] of paths.entries()) {

@@ -359,12 +359,14 @@ export function CloudFilesTab({ head }: { head: React.ReactNode }) {
   const picker = useRef<HTMLInputElement>(null);
   const upload = async () => {
     try {
-      const r = await native.call<{ paths?: string[]; cancelled?: boolean }>("dlg.open", { multiple: true, title: "选择要发到云端的文件" }, 600_000);
-      for (const p of r.paths || []) await addUpload("panel", { path: p }, true);
+      const r = await native.pickFiles({ multiple: true, title: "选择要发到云端的文件" });
+      if (r.status === "picked") {
+        for (const p of r.paths) await addUpload("panel", { path: p }, true);
+      } else if (r.status === "unavailable") {
+        picker.current?.click();
+      }
     } catch (e) {
-      // 没有原生通道（浏览器里开发 / 测试）时退回网页的文件选择
-      if (e instanceof native.NativeError && /不可用/.test(e.message)) picker.current?.click();
-      else useC2.getState().localNote("打不开选文件窗口：" + errText(e), "err");
+      useC2.getState().localNote("打不开选文件窗口：" + errText(e), "err");
     }
   };
 

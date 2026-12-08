@@ -436,12 +436,11 @@ export function Composer({ home }: { home?: boolean }) {
   };
   const pickFiles = async () => {
     try {
-      const r = await native.call<{ paths?: string[]; cancelled?: boolean }>("dlg.open", { multiple: true, title: "选择要附上的文件" }, 600_000);
-      if (r.paths?.length) addPaths(r.paths);
+      const r = await native.pickFiles({ multiple: true, title: "选择要附上的文件" });
+      if (r.status === "picked") addPaths(r.paths);
+      else if (r.status === "unavailable") fileInput.current?.click();
     } catch (e) {
-      // 没有原生通道（浏览器里开发）时退回网页的文件选择
-      if (e instanceof native.NativeError && /不可用/.test(e.message)) fileInput.current?.click();
-      else localNote("打不开选文件窗口：" + (e instanceof Error ? e.message : String(e)));
+      localNote("打不开选文件窗口：" + (e instanceof Error ? e.message : String(e)));
     }
   };
 

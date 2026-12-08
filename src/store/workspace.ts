@@ -69,8 +69,10 @@ export function createWorkspaceActions(set: SetC2, get: GetC2): Pick<C2State, "c
       if (pickingFolder) return;
       pickingFolder = true;
       try {
-        const r = await native.call<{ paths?: string[]; cancelled?: boolean }>("dlg.open", { dirsOnly: true, title: "选择工作区文件夹" }, 600_000);
-        const p = r.paths?.[0];
+        const r = await native.pickFiles({ dirsOnly: true, title: "选择工作区文件夹" });
+        if (r.status === "unavailable") { get().localNote("打不开选文件夹窗口：原生通道不可用", "err"); return; }
+        if (r.status !== "picked") return;
+        const p = r.paths[0];
         // 内核和会话里的文件夹在 Windows 上都是反斜杠，换成一样的写法，免得同一个文件夹出现两次
         if (p) await get().addAllowedFolder(IS_WIN ? p.replace(/\//g, "\\") : p);
       } catch (e: any) {
