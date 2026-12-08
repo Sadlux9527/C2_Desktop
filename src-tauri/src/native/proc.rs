@@ -59,11 +59,32 @@ fn find_command(dirs: &[PathBuf], candidates: &[String]) -> Option<PathBuf> {
 
 /// 找可执行文件：给的路径存在就用；否则按文件名在 PATH 里找（Windows 补 .exe/.cmd/.bat）。
 pub fn resolve(exe: &str) -> Option<PathBuf> {
+    resolve_in(exe, search_path(), true)
+}
+
+fn resolve_in(exe: &str, dirs: impl IntoIterator<Item = PathBuf>, try_home: bool) -> Option<PathBuf> {
     let p = expand(exe, &home());
     let names = names(&p.file_name()?.to_string_lossy(), cfg!(windows));
-    let here = p.parent().map(Path::to_path_buf);
-    let dirs: Vec<_> = here.into_iter().chain(search_path()).collect();
+    let here = p.parent().filter(|_| try_home || exe.contains('/')).map(Path::to_path_buf);
+    let dirs: Vec<_> = here.into_iter().chain(dirs).collect();
     find_command(&dirs, &names)
+}
+
+#[cfg(unix)]
+fn effective_path(explicit: Option<&str>) -> std::ffi::OsString {
+    if let Some(path) = explicit {
+        return path.into();
+    }
+    let base = tauri::async_runtime::block_on(crate::shell_path::get())
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os("PATH"));
+    let mut dirs: Vec<_> = base.iter().flat_map(std::env::split_paths).collect();
+    for dir in EXTRA_PATH.split(':').map(PathBuf::from) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    std::env::join_paths(dirs).expect("paths split on ':' can be joined")
 }
 
 /// 超时后连同它拉起的子进程一起停，不然子进程还占着输出管道，读输出会一直等下去。
@@ -128,7 +149,23 @@ impl OutputReader {
 
 pub fn run(a: &Value) -> R {
     let exe_arg = s(a, "exe").filter(|e| !e.is_empty()).ok_or("缺少 exe")?;
-    let exe = resolve(exe_arg).ok_or_else(|| format!("程序不存在：{exe_arg}"))?;
+    let cwd = s(a, "cwd").filter(|c| !c.is_empty()).map(|c| expand(c, &home()));
+    #[cfg(unix)]
+    let explicit_path = s(&a["env"], "PATH");
+    #[cfg(unix)]
+    let path = effective_path(explicit_path);
+    #[cfg(unix)]
+    let exe = {
+        // Relative PATH entries are relative to the child's working directory.
+        let base = cwd.clone().or_else(|| std::env::current_dir().ok());
+        let dirs = std::env::split_paths(&path).map(|dir| {
+            if let Some(base) = &base { base.join(dir) } else { dir }
+        });
+        resolve_in(exe_arg, dirs, explicit_path.is_none())
+    };
+    #[cfg(not(unix))]
+    let exe = resolve(exe_arg);
+    let exe = exe.ok_or_else(|| format!("程序不存在：{exe_arg}"))?;
     let args: Vec<String> = a["args"].as_array().map(|v| v.iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string())).collect()).unwrap_or_default();
     let timeout = Duration::from_millis(a["timeoutMs"].as_f64().map(|t| t.clamp(100.0, 600_000.0) as u64).unwrap_or(30_000));
     let cap = a["maxOutput"].as_u64().map(|c| c.clamp(1024, READ_MAX)).unwrap_or(1024 * 1024) as usize;
@@ -141,7 +178,8 @@ pub fn run(a: &Value) -> R {
 
     let mut cmd = Command::new(&exe);
     cmd.args(&args);
-    // macOS / Linux：最小环境 + 常用 PATH（GUI 程序拿不到 shell 的 PATH）；Windows 照常继承，少了 SystemRoot 之类会跑不起来
+    // macOS / Linux: minimal environment and the same PATH used to resolve the executable.
+    // Windows must inherit variables such as SystemRoot.
     #[cfg(unix)]
     {
         cmd.env_clear();
@@ -150,7 +188,7 @@ pub fn run(a: &Value) -> R {
                 cmd.env(k, v);
             }
         }
-        cmd.env("PATH", EXTRA_PATH);
+        cmd.env("PATH", path);
         // 自成一个进程组，超时好一起停
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     }
@@ -167,8 +205,8 @@ pub fn run(a: &Value) -> R {
             }
         }
     }
-    if let Some(cwd) = s(a, "cwd").filter(|c| !c.is_empty()) {
-        cmd.current_dir(expand(cwd, &home()));
+    if let Some(cwd) = cwd {
+        cmd.current_dir(cwd);
     }
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -219,6 +257,10 @@ pub fn run(a: &Value) -> R {
     }))
 }
 
+#[cfg(all(test, target_os = "macos", debug_assertions))]
+#[path = "proc_path_tests.rs"]
+mod path_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,7 +305,7 @@ mod tests {
     #[test]
     fn timeout_stops_grandchildren() {
         let t = Instant::now();
-        let r = run(&json!({ "exe": "/bin/sh", "args": ["-c", "sleep 20 & sleep 20; echo no"], "timeoutMs": 300 })).unwrap();
+        let r = run(&json!({ "exe": "/bin/sh", "args": ["-c", "sleep 20 & sleep 20; echo no"], "timeoutMs": 300, "env": { "PATH": EXTRA_PATH } })).unwrap();
         assert_eq!(r["timedOut"], true);
         assert!(t.elapsed() < Duration::from_secs(5));
     }
@@ -307,10 +349,17 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
+        let env = json!({ (PIPE_FIXTURE_ADDR): addr });
+        #[cfg(unix)]
+        let env = {
+            let mut env = env;
+            env["PATH"] = EXTRA_PATH.into();
+            env
+        };
         let mut request = tokio::task::spawn_blocking(move || run(&json!({
             "exe": std::env::current_exe().unwrap(),
             "args": ["--exact", PIPE_FIXTURE, "--ignored", "--nocapture"],
-            "env": { (PIPE_FIXTURE_ADDR): addr },
+            "env": env,
             "timeoutMs": Duration::from_secs(1).as_millis(),
         })));
 

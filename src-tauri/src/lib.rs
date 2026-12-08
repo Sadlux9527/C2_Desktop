@@ -6,6 +6,8 @@ mod crash;
 mod exit_guard;
 mod kernel;
 mod native;
+#[cfg(unix)]
+mod shell_path;
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -104,6 +106,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(unix)]
+            shell_path::start();
             if let Ok(d) = app.path().app_log_dir() {
                 crash::set_dir(d);
             }

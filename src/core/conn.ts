@@ -84,14 +84,14 @@ function job<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
 }
 
 // ---- 开和停 ----
-async function pushLocal() {
+async function pushLocal(background = false) {
   const p = prefs();
   await invoke("set_keep_running", { on: !!p.keepRunning });
   await invoke("set_hooks", { on: !!p.hooks });
   await loadOwnMcp().catch((e) => { void tell({ title: "MCP 设置未载入", body: msg(e) }); });
   const list = coreMcp();
   await prepareMcp(list).catch((e) => console.warn("[core] MCP 脚本", e));
-  await invoke("set_mcp", { servers: mcpForKernel(list) }).catch((e) => console.warn("[core] set_mcp", e));
+  await invoke("set_mcp", { servers: mcpForKernel(list), background }).catch((e) => console.warn("[core] set_mcp", e));
 }
 
 async function halt() {
@@ -395,7 +395,8 @@ export async function initCore(agreed: () => void) {
   }
   // 上次重新激活没走完：码已经没了，新身份登记不上，换回原来的身份
   for (const c of conns().filter((x) => x.prevProfile !== undefined)) await patchConn(c.id, { profile: c.prevProfile, prevProfile: undefined });
-  await pushLocal();
+  // 登录 shell 的 PATH 可能尚未就绪，不让 MCP 卡住连接和发送。
+  await pushLocal(true);
   const p = prefs(), c = activeConn();
   if (!conns().length) { await connect(); return; }
   if (!c?.joined || (p.connected && p.autoConnect !== false)) await connect();
