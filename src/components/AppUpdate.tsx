@@ -17,7 +17,7 @@ export function AppUpdateBar() {
 
   const apply = async () => {
     const warn = running ? `有 ${running} 个对话还在运行，最好等它们跑完。\n` : "";
-    if (await ask({ title: `现在更新到 Urd ${s.version}？`, body: `${warn}下载装好后 Urd 会自动重启，开着的终端会关掉。C2 Cloud 不用重启。`, ok: "更新" })) void installAppUpdate();
+    if (await ask({ title: `现在更新到 Urd ${s.version}？`, body: `${warn}下载装好后 Urd 会自动重启，开着的终端会关掉。`, ok: "更新" })) void installAppUpdate();
   };
   const status = s.busy === "install" ? "正在安装，装好会自己重启…"
     : s.busy === "download" ? `正在下载 ${mb(s.got)}${s.total ? ` / ${mb(s.total)}` : ""} MB`

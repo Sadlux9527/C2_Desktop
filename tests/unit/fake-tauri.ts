@@ -15,6 +15,8 @@ export const fake = {
   on: {} as Record<string, (args: Obj) => unknown>,
 };
 (globalThis as { isTauri?: boolean }).isTauri = true;
+// 草稿会存进 localStorage（drafts.ts）；每个测试文件从空的开始，别读到上一个文件打的字
+localStorage.removeItem("c2desk-drafts");
 mockWindows("main");
 mockIPC((cmd, a) => {
   const args = (a ?? {}) as Obj;

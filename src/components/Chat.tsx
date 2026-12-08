@@ -249,8 +249,12 @@ const AiMsg = memo(function AiMsg({
   const canRerun = !!session && !!turnUser && turnUser.mark !== undefined && !item.streaming;
   const prose = useRef<HTMLDivElement>(null);
   const tailRef = useRef<HTMLDivElement>(null);
-  const streamParts = useMemo(() => (item.streaming ? mdStreamParts(item.text) : null), [item.streaming, item.text]);
-  const fullHtml = useMemo(() => (streamParts ? "" : md(item.text, item.streaming)), [streamParts, item.text, item.streaming]);
+  const parts = useMemo(() => (item.streaming ? mdStreamParts(item.text) : null), [item.streaming, item.text]);
+  const streamParts = parts && "tail" in parts ? parts : null;
+  const fullHtml = useMemo(() => {
+    if (parts && "plainHtml" in parts) return parts.plainHtml;
+    return parts ? "" : md(item.text, item.streaming);
+  }, [parts, item.text, item.streaming]);
   const tailHtml = useMemo(() => (streamParts ? md(streamParts.tail, true) : ""), [streamParts]);
   // innerHTML 刚换完、还没画：新长出来的字排进逐字淡入（分块模式下只扫描末尾活跃块，省去整段遍历和对齐）
   const revealOn = useUiPrefs((s) => s.chatReveal);

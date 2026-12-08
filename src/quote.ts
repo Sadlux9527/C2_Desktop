@@ -9,7 +9,7 @@ import { useC2 } from "./store";
 export interface QuoteSrc { path: string; from?: number; to?: number; /** 改动页选的全是删掉的行，行号是改之前的 */ old?: boolean }
 export interface Picked { text: string; src?: QuoteSrc }
 
-export const isQuote = (a: SentAttachment) => a.type === "quote";
+export { isQuote } from "./attach/format";
 
 /** 统一换行，去掉首尾空行和每行行尾空白 */
 export function tidy(text: string): string {

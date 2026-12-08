@@ -1,5 +1,5 @@
 // 输入框底栏的 DSH 风格弹层控件：权限单选卡、模型选择卡、推理等级滑块、上下文占用圆环、+ 快捷菜单。
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { onComputer, useC2, type ConsentMode } from "../store";
 import { CloudIcon, FolderIcon, LaptopIcon, PlusIcon, ShieldIcon } from "./icons";
 import { PopItem, Popover, menuKeys, tell, useHoverPopover } from "./ui";
@@ -129,7 +129,7 @@ export function PlusMenu({
 }
 
 /**
- * 工作区菜单（照 DSH 的 WorkspacePicker）：只列名字，当前项右边打勾，完整路径放在悬停提示里；
+ * 工作区菜单（照 DSH 的 WorkspacePicker）：当前项右边打勾，完整路径放在悬停提示里，超过 8 项可搜索；
  * 「添加工作区…」直接弹系统的选文件夹框，选完就加进来并选中。一个工作区都没有时，点按钮直接弹框。
  */
 export function FolderPicker({
@@ -147,6 +147,11 @@ export function FolderPicker({
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const choices = useMemo(() => folderLabels(folders), [folders]);
+  const q = query.trim().toLowerCase();
+  const visible = q ? choices.filter(({ path, name }) => path.toLowerCase().includes(q) || name.toLowerCase().includes(q)) : choices;
+  const close = () => { setOpen(false); setQuery(""); };
 
   return (
     <>
@@ -157,23 +162,25 @@ export function FolderPicker({
         aria-haspopup="menu"
         aria-expanded={open}
         title={folder || "选择工作区"}
-        onClick={() => { if (folder || folders.length) setOpen(!open); else onAddFolder(); }}
+        onClick={() => { if (open) close(); else if (folder || folders.length) setOpen(true); else onAddFolder(); }}
       >
         <FolderIcon /><span className="chip-trunc">{folder ? baseName(folder) : "选择工作区"}</span>
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" className="ws-pop" label="工作区">
+      <Popover open={open} onClose={close} anchor={btn} side="above-left" className="ws-pop" label="工作区">
+        {folders.length > 8 && <input type="search" className="p-find" aria-label="搜索工作区" placeholder="搜索工作区"
+          spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />}
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
           <div className="ws-list">
-            {folderLabels(folders).map((f) => (
-              <PopItem key={f.path} tick={f.path === folder} title={f.path} onClick={() => { onSelect(f.path); setOpen(false); }}>
+            {visible.map((f) => (
+              <PopItem key={f.path} tick={f.path === folder} title={f.path} onClick={() => { onSelect(f.path); close(); }}>
                 {f.name}{f.hint && <span className="ws-hint">{f.hint}</span>}
               </PopItem>
             ))}
           </div>
           {folders.length > 0 && <div className="pop-sep" role="separator" />}
-          <PopItem onClick={() => { setOpen(false); onAddFolder(); }}>添加工作区…</PopItem>
+          <PopItem onClick={() => { close(); onAddFolder(); }}>添加工作区…</PopItem>
           {folder && (
-            <PopItem title="基于当前仓库建独立分支目录，并在里面开新对话" onClick={() => { setOpen(false); onWorktree(); }}>在新的 Git Worktree 里开</PopItem>
+            <PopItem title="基于当前仓库建独立分支目录，并在里面开新对话" onClick={() => { close(); onWorktree(); }}>在新的 Git Worktree 里开</PopItem>
           )}
         </div>
       </Popover>

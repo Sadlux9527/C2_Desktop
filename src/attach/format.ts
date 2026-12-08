@@ -147,6 +147,7 @@ export function joinMessage(typed: string, blocks: { text: string }[]): string {
 
 /** raw 是原样的整个块，重来时带回输入框、原样再发。 */
 export interface SentAttachment { name: string; type: string; path?: string; range: string; chars: number; truncated?: string; body: string; raw: string; key?: string }
+export const isQuote = (a: SentAttachment) => a.type === "quote";
 
 const BLOCK_RE = new RegExp(`<${TAG}((?:\\s+[a-z]+="[^"]*")*)\\s*>\\n?([\\s\\S]*?)\\n?</${TAG}>`, "g");
 

@@ -2,6 +2,7 @@
 //! 页面要的本机能力走 native 命令（src-tauri/src/native）。
 
 mod c2;
+mod crash;
 mod kernel;
 mod native;
 
@@ -62,16 +63,42 @@ pub fn run() {
     ) {
         w.url = tauri::WebviewUrl::App(p.into());
     }
-    tauri::Builder::default()
+    // 建窗口之前就装上：启动过程里的 panic 也留记录
+    if let Some(d) = crash::guess_dir(&ctx.config().identifier) {
+        crash::set_dir(d);
+    }
+    crash::install_panic_hook();
+    let built = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app)
         }))
+        // 只记 Urd 自己写的（都经过 crash::scrub 打码），依赖库的日志不进文件，免得网址里带的凭据落盘
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                    file_name: Some("urd".into()),
+                }))
+                .level(log::LevelFilter::Off)
+                .level_for("urd_desktop_lib", log::LevelFilter::Warn)
+                .max_file_size(1_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(c2::Core::default())
+        .setup(|app| {
+            if let Ok(d) = app.path().app_log_dir() {
+                crash::set_dir(d);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             native,
+            crash::log_error,
+            crash::last_crash,
             kernel_info,
             kernel_ctl,
             relaunch,
@@ -152,9 +179,15 @@ pub fn run() {
             c2::window_event(w, e);
             native::on_window_event(w, e);
         })
-        .build(ctx)
-        .expect("启动失败")
-        .run(|app, event| match event {
+        .build(ctx);
+    let app = match built {
+        Ok(app) => app,
+        Err(e) => {
+            crash::startup_failed(&e.to_string());
+            std::process::exit(1);
+        }
+    };
+    app.run(|app, event| match event {
             tauri::RunEvent::Exit => {
                 c2ly_core::browser::shutdown();
                 native::shutdown();

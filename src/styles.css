@@ -276,8 +276,10 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .chat-wrap { flex: 1; min-height: 0; position: relative; }
 /* 滚动位置全由 Chat.tsx 管，关掉浏览器自带的滚动锚定，免得两边抢着改 */
 /* 横向裁掉（照 DSH ChatView.module.css）：只写 overflow-y 时横向算 auto，哪里多出一点宽就冒横向滚动条，
-   对话区跟着矮 10px 又恢复，跟在底部时画面会跳。代码块、表格自己带横向滚动 */
-.chat { position: absolute; inset: 0; overflow-x: clip; overflow-y: auto; scroll-behavior: auto; overflow-anchor: none; }
+   对话区跟着矮 10px 又恢复，跟在底部时画面会跳。代码块、表格自己带横向滚动。
+   竖向滚动条的位置一直留着：短对话里回答变长、滚动条刚出现时，消息不往左挪。用 scroll 不用 scrollbar-gutter：
+   WebKit 按系统的悬浮滚动条算，不给上面 ::-webkit-scrollbar 那条 10px 的留位。轨道透明，没东西可滚时看不见 */
+.chat { position: absolute; inset: 0; overflow-x: clip; overflow-y: scroll; scroll-behavior: auto; overflow-anchor: none; }
 .col { max-width: 776px; margin: 0 auto; padding: 12px 28px 40px; display: flex; flex-direction: column; gap: 14px; }
 /* 流式上移时列被往下放回原位：只在滑动期间裁掉下方溢出，免得位移撑大 scrollHeight、打乱跟随判断 */
 .col-clip.sliding { overflow-y: clip; overflow-x: visible; }
@@ -341,6 +343,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .row-skip[data-laid-out="1"] { content-visibility: auto; contain-intrinsic-size: auto var(--row-h, 240px); }
 
 .prose { font-family: var(--font-prose); font-size: 16px; line-height: 1.7; word-break: break-word; }
+.md-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prose > :first-child, .prose > .prose-blk:first-child > :first-child { margin-top: 0; }
 .prose > :last-child, .prose > .prose-blk:last-child > :last-child { margin-bottom: 0; }
 .prose p { margin: 0 0 0.9em; }
@@ -471,6 +474,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .cc-count i { font-style: normal; } .cc-count .plus { color: var(--ok); } .cc-count .minus { color: var(--bad); }
 .cc-under { margin: 0 6px 3px 30px; font: 12px/1.5 var(--font-code); color: var(--ink-4); white-space: pre-wrap; word-break: break-word; max-height: 6em; overflow: hidden; }
 .step.err .cc-under { color: color-mix(in oklch, var(--bad) 75%, var(--ink-3)); }
+.cc-under.tool-error-line { white-space: nowrap; text-overflow: ellipsis; }
 .cloud-diff { margin: 4px 0 6px 30px; max-height: 340px; overflow: auto; padding: 4px 0; border-radius: 8px; border: var(--hairline) solid var(--border-2); background: var(--code-block); font: 12px/1.55 var(--font-code); }
 .cloud-diff-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); padding: 0 10px 0 4px; white-space: pre-wrap; word-break: break-word; color: var(--ink-2); }
 .cloud-diff-row .sg { color: var(--ink-4); text-align: center; user-select: none; }
@@ -919,6 +923,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 .perm-pop, .model-pop { min-width: 248px; }
 /* 工作区菜单：只列名字，多了在列表里滚，「添加工作区…」一直看得见；重名时名字后面带一段上级目录 */
 .ws-pop { min-width: 200px; }
+.ws-pop > .p-find { flex: none; }
 .ws-list { display: flex; flex-direction: column; gap: 3px; max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; }
 .ws-list .pop-item { flex: none; }
 .ws-hint { margin-left: 8px; font-size: 12px; color: var(--ink-3); }
@@ -1063,6 +1068,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 
 /* 权限确认（卡片主体与 .qcard 共用，这里只保留容器与代码样式） */
 .asks { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.consent-note { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask code { display: block; font: 12.5px/1.5 var(--font-code); padding: 8px 10px; border-radius: 8px; background: var(--surface); white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
 .ask .row { display: flex; gap: 8px; align-items: center; }
 .ask .left { margin-left: auto; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
@@ -1751,7 +1757,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .split-title-btn:hover, .split-title-btn.open { background: var(--hover); }
 .split-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .split-head .run { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: breathe 1.6s ease-in-out infinite; flex: none; }
-.split-chat { flex: 1; min-height: 0; overflow-x: clip; overflow-y: auto; overflow-anchor: none; }
+.split-chat { flex: 1; min-height: 0; overflow-x: clip; overflow-y: scroll; overflow-anchor: none; }
 .split-col { padding: 12px 18px 28px; }
 .split-dock { flex: none; padding: 8px 16px 12px; background: var(--canvas); border-top: var(--hairline) solid var(--divider); }
 .split-dock .composer { margin-top: 0 !important; }

@@ -1,4 +1,4 @@
-import { conv, got, list, show } from "./mount";
+import { conv, got, hide, list, show } from "./mount";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { FileView, beside } from "../../src/components/FileView";
@@ -16,8 +16,8 @@ beforeEach(async () => {
   for (const rel of draftRels("/work")) setDraft("/work", rel, null);
   await list(conv("files", "Files", { folder: "/work", on_computer: true })); useC2.getState().open("files");
 });
-afterEach(async () => {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+afterEach(() => {
+  hide();
   for (const rel of draftRels("/work")) setDraft("/work", rel, null);
 });
 
@@ -64,17 +64,14 @@ test("L16: Markdown relative paths normalize Windows parent separators", async (
 });
 
 test("L16: Office object URLs are created and revoked with the committed view", async () => {
-  const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test-office");
   const revoke = vi.spyOn(URL, "revokeObjectURL");
   try {
     const { PptxView } = await import("../../src/components/files/OfficeView");
     put("/work/deck.pptx", pptx("Deck", "Body", "", await png(4, 4)));
-    const host = document.createElement("div"); document.body.append(host);
-    const { createRoot } = await import("react-dom/client");
-    const reactRoot = createRoot(host);
-    reactRoot.render(<PptxView path="/work/deck.pptx" rel="deck.pptx" size={0} rev="1" />);
-    await vi.waitFor(() => expect(create).toHaveBeenCalled());
-    reactRoot.unmount(); host.remove();
-    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:test-office"));
-  } finally { create.mockRestore(); revoke.mockRestore(); }
+    const host = await show(<PptxView path="/work/deck.pptx" rel="deck.pptx" size={0} rev="1" />);
+    await expect.poll(() => host.querySelector<HTMLImageElement>(".fv-slide img")?.src).toMatch(/^blob:/);
+    const url = host.querySelector<HTMLImageElement>(".fv-slide img")!.src;
+    hide();
+    expect(revoke).toHaveBeenCalledWith(url);
+  } finally { revoke.mockRestore(); }
 });
