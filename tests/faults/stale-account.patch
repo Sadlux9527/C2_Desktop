@@ -5,7 +5,7 @@ bug：切账号后还显示上一个账号的设置（03125ed）
 diff --git a/src/store/account.ts b/src/store/account.ts
 --- a/src/store/account.ts
 +++ b/src/store/account.ts
-@@ -70,3 +70,2 @@
-       // 这两份按账号存在服务器上：不清的话，设置页显示的是上一个账号的值，长期指令还会存到新账号里
--      ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
-       ...more,
+@@ -88,2 +88,3 @@
+       ...accountUiDefaults(),
++      ccValues: get().ccValues, instructions: get().instructions,
+       shell: get().shell.filter((r) => !r.cloud),
