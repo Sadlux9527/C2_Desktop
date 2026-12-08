@@ -184,8 +184,13 @@ export function submitKey(kind: KeyForm["kind"], text: string, name: string): { 
       key = { conn: id, code: v.c };
       await changeConns((current) => current.concat({ id, name: who || `账号 ${current.length + 1}`, ...server, root: cur.root || "", profile: `p${at}`, from: cur.id }), () => ({ active: id }));
     } else if (cur) {
+      // 新码用新身份登记：账号换过电脑的话，这台的旧身份已被停用，带什么码都登记不回来。
+      // 旧的留在 prevProfile，新身份被拒就换回去（对照官方 b389cc6 apps/desktop/ui/app.js:3340）
       key = { conn: cur.id, code: v.c };
-      await patchConn(cur.id, { ...server, prevUrl: undefined, prevPin: undefined, newFails: undefined });
+      await patchConn(cur.id, {
+        ...server, prevUrl: undefined, prevPin: undefined, newFails: undefined,
+        profile: `p${Date.now()}`, prevProfile: cur.prevProfile ?? cur.profile ?? "",
+      });
     } else {
       // 装过官方、又没导入它的账号：另起一个身份，不碰官方在用的那个
       const profile = (await officialInfo()).found ? `p${Date.now()}` : "";
@@ -386,6 +391,8 @@ export async function initCore(agreed: () => void) {
       active: rest.some((c) => c.id === current.active) ? current.active : rest.find((c) => c.id === cur?.from)?.id || rest[0]?.id || "",
     }));
   }
+  // 上次重新激活没走完：码已经没了，新身份登记不上，换回原来的身份
+  for (const c of conns().filter((x) => x.prevProfile !== undefined)) await patchConn(c.id, { profile: c.prevProfile, prevProfile: undefined });
   await pushLocal();
   const p = prefs(), c = activeConn();
   if (!conns().length) { await connect(); return; }

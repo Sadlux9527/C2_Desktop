@@ -13,6 +13,8 @@ export interface ConnRec {
   needInvite?: boolean;
   /** 服务器换了地址：新地址没连成功之前留着旧的。newFails 有值表示正在试新地址。 */
   prevUrl?: string; prevPin?: string; newFails?: number;
+  /** 重新激活时换了新身份（profile），新身份登记成功之前留着旧的；被拒就换回去 */
+  prevProfile?: string;
   /** 刚添加、还没登记成功：从哪个账号加过来的 */
   from?: string;
   /** 席位卡入住时填的名字 */
@@ -54,6 +56,7 @@ export function onStatus(raw: string, c: ConnRec, proxyFails: number, hasInvite 
     const patch: Partial<ConnRec> = {};
     if (!c.joined) patch.joined = true;
     if (c.needInvite) patch.needInvite = undefined;
+    if (c.prevProfile !== undefined) patch.prevProfile = undefined;
     if (c.from !== undefined) patch.from = undefined;
     if (c.joinName !== undefined) patch.joinName = undefined;
     // 还没拿新地址连过（核心自己用旧地址重连上的）就不动，旧地址要留到新地址成功一次
@@ -87,6 +90,11 @@ export function onStatus(raw: string, c: ConnRec, proxyFails: number, hasInvite 
   if (/unknown device/.test(detail)) {
     const moved = /this invite is for another server/.test(detail) && movedInvite(detail, c.url);
     if (moved) return { patch: { url: moved.u, pin: moved.p, alt: moved.a || undefined }, invite: moved, act: "again", why: MOVED_WHY, proxyFails };
+    // 重新激活的新身份没登记上：换回这台原来的身份，码框再打开
+    if (c.prevProfile !== undefined) {
+      const why = `${inviteWhy(detail)}已换回这台电脑原来的身份。`;
+      return { patch: { profile: c.prevProfile, prevProfile: undefined }, act: "stop", why, tell: why, open: "key", forget: true, proxyFails };
+    }
     if (hasInvite && c.joined) return { act: "stop", why: inviteWhy(detail), tell: inviteWhy(detail), open: "key", forget: true, proxyFails };
     if (c.from !== undefined) return { act: "drop", forget: true, tell: `${inviteWhy(detail)}已切回原来的账号。`, proxyFails };
   }

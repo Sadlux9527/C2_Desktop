@@ -128,8 +128,9 @@ test('停连原因：逐个触发，停下不再试，中文说清楚，手动�
   await sees(/另一台会自动断开/);
   const n = B.hellos.length; await until('还在重试', () => B.hellos.length > n);
   await click('重新连接'); await online();
-  // 登记没了：要新的激活码；取消后停着，填了新码用原来的身份登记回来
+  // 登记没了：要新的激活码。新码用新身份登记（旧身份可能已被停用，登记不回来）；被拒就换回原来的身份
   const id = B.hellos.at(-1).device_id;
+  const before = (await prefs()).connections[0].profile;
   let registeredAgain = false;
   B.refuse = (h) => {
     if (h.invite === 'CODE-AGAIN') { registeredAgain = true; return null; }
@@ -139,11 +140,19 @@ test('停连原因：逐个触发，停下不再试，中文说清楚，手动�
   B.kick();
   await dialog(/登记已失效/);
   await js(`app.fill("激活码或加入码", ${q(long({ u: B.url, p: pin, c: 'CODE-OLD' }))})`); await click('激活并连接');
-  await dialog(/2026-11-02 已经被 ID「Ann」用过/);
+  await dialog(/2026-11-02 已经被 ID「Ann」用过.*已换回这台电脑原来的身份/s);
+  assert.notEqual(B.hellos.at(-1).device_id, id, '带新码要用新身份登记');
+  { const c = (await prefs()).connections[0]; assert.deepEqual([c.profile, 'prevProfile' in c], [before, false]); }
   await js(`app.fill("激活码或加入码", ${q(long({ u: B.url, p: pin, c: 'CODE-AGAIN' }))})`); await click('激活并连接');
-  await until('重新登记后用原设备身份连接', () => registeredAgain && !B.hellos.at(-1)?.invite && B.live?.readyState === 1);
+  await until('重新登记后用新设备身份连接', () => registeredAgain && !B.hellos.at(-1)?.invite && B.live?.readyState === 1);
   await online();
-  assert.equal(B.hellos.at(-1).device_id, id);
+  const fresh = B.hellos.at(-1).device_id;
+  assert.notEqual(fresh, id);
+  assert.equal(B.hellos.findLast((h) => h.invite === 'CODE-AGAIN').device_id, fresh);
+  { const c = (await prefs()).connections[0]; assert.notEqual(c.profile, before); assert.equal('prevProfile' in c, false); }
+  // 之后自动重连一直用新身份
+  { const n = B.hellos.length; B.kick(); await until('重连', () => B.hellos.length > n && B.live?.readyState === 1); await online(); }
+  assert.equal(B.hellos.at(-1).device_id, fresh);
   B.refuse = () => null;
   assert.deepEqual(leaks(home1, ['CODE-AGAIN', 'CODE-OLD']), []);
 });

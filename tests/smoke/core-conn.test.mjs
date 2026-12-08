@@ -110,6 +110,22 @@ test('已登记账号本次带登录码被拒：停止重试、清码并提示�
   assert.doesNotMatch(step.why, /unknown device|c2ly1\./);
 });
 
+// 换电脑再换回来：这台的旧身份已被停用，重新激活要用新身份登记（对照官方 b389cc6 app.js:3340、:442）
+test('重新激活用新身份：登记成功就丢掉旧身份，被拒就换回旧身份并说明原因', () => {
+  const trying = rec({ profile: 'p2', prevProfile: '' });
+  const on = onStatus('online', trying, 0, true);
+  assert.ok('prevProfile' in on.patch && on.patch.prevProfile === undefined);
+  assert.equal('profile' in on.patch, false);
+  const no = onStatus(rejected('unknown device — already used on 2026-11-02'), trying, 0, true);
+  assert.deepEqual([no.act, no.open, no.forget], ['stop', 'key', true]);
+  assert.deepEqual(no.patch, { profile: '', prevProfile: undefined });
+  assert.match(no.why, /2026-11-02 已经用过.*已换回这台电脑原来的身份/);
+  // 码属于另一台服务器：带着新身份跟过去，不换回
+  const moved = onStatus(rejected(`unknown device — this invite is for another server: ${long(B)}`), trying, 0, true);
+  assert.equal(moved.act, 'again');
+  assert.equal('profile' in moved.patch, false);
+});
+
 test('带码遇到跨服务器重定向仍按原流程跟过去', () => {
   const detail = `unknown device — this invite is for another server: ${long(B)}`;
   const step = onStatus(rejected(detail), rec(), 0, true);
