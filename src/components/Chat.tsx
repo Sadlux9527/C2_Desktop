@@ -27,6 +27,8 @@ import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
 import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToComposer, type Picked } from "../quote";
 import { captureReading, keepRow, readingPositions, restoreReading, type ReadingRow } from "../chat-scroll";
+import { centerFindHit, type FindHostProps, type FindStep } from "../chat-find";
+import { ChatFind } from "./ChatFind";
 
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
 // 旧 WKWebView 没有 scrollend；停顿后不再把后续滚动算作同一手势。
@@ -445,6 +447,7 @@ const RowWrap = memo(function RowWrap({
   arrive,
   session,
   busy,
+  findStep,
 }: {
   item: Item;
   turnUser?: Extract<Item, { k: "user" }>;
@@ -454,6 +457,7 @@ const RowWrap = memo(function RowWrap({
   arrive: boolean;
   session: string | null;
   busy: boolean;
+  findStep?: FindStep;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const skipEligible = item.k !== "user" && !(item.k === "ai" && item.streaming) && !(item.k === "steps" && !item.closed) && item.k !== "card";
@@ -469,7 +473,7 @@ const RowWrap = memo(function RowWrap({
     switch (item.k) {
       case "user": return <UserMsg item={item} landed={landed} session={session} busy={busy} />;
       case "ai": return <AiMsg item={item} turnUser={turnUser} span={span} session={session} busy={busy} />;
-      case "steps": return <Steps item={item} />;
+      case "steps": return <Steps item={item} find={findStep} />;
       case "card": return <CardView item={item} />;
       case "note": return <NoteRow item={item} session={session} />;
       case "file": return <FileCard item={item} />;
@@ -551,12 +555,12 @@ function useStreamSlide(col: React.RefObject<HTMLDivElement | null>) {
   }, [col]);
 }
 
-export function Chat() {
+export function Chat(props: FindHostProps = {}) {
   const scope = useC2((s) => `${s.prefs.active}::${s.current ?? ""}`);
-  return <ChatView key={scope} scope={scope} />;
+  return <ChatView key={scope} scope={scope} {...props} />;
 }
 
-function ChatView({ scope }: { scope: string }) {
+function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: string }) {
   const { items, hasMore, loading, historyError, loadOlder, reloadHistory, current, running } = useC2(useShallow((s) => ({
     items: s.items,
     hasMore: s.hasMore,
@@ -573,6 +577,7 @@ function ChatView({ scope }: { scope: string }) {
     chatAnchor: s.chatAnchor,
   })));
   const box = useRef<HTMLDivElement>(null);
+  const [findStep, setFindStep] = useState<FindStep>();
   const follow = useRef(true);
   /** DSH chat-anchor：回答首行定位（发新消息后把该轮锚在视口顶部，长提问则贴近回答起点，长回答往下自然展开不被推走） */
   const anchorTurnId = useRef<number | null>(null);
@@ -806,6 +811,29 @@ function ChatView({ scope }: { scope: string }) {
     });
   }, []);
 
+  const jumpToFind = useCallback((row: Element, range?: Range) => {
+    const el = box.current, c = col.current;
+    if (!el || !c) return;
+    stopGlide(el);
+    slide.stop();
+    cancelAnimationFrame(turnAnchorFrame.current);
+    follow.current = userScrolling.current = wantsUp.current = false;
+    pendingReading.current = undefined;
+    anchorTurnId.current = null;
+    centerFindHit(el, row, range);
+    lastTop.current = el.scrollTop;
+    lastReading.current = captureReading(el, c, shown.current);
+    setBelow(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
+  }, [slide]);
+
+  const loadOlderPage = useCallback((automatic = false) => {
+    follow.current = userScrolling.current = wantsUp.current = false;
+    anchorTurnId.current = null;
+    if (box.current && col.current) lastReading.current = captureReading(box.current, col.current, shown.current);
+    return loadOlder(automatic);
+  }, [loadOlder]);
+  const continueFind = useCallback(() => loadOlderPage(true), [loadOlderPage]);
+
   // 代码块的复制和换行按钮、本机链接和图片（markdown.ts 生成的）
   const local = useLocalLinks();
   const finishScroll = () => {
@@ -839,7 +867,11 @@ function ChatView({ scope }: { scope: string }) {
     navigator.clipboard.writeText(code).then(() => { b.textContent = "已复制"; setTimeout(() => { b.textContent = "复制"; }, 1500); });
   };
 
-  return (
+  return (<>
+    {findRequest && closeFind && <ChatFind key={findRequest.seed?.id} request={findRequest} items={items}
+      box={box} leading={Number(hasMore) + Number(loading && !items.length && !!current) + (historyError && current ? 2 : 0)}
+      hasMore={hasMore} loading={loading} loadOlder={loadOlderPage} continueOlder={continueFind}
+      onClose={closeFind} onReveal={setFindStep} onJump={jumpToFind} />}
     <div className={"chat-wrap" + (viewMode === "trace" ? " is-trace" : "")}>
       {local.overlay}
       <SelectionBar host={box} pick={answerPick} onQuote={quoteToComposer} onRemember={rememberPicked} />
@@ -894,14 +926,7 @@ function ChatView({ scope }: { scope: string }) {
         }}>
         <div className="col-clip">
         <div className="col" ref={col}>
-          {hasMore && <button type="button" className="more" disabled={loading} onClick={() => {
-            follow.current = false;
-            anchorTurnId.current = null;
-            userScrolling.current = false;
-            wantsUp.current = false;
-            if (box.current && col.current) lastReading.current = captureReading(box.current, col.current, shown.current);
-            loadOlder();
-          }}>{loading ? "加载中…" : "加载更早的内容"}</button>}
+          {hasMore && <button type="button" className="more" disabled={loading} onClick={() => loadOlderPage()}>{loading ? "加载中…" : "加载更早的内容"}</button>}
           {loading && !items.length && current && <div className="chat-loading" role="status">正在加载对话…</div>}
           {historyError && current && <><div className="chat-loading" role="status">{historyError}</div><button type="button" className="more" onClick={() => reloadHistory()}>重新加载</button></>}
           {items.map((it) => (
@@ -914,6 +939,7 @@ function ChatView({ scope }: { scope: string }) {
               arrive={arrived.has(it.id)}
               session={current}
               busy={running}
+              findStep={findRequest && findStep?.item.id === it.id ? findStep : undefined}
             />
           ))}
           {running && <Working key={current} />}
@@ -938,7 +964,7 @@ function ChatView({ scope }: { scope: string }) {
       )}
       {showTurnNav && <TurnNav scroller={box} onJump={jumpToTurn} />}
     </div>
-  );
+  </>);
 }
 
 /** 照 DSH shared/format.ts formatHostDuration：不到一分钟写秒，再往上带分、带小时。 */

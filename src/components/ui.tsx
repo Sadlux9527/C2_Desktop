@@ -18,6 +18,11 @@ export function subscribePopovers(fn: () => void): () => void {
   return () => { popoverListeners.delete(fn); };
 }
 
+// 捕获阶段的监听跑在前面，这时有焦点的控件还来不及 preventDefault，所以另认一个标记
+export function ownsEscape(e: globalThis.KeyboardEvent): boolean {
+  return e.defaultPrevented || (e.target instanceof Element && !!e.target.closest("[data-owns-escape]"));
+}
+
 export type Side = "above" | "above-left" | "below-left" | "below-right" | "right";
 const MARGIN = 8;
 
@@ -81,7 +86,7 @@ export function Popover({ open, onClose, anchor, fit, at, side = "above-left", g
       close.current();
     };
     const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || ownsEscape(e)) return;
       e.stopPropagation(); close.current();
       if (!isHover || card.current?.contains(document.activeElement)) anchor?.current?.focus();
     };

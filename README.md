@@ -68,6 +68,7 @@ Urd Desktop 内置了 [C2 Cloud 的开源核心](https://github.com/c2lycloud/c2
 | 操作 | macOS | Windows |
 | --- | --- | --- |
 | 全局搜索 | `⌘ K` | `Ctrl + K` |
+| 在当前窗格的对话里查找 | `⌘ F` | `Ctrl + F` |
 | 新对话 | `⌘ N` | `Ctrl + N` |
 | 开关右侧面板 | `⌘ J` | `Ctrl + J` |
 | 开关分屏 | `⌘ \` | `Ctrl + \` |

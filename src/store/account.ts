@@ -9,7 +9,7 @@ import { resetAccountServices } from "./service-events";
 
 type AccountUi = Pick<C2State,
   "sessions" | "awaitingSessions" | "unreadSessions" | "draftInsert" | "loading" | "planBy"
-  | "hits" | "searching" | "convMove" | "downloads" | "cloudUndone" | "cloudBangs"
+  | "hits" | "hitsFor" | "searching" | "convMove" | "downloads" | "cloudUndone" | "cloudBangs"
   | "consents" | "consentReplies" | "rememberedConsentCommands" | "autoAllowedConsent"
   | "usage" | "member" | "accountInfo" | "cloudState" | "handoff"
   | "ccValues" | "ccSaving" | "instructions" | "instSaving" | "instNotice">;
@@ -18,7 +18,7 @@ export function accountUiDefaults(cached?: Partial<Pick<AccountUi, "sessions" | 
   return {
     sessions: [...(cached?.sessions ?? [])], awaitingSessions: {}, unreadSessions: { ...cached?.unreadSessions },
     draftInsert: null, loading: false, planBy: {},
-    hits: {}, searching: false, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
+    hits: {}, hitsFor: "", searching: false, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
     consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
     usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
     ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",

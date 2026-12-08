@@ -1,7 +1,7 @@
 // 顺序 10：右侧分屏对话窗格（独立时间线、独立实时流、会话切换弹层、互换左右、紧凑单行发送框）。
 import { ChevronDownIcon, CloseIcon, EnterIcon, FolderIcon, SwapIcon } from "./icons";
 import { WaitDots } from "./WaitDots";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { baseName, keys } from "../paths";
 import { useC2 } from "../store";
@@ -23,8 +23,10 @@ import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToSplit } from "../quote";
 import { keepRow, pinRow } from "../chat-scroll";
 import { useEscStop } from "../esc-stop";
+import { centerFindHit, type FindHostProps, type FindStep } from "../chat-find";
+import { ChatFind } from "./ChatFind";
 
-export function SplitPane() {
+export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
   const s = useC2(useShallow((st) => ({
     id: st.splitSession,
     items: st.splitItems,
@@ -48,15 +50,24 @@ export function SplitPane() {
   const [sending, setSending] = useState(false);
   const pickBtn = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const [findStep, setFindStep] = useState<FindStep>();
   const ta = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const prev = useRef<{ first?: number; height: number }>({ height: 0 });
   /** 视口顶上那一行和它离顶边的距离。没在跟底部时，上面多出、少了或变高了东西，都把这一行放回原处 */
   const anchor = useRef<ReturnType<typeof pinRow>>(undefined);
-  const pin = () => {
+  const pin = useCallback(() => {
     const el = box.current, col = el?.firstElementChild;
     anchor.current = el && col instanceof HTMLElement ? pinRow(el, col) : undefined;
-  };
+  }, []);
+  const jumpToFind = useCallback((row: Element, range?: Range) => {
+    const el = box.current;
+    if (!el) return;
+    follow.current = false;
+    centerFindHit(el, row, range);
+    pin();
+  }, [pin]);
+  const loadOlderPage = useCallback(() => { follow.current = false; pin(); loadOlderSplit(); }, [pin, loadOlderSplit]);
 
   const session = s.sessions.find((c) => c.id === s.id);
   const running = !!session?.running;
@@ -169,11 +180,16 @@ export function SplitPane() {
         </button>
       </header>
 
+      {findRequest && closeFind && <ChatFind request={findRequest} items={s.items}
+        box={box} leading={Number(s.hasMore) + Number(s.loading && !s.items.length) + (s.historyError ? 2 : 0)}
+        hasMore={s.hasMore} loading={s.loading} loadOlder={loadOlderPage}
+        onClose={closeFind} onReveal={setFindStep} onJump={jumpToFind} />}
       {local.overlay}
       <SelectionBar host={box} pick={answerPick} onQuote={quoteToSplit} />
       <div
         className={"split-chat" + (viewMode === "trace" ? " is-trace" : "")}
         ref={box}
+        tabIndex={0}
         onClick={onCodeClick}
         onContextMenu={local.onContextMenu}
         onKeyDown={local.onKeyDown}
@@ -186,7 +202,7 @@ export function SplitPane() {
       >
         <div className="col split-col">
           {s.hasMore && (
-            <button type="button" className="more" disabled={s.loading} onClick={() => { follow.current = false; pin(); loadOlderSplit(); }}>
+            <button type="button" className="more" disabled={s.loading} onClick={loadOlderPage}>
               {s.loading ? "加载中…" : "加载更早的内容"}
             </button>
           )}
@@ -204,7 +220,7 @@ export function SplitPane() {
               );
             }
             if (it.k === "ai") return <div key={it.id} className={"m ai" + (it.streaming ? " streaming" : "")}><div className="prose" dangerouslySetInnerHTML={{ __html: md(it.text, it.streaming) }} /></div>;
-            if (it.k === "steps") return <Steps key={it.id} item={it} />;
+            if (it.k === "steps") return <Steps key={it.id} item={it} find={findRequest && findStep?.item.id === it.id ? findStep : undefined} />;
             if (it.k === "card") return <CardView key={it.id} item={it} />;
             if (it.k === "file") return <FileCard key={it.id} item={it} />;
             if (it.k === "resume") return <ResumeNote key={it.id} item={it} />;

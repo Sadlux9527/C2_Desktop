@@ -37,7 +37,7 @@ export const FileCard = memo(function FileCard({ item }: { item: Extract<Item, {
       <span className="att-badge" aria-hidden="true">{badge(item.name)}</span>
       <span className="cloud-file-col">
         <span className="cloud-file-name" title={item.path}>{item.name}</span>
-        <span className={"cloud-file-meta" + (err ? " bad" : "")}>{err ? "下载失败：" + err : [item.size ? sz(item.size) : "", item.note].filter(Boolean).join(" · ")}</span>
+        <span className={"cloud-file-meta" + (err ? " bad" : "")}>{err ? "下载失败：" + err : <>{item.size ? sz(item.size) : ""}{item.size && item.note ? " · " : ""}<span className="cloud-file-note">{item.note}</span></>}</span>
       </span>
       <DownloadButton path={item.path} />
     </div>
@@ -59,10 +59,10 @@ export function UploadTags({ list }: { list: string[] }) {
 }
 
 const DIFF_MAX = 400;
-export const DiffView = memo(function DiffView({ before, after }: { before: string; after: string }) {
+export const DiffView = memo(function DiffView({ before, after, revealLine }: { before: string; after: string; revealLine?: number }) {
   const [all, setAll] = useState(false);
   const lines = stepDiff(before, after);
-  const shown = all ? lines : lines.slice(0, DIFF_MAX);
+  const shown = all ? lines : lines.slice(0, revealLine === undefined ? DIFF_MAX : Math.max(DIFF_MAX, revealLine + 1));
   return (
     <div className="cloud-diff" tabIndex={0}>
       {shown.map((l, i) => (

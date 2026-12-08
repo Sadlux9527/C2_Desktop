@@ -23,6 +23,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
   {
     title: "对话与输入",
     items: [
+      ["⌘ F", "在当前窗格的对话里查找"],
       ["⌃ O", "切换「对话 / 轨迹」显示模式"],
       ["Enter", "发送消息（中文输入法选词不误发）"],
       ["⇧ Enter", "输入换行"],

@@ -56,6 +56,13 @@ const shots: Record<string, () => unknown> = {
   home: () => {},
   search: () => st().openSearch("all"),
   chat: talking,
+  "chat-find": async () => {
+    await talking();
+    await page.getByRole("combobox").click();
+    await userEvent.keyboard("{Meta>}f{/Meta}");
+    await page.getByRole("searchbox", { name: "在对话里查找" }).fill("首屏");
+    await expect.poll(() => CSS.highlights?.has("chat-find-current")).toBe(true);
+  },
   "quota-high": () => usage(91, 64),
   rail: () => page.getByRole("button", { name: "收起侧栏" }).first().click(),
   "set-acct-more": async () => { settings("account")(); await page.getByRole("button", { name: "「乙」的更多操作" }).click(); },

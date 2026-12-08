@@ -302,6 +302,30 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .more { align-self: center; padding: 6px 14px; border-radius: 8px; color: var(--ink-3); font-size: 13px; }
 .more:hover { background: var(--surface-2); color: var(--ink); }
 
+.chat-find { flex: none; min-width: 0; display: grid; gap: 5px; padding: 6px 9px; background: var(--canvas); border-bottom: var(--hairline) solid var(--divider); color: var(--ink-2); font-size: 12px; }
+.chat-find-controls, .chat-find-older { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 3px 5px; }
+.chat-find-field { flex: 1 1 110px; min-width: min(100%, 94px); max-width: 300px; display: flex; align-items: center; gap: 6px; padding: 0 7px; height: 29px; border-radius: var(--r-row); border: 1px solid var(--border-2); background: var(--card); }
+.chat-find-field:focus-within { border-color: var(--accent-ink); }
+.chat-find-field svg { flex: none; color: var(--ink-3); }
+.chat-find-field input { width: 100%; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; }
+.chat-find-count { flex: none; min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-find .ghost.icon { width: 26px; height: 26px; flex: none; }
+.chat-find-steps { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.chat-find-steps input { margin: 0; accent-color: var(--accent); }
+.chat-find-older { color: var(--ink-3); gap: 4px 8px; }
+/* 固定的浅底深字，哪套配色下命中的字都看得清 */
+::highlight(chat-find-current) { background-color: #ffd875; color: #281b06; }
+[data-chat-find-row] .steps-door { transition: none; }
+[data-chat-find-row] .bubble.folded { max-height: none; -webkit-mask-image: none; }
+[data-chat-find-flash] { animation: chat-find-flash 1s ease-out; }
+@keyframes chat-find-flash {
+  from, 35% { background-color: var(--accent-soft); outline: 2px solid var(--accent-ink); }
+  to { outline: 2px solid transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-find-flash] { animation: none; outline: 2px solid var(--accent-ink); }
+}
+
 /* 只有对话进行中新到的行才播 enter（Chat.tsx useArrivals）；打开旧对话、往前翻页整页直接出现 */
 .m { position: relative; }
 .m.arrive { animation: enter var(--dur-reveal) var(--ease); }
@@ -356,7 +380,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .msg-ed-btn.save { border-color: transparent; background: var(--primary-bg); color: var(--on-primary); }
 .msg-ed-btn.save:hover:not(:disabled) { background: var(--primary-bg-hover); color: var(--on-primary); }
 .row-skip[data-laid-out="1"] { content-visibility: auto; contain-intrinsic-size: auto var(--row-h, 240px); }
-.chat[data-restoring] .row-skip { content-visibility: visible; }
+.chat[data-restoring] .row-skip, .row-skip[data-chat-find-row] { content-visibility: visible; }
 
 .prose { font-family: var(--font-prose); font-size: 16px; line-height: 1.7; word-break: break-word; }
 .md-plain { white-space: pre-wrap; overflow-wrap: anywhere; }

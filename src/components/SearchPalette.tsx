@@ -42,12 +42,13 @@ const TABS: { value: SearchTab; label: string }[] = [
   { value: "actions", label: "快捷操作" },
 ];
 
-export function SearchPalette() {
+export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: string) => void } = {}) {
   const s = useC2(useShallow((st) => ({
     open: st.searchOpen,
     tab: st.searchTab,
     sessions: st.sessions,
     hits: st.hits,
+    hitsFor: st.hitsFor,
     searching: st.searching,
     folders: st.prefs.folders,
     snippets: st.prefs.snippets,
@@ -105,7 +106,7 @@ export function SearchPalette() {
             meta: c.folder ? baseName(c.folder) : undefined,
             hint: c.running ? "运行中" : c.archived ? "已归档" : relTime(c.updated_at),
             excerpt: hit || undefined,
-            run: () => { closeSearch(); open(c.id); },
+            run: () => { closeSearch(); open(c.id); if (hit && s.hitsFor === kw) onFullTextHit?.(q.trim()); },
           });
         }
       }
@@ -179,7 +180,7 @@ export function SearchPalette() {
     }
 
     return out.slice(0, 60);
-  }, [q, s.tab, s.sessions, s.hits, s.folders, s.where, s.snippets, s.current, viewMode, cmds, closeSearch, open, newChat, setPick, insertDraft, openSettings, togglePanel, toggleViewMode, setShortcutsOpen, exportChat, createWorktree]);
+  }, [q, s.tab, s.sessions, s.hits, s.hitsFor, s.folders, s.where, s.snippets, s.current, viewMode, cmds, closeSearch, open, onFullTextHit, newChat, setPick, insertDraft, openSettings, togglePanel, toggleViewMode, setShortcutsOpen, exportChat, createWorktree]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${idx}"]`);

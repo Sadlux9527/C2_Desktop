@@ -7,7 +7,8 @@ import { toolKind, toolLine } from "../timeline";
 import { useC2 } from "../store";
 import { useUiPrefs, type ThinkMode } from "../ui-prefs";
 import { md } from "../markdown";
-import { cloudDownloadable, cloudKind, splitTitle, stepOutput, stepUnder, type CloudStep } from "../cloud/steps";
+import { cloudDownloadable, cloudKind, splitTitle, stepDiff, stepOutput, stepUnder, type CloudStep } from "../cloud/steps";
+import { markdownFindText, type FindPart, type FindStep } from "../chat-find";
 import { DiffView, DownloadButton } from "./Cloud";
 
 export type { ThinkMode };
@@ -83,13 +84,17 @@ function mergeFileSteps(steps: Step[]): MergedEntry[] {
   return out.map((e) => (e.kind === "files" && e.ops.length === 1 ? { kind: "single", step: e.ops[0], key: e.key } : e));
 }
 
-export const Steps = memo(function Steps({ item }: { item: Extract<Item, { k: "steps" }> }) {
+type FindOpen = { value: boolean; find?: FindStep };
+const isFindOpen = (open: FindOpen | null, find?: FindStep) => !!find && open?.find !== find;
+
+export const Steps = memo(function Steps({ item, find }: { item: Extract<Item, { k: "steps" }>; find?: FindStep }) {
   const viewMode = useUiPrefs((s) => s.viewMode);
   const thinkMode = useUiPrefs((s) => s.thinkMode);
   const trace = viewMode === "trace";
-  const [open, setOpen] = useState<boolean | null>(null);
+  const [open, setOpen] = useState<FindOpen | null>(null);
   const n = item.steps.filter((s) => s.k !== "think").length;
-  const isOpen = trace ? (open ?? true) : (open ?? !item.closed);
+  const isOpen = isFindOpen(open, find) || (open?.value ?? (trace || !item.closed));
+  const found = find?.step === undefined ? undefined : item.steps[find.step];
   const live = item.steps.find((s) => ("live" in s && s.live) || ((s.k === "agent" || s.k === "cc") && s.running));
   const summary = item.closed
     ? [item.ms ? `用时 ${secs(item.ms)}` : "", digest(item.steps)].filter(Boolean).join(" · ")
@@ -100,7 +105,7 @@ export const Steps = memo(function Steps({ item }: { item: Extract<Item, { k: "s
 
   return (
     <div className={"steps" + (item.closed ? " closed" : " running") + (isOpen ? " open" : "") + (trace ? " is-trace" : "")}>
-      <button type="button" className="steps-head" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+      <button type="button" className="steps-head" aria-expanded={isOpen} onClick={() => setOpen({ value: !isOpen, find })}>
         <ChevronRightIcon size={12} className="chev" />
         <Sweep className="steps-sum" text={summary} on={!item.closed} />
         {failed > 0 && <span className="steps-err">· {failed} 步失败</span>}
@@ -109,11 +114,11 @@ export const Steps = memo(function Steps({ item }: { item: Extract<Item, { k: "s
         <div className="steps-door-inner">
           {isOpen && (
             <div className="steps-list">
-              {merged.map((entry) =>
-                entry.kind === "files"
-                  ? <MergedFileRow key={entry.key} entry={entry} />
-                  : <StepRow key={entry.key} s={entry.step} thinkMode={thinkMode} forceOpen={trace} />,
-              )}
+              {merged.map((entry) => {
+                if (entry.kind === "single") return <StepRow key={entry.key} s={entry.step} thinkMode={thinkMode} forceOpen={trace} find={found === entry.step ? find : undefined} />;
+                const target = found?.k === "tool" && entry.ops.includes(found) ? found : undefined;
+                return <MergedFileRow key={entry.key} entry={entry} found={target} find={target ? find : undefined} />;
+              })}
             </div>
           )}
         </div>
@@ -160,9 +165,53 @@ function lineOf(s: Step) {
 }
 const firstLine = (t: string) => (t.split("\n").map((l) => l.replace(/[*`#>]/g, "").trim()).find(Boolean) || "").slice(0, 120);
 const errorLine = (s: FileToolStep) => s.err ? s.result.split("\n").find((l) => l.trim())?.trim() : undefined;
+const fileVerb = (s: Step) => s.k === "tool" && s.name === "fs_read" ? "读取 " : s.k === "tool" && s.name === "fs_edit" ? "修改 " : "写入 ";
 
-const MergedFileRow = memo(function MergedFileRow({ entry }: { entry: Extract<MergedEntry, { kind: "files" }> }) {
-  const [open, setOpen] = useState(false);
+function* stepParts(s: Step): Generator<FindPart> {
+  if (s.k === "cc") {
+    yield { text: s.title, selector: ".line" };
+    const out = stepOutput(s);
+    if (s.command) yield { text: "$ " + s.command, selector: ".args" };
+    if (s.new !== undefined) {
+      for (const [index, line] of stepDiff(s.old ?? "", s.new).entries()) yield { text: line.s, selector: ".cloud-diff .tx", index };
+    }
+    if (s.input) yield { text: s.input, selector: ".args", index: s.command ? 1 : 0 };
+    const under = stepUnder(s);
+    if (out) yield { text: out, selector: ".result" };
+    else if (under) yield { text: under, selector: ".cc-under" };
+    return;
+  }
+  // 思考收起时的标题就是全文第一行，不重复算
+  if (s.k !== "think") {
+    const path = filePathOf(s);
+    yield { text: path ? fileVerb(s) + path : lineOf(s), selector: ".line" };
+  }
+  if (s.k === "think") yield { text: s.text, selector: ".think-body" };
+  if (s.k === "tool") {
+    yield { text: s.raw, selector: ".args" };
+    yield { text: s.result, selector: ".result" };
+  }
+  if (s.k === "agent") {
+    yield { text: s.prompt, selector: ".args" };
+    for (const [index, log] of s.log.entries()) yield { text: markdownFindText(log.text), selector: ".prose", index };
+  }
+}
+
+// 按步骤记着：一组步骤还在跑的时候每来一段字整组都是新的，没变的步骤不重算
+const partsOf = new WeakMap<Step, FindPart[]>();
+export function* stepFindSources(item: Extract<Item, { k: "steps" }>): Generator<[FindPart, number]> {
+  for (const [i, step] of item.steps.entries()) {
+    let parts = partsOf.get(step);
+    if (!parts) partsOf.set(step, parts = [...stepParts(step)]);
+    for (const part of parts) yield [part, i];
+  }
+}
+
+const MergedFileRow = memo(function MergedFileRow({ entry, found, find }: {
+  entry: Extract<MergedEntry, { kind: "files" }>; found?: Step; find?: FindStep;
+}) {
+  const [opened, setOpen] = useState<FindOpen | null>(null);
+  const open = isFindOpen(opened, find) || !!opened?.value;
   const verb = entry.edits || entry.writes
     ? (entry.reads ? "读写" : entry.edits ? "修改" : "写入")
     : "读取";
@@ -176,7 +225,7 @@ const MergedFileRow = memo(function MergedFileRow({ entry }: { entry: Extract<Me
 
   return (
     <div className={`step k-${kind} merged-file` + (entry.live ? " live" : "") + (entry.err ? " err" : "") + (open ? " open" : "")}>
-      <button type="button" className="step-head" onClick={() => setOpen(!open)}>
+      <button type="button" className="step-head" onClick={() => setOpen({ value: !open, find })}>
         <span className="ic"><KindIcon kind={kind} /></span>
         <span className="line">
           {verb}{" "}
@@ -193,7 +242,7 @@ const MergedFileRow = memo(function MergedFileRow({ entry }: { entry: Extract<Me
       {error && <div className="cc-under tool-error-line">{error}</div>}
       {open && (
         <div className="merged-sub">
-          {entry.ops.map((op, i) => <StepRow key={i} s={op} thinkMode="collapsed" />)}
+          {entry.ops.map((op, i) => <StepRow key={i} s={op} thinkMode="collapsed" find={op === found ? find : undefined} />)}
         </div>
       )}
     </div>
@@ -217,18 +266,18 @@ function ThinkWindow({ text, onOpen }: { text: string; onOpen: () => void }) {
 
 /** 云端容器里的一步：标题照 Claude Code（名字 + 参数），下面一两行摘要；点开看命令、改动和输出。
  *  路径是容器里的，不能进本机的文件面板，改过的文件能下载。 */
-const CloudRow = memo(function CloudRow({ s, forceOpen }: { s: CloudStep; forceOpen: boolean }) {
-  const [open, setOpen] = useState<boolean | null>(null);
-  const isOpen = open ?? forceOpen;
+const CloudRow = memo(function CloudRow({ s, forceOpen, find }: { s: CloudStep; forceOpen: boolean; find?: FindStep }) {
+  const [open, setOpen] = useState<FindOpen | null>(null);
+  const isOpen = isFindOpen(open, find) || (open?.value ?? forceOpen);
   const [name, args] = splitTitle(s.title);
   const under = stepUnder(s);
   const out = stepOutput(s);
   const kind = cloudKind(s.name);
   const hasBody = !!s.command || s.new !== undefined || !!s.input || !!out;
   return (
-    <div className={`step cc k-${kind}` + (s.running ? " live" : "") + (s.err ? " err" : "") + (isOpen && hasBody ? " open" : "")}>
+    <div className={`step cc k-${kind}` + (s.running ? " live" : "") + (s.err ? " err" : "") + (isOpen && hasBody ? " open" : "")} data-chat-find-step={find ? "" : undefined}>
       <div className="cc-row">
-        <button type="button" className="step-head" aria-expanded={hasBody ? isOpen : undefined} onClick={() => hasBody && setOpen(!isOpen)}>
+        <button type="button" className="step-head" aria-expanded={hasBody ? isOpen : undefined} onClick={() => hasBody && setOpen({ value: !isOpen, find })}>
           <span className="ic"><KindIcon kind={kind} /></span>
           <span className="line" title={s.title}><b className="cc-name">{name}</b>{args}</span>
           {(s.added || s.removed) && (
@@ -241,7 +290,7 @@ const CloudRow = memo(function CloudRow({ s, forceOpen }: { s: CloudStep; forceO
       {isOpen && hasBody && (
         <div className="tool-body">
           {s.command && <pre className="args">$ {s.command}</pre>}
-          {s.new !== undefined && <DiffView before={s.old ?? ""} after={s.new} />}
+          {s.new !== undefined && <DiffView before={s.old ?? ""} after={s.new} revealLine={find?.part.selector === ".cloud-diff .tx" ? find.part.index : undefined} />}
           {s.input && <pre className="args">{s.input}</pre>}
           {out && <pre className={"result" + (s.err ? " err" : "")}>{out}</pre>}
         </div>
@@ -250,15 +299,15 @@ const CloudRow = memo(function CloudRow({ s, forceOpen }: { s: CloudStep; forceO
   );
 });
 
-const StepRow = memo(function StepRow({ s, thinkMode, forceOpen = false }: { s: Step; thinkMode: ThinkMode; forceOpen?: boolean }) {
-  return s.k === "cc" ? <CloudRow s={s} forceOpen={forceOpen} /> : <DeskRow s={s} thinkMode={thinkMode} forceOpen={forceOpen} />;
+const StepRow = memo(function StepRow({ s, thinkMode, forceOpen = false, find }: { s: Step; thinkMode: ThinkMode; forceOpen?: boolean; find?: FindStep }) {
+  return s.k === "cc" ? <CloudRow s={s} forceOpen={forceOpen} find={find} /> : <DeskRow s={s} thinkMode={thinkMode} forceOpen={forceOpen} find={find} />;
 });
 
 /** 太长的先显示开头，免得一展开就卡 */
 const RESULT_MAX = 20_000;
-function ToolResult({ text, err }: { text: string; err?: boolean }) {
+function ToolResult({ text, err, reveal }: { text: string; err?: boolean; reveal?: boolean }) {
   const [all, setAll] = useState(false);
-  const cut = !all && text.length > RESULT_MAX;
+  const cut = !all && !reveal && text.length > RESULT_MAX;
   return (
     <>
       <pre className={"result" + (err ? " err" : "")}>{cut ? text.slice(0, RESULT_MAX) : text}</pre>
@@ -267,9 +316,9 @@ function ToolResult({ text, err }: { text: string; err?: boolean }) {
   );
 }
 
-const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<Step, CloudStep>; thinkMode: ThinkMode; forceOpen: boolean }) {
-  const [open, setOpen] = useState<boolean | null>(null);
-  const isOpen = open ?? forceOpen;
+const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen, find }: { s: Exclude<Step, CloudStep>; thinkMode: ThinkMode; forceOpen: boolean; find?: FindStep }) {
+  const [open, setOpen] = useState<FindOpen | null>(null);
+  const isOpen = isFindOpen(open, find) || (open?.value ?? forceOpen);
   const kind = s.k === "tool" ? toolKind(s.name) : s.k === "think" ? "think" : s.k === "agent" ? "agent" : "web";
   const live = ("live" in s && s.live) || (s.k === "agent" && s.running);
   const err = (s.k === "tool" && s.err) || (s.k === "agent" && s.err);
@@ -282,13 +331,13 @@ const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<
   const showProgThink = s.k === "think" && !isOpen && thinkMode === "progressive" && live && !!s.text;
 
   return (
-    <div className={`step k-${kind}` + (live ? " live" : "") + (err ? " err" : "") + (isOpen ? " open" : "")}>
-      <button type="button" className="step-head" onClick={() => hasBody && setOpen(!isOpen)}>
+    <div className={`step k-${kind}` + (live ? " live" : "") + (err ? " err" : "") + (isOpen ? " open" : "")} data-chat-find-step={find ? "" : undefined}>
+      <button type="button" className="step-head" onClick={() => hasBody && setOpen({ value: !isOpen, find })}>
         <span className="ic"><KindIcon kind={kind} /></span>
         <span className="line">
           {fp ? (
             <>
-              {s.k === "tool" && s.name === "fs_read" ? "读取 " : s.k === "tool" && s.name === "fs_edit" ? "修改 " : "写入 "}
+              {fileVerb(s)}
               <span
                 className="file-link"
                 title="在右侧文件面板查看"
@@ -302,13 +351,13 @@ const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<
       </button>
       {error && <div className="cc-under tool-error-line">{error}</div>}
       {showProgThink && (
-        <ThinkWindow text={s.text} onOpen={() => setOpen(true)} />
+        <ThinkWindow text={s.text} onOpen={() => setOpen({ value: true, find })} />
       )}
       {showFullThink && <pre className="think-body">{s.text}</pre>}
       {isOpen && s.k === "tool" && (
         <div className="tool-body">
           <pre className="args">{s.raw}</pre>
-          {s.result && <ToolResult text={s.result} err={s.err} />}
+          {s.result && <ToolResult text={s.result} err={s.err} reveal={find?.part.selector === ".result"} />}
         </div>
       )}
       {s.k === "tool" && s.image && <img className="tool-img" src={s.image} alt="" />}

@@ -42,7 +42,7 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
     if (q !== get().filter) return;
     if (found.q !== q) found = { q, server: {}, local: {} };
     found[part] = map;
-    set({ hits: { ...found.local, ...found.server } });
+    set({ hits: { ...found.local, ...found.server }, hitsFor: q });
     // 还没发出去就到的，是上一次搜同一个词的回包，这一次的照样要发、要等
     if (pending.q === q && !pending.wait) settle(part);
   };

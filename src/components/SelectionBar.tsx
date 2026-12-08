@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { createPortal } from "react-dom";
 import type { Picked } from "../quote";
 import { BookmarkIcon, CopyIcon, QuoteIcon } from "./icons";
+import { ownsEscape } from "./ui";
 
 interface At { top: number; bottom: number; cx: number; picked: Picked; key: string }
 
@@ -67,7 +68,7 @@ export function SelectionBar({ host, pick, onQuote, onRemember }: {
     // 双击、三击选中的字在 pointerup 之后才定下来
     const onUp = (e: PointerEvent) => { down.current = false; if (!inBar(e.target)) setTimeout(soon, 0); };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !atRef.current || e.isComposing) return;
+      if (e.key !== "Escape" || !atRef.current || e.isComposing || ownsEscape(e)) return;
       e.preventDefault(); e.stopPropagation();
       hide();
     };

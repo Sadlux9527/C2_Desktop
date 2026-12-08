@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { usePresence } from "./motion";
 import { useShallow } from "zustand/react/shallow";
 import { isEmbedded, isShell, transport } from "./bridge";
@@ -18,6 +18,7 @@ import { CoreDialogs } from "./components/CoreDialogs";
 import { ownsCore } from "./core/conn";
 import { watchMainExit } from "./exit-guard";
 import { DialogHost, hasOpenPopovers, subscribePopovers } from "./components/ui";
+import type { FindRequest } from "./chat-find";
 
 // 重型面板、设置页、分屏、搜索与弹窗按需拆包：首屏不解析未打开的功能代码
 const SplitPane = lazy(() => import("./components/SplitPane").then((m) => ({ default: m.SplitPane })));
@@ -32,11 +33,18 @@ const ProjectPage = lazy(() => import("./components/ProjectPage").then((m) => ({
 const DecisionDialog = lazy(() => import("./components/ProjectPage").then((m) => ({ default: m.DecisionDialog })));
 
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
+type Pane = "primary" | "secondary";
+type PaneFind = { pane: Pane; account: string; session: string; request: FindRequest };
+const paneOf = (target: EventTarget | null): Pane | undefined =>
+  target instanceof Element
+    ? target.closest(".secondary-pane") ? "secondary" : target.closest(".primary-pane") ? "primary" : undefined
+    : undefined;
 
 export default function App() {
   useEffect(() => isShell ? watchMainExit() : undefined, []);
   const s = useC2(useShallow((s) => ({
     current: s.current,
+    account: s.prefs.active,
     error: s.error,
     splitSession: s.splitSession,
     splitRatio: s.splitRatio,
@@ -112,6 +120,28 @@ export default function App() {
   }, [peeking]);
   const sidePresence = usePresence(!hidden, "--side-exit", 180);
   const stageRef = useRef<HTMLDivElement>(null);
+  const focusedPane = useRef<Pane>("primary");
+  const [find, setFind] = useState<PaneFind | null>(null);
+  const findFocus = useRef(0);
+  const closeFind = useCallback(() => setFind(null), []);
+  const openFind = useCallback((pane: Pane, query?: string) => {
+    const st = useC2.getState();
+    const session = pane === "secondary" ? st.splitSession : st.current;
+    if (!session) return false;
+    const account = st.prefs.active, focus = ++findFocus.current;
+    setFind((prev) => ({
+      pane, account, session,
+      request: { focus, seed: query !== undefined ? { id: focus, query }
+        : prev?.pane === pane && prev.session === session && prev.account === account ? prev.request.seed : undefined },
+    }));
+    return true;
+  }, []);
+  const findFullTextHit = useCallback((query: string) => openFind("primary", query), [openFind]);
+  if (find && (find.account !== s.account || find.session !== (find.pane === "primary" ? s.current : s.splitSession))) setFind(null);
+  const rememberPane = (e: React.FocusEvent | React.PointerEvent) => {
+    const pane = paneOf(e.target);
+    if (pane) focusedPane.current = pane;
+  };
   const resize = (w: number) => { setSide(w); localStorage.setItem("c2-refresh-side", String(w)); };
 
   // 支持浏览器新开窗口 URL 参数 ?session=<id> 直接打开对应对话
@@ -120,7 +150,7 @@ export default function App() {
     if (sid) useC2.getState().open(sid);
   }, []);
 
-  // 全局快捷键：Cmd+K 搜索、Cmd+N 新对话、Cmd+J 右侧面板、Cmd+, 设置、Cmd+/ 快捷键表、Ctrl+O 对话/轨迹、Ctrl+Tab 切会话
+  // 全局快捷键：Cmd+F 对话查找、Cmd+K 搜索、Cmd+N 新对话、Cmd+J 右侧面板、Cmd+, 设置、Cmd+/ 快捷键表、Ctrl+O 对话/轨迹、Ctrl+Tab 切对话
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.isComposing || ev.keyCode === 229) return;
@@ -149,7 +179,14 @@ export default function App() {
       }
 
       if (!meta || ev.shiftKey || ev.altKey) return;
-      if (k === "k") {
+      if (k === "f") {
+        const target = ev.target;
+        // 弹窗开着时焦点不一定在弹窗里，看页面上有没有，不看焦点在哪
+        if (ev.defaultPrevented || inTerminal(target) || (target instanceof Element && target.closest(".p-edit-area")) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+        const st = useC2.getState();
+        const side = paneOf(target) ?? focusedPane.current;
+        if (openFind(st.splitSession && (side === "secondary" || !st.current) ? "secondary" : "primary")) ev.preventDefault();
+      } else if (k === "k") {
         ev.preventDefault();
         const st = useC2.getState();
         if (st.searchOpen) st.closeSearch(); else st.openSearch("all");
@@ -179,7 +216,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openFind]);
 
   // 内嵌在 C2.app 里时，外部链接通过 C2 原生 open_url 在系统浏览器打开
   useEffect(() => {
@@ -231,11 +268,11 @@ export default function App() {
         <AppUpdateBar />
         {s.btwReturn && <Suspense fallback={null}><BtwReturnBar /></Suspense>}
         {s.error && <div className="connbar err" onClick={() => useC2.setState({ error: "" })}>{s.error}（点击关闭）</div>}
-        <div className={"split-stage" + (s.splitSession ? " is-split" : "")} ref={stageRef}>
+        <div className={"split-stage" + (s.splitSession ? " is-split" : "")} ref={stageRef} onFocusCapture={rememberPane} onPointerDownCapture={rememberPane}>
           <div className="primary-pane" style={s.splitSession ? { flex: s.splitRatio } : undefined}>
             {s.current ? (
               <>
-                <Chat />
+                <Chat findRequest={find?.pane === "primary" ? find.request : undefined} closeFind={closeFind} />
                 <div className="dock"><Consents /><Composer /></div>
               </>
             ) : (
@@ -262,7 +299,7 @@ export default function App() {
                 }}
               />
               <div className="secondary-pane" style={{ flex: 1 - s.splitRatio }}>
-                <Suspense fallback={null}><SplitPane /></Suspense>
+                <Suspense fallback={null}><SplitPane findRequest={find?.pane === "secondary" ? find.request : undefined} closeFind={closeFind} /></Suspense>
               </div>
             </>
           )}
@@ -270,7 +307,7 @@ export default function App() {
       </main>
       {panelLoaded && <Suspense fallback={null}><RightPanel /></Suspense>}
       {s.settingsOpen && <Suspense fallback={null}><SettingsModal /></Suspense>}
-      {s.searchOpen && <Suspense fallback={null}><SearchPalette /></Suspense>}
+      {s.searchOpen && <Suspense fallback={null}><SearchPalette onFullTextHit={findFullTextHit} /></Suspense>}
       {s.shortcutsOpen && <Suspense fallback={null}><ShortcutsModal /></Suspense>}
       {s.btwOpen && <Suspense fallback={null}><BtwModal /></Suspense>}
       {s.crossOpen && <Suspense fallback={null}><CrossSessionModal /></Suspense>}

@@ -79,7 +79,7 @@ export interface C2State {
   prefs: Prefs; model: string; effort: string; folder: string; planBy: Record<string, boolean>;
   /** 下一个新对话在哪跑。每次都从本机开始，选云端只管那一个，不存盘（官方 0.1.49 起） */
   newPlace: "cloud" | "computer";
-  filter: string; hits: Record<string, string>; searching: boolean;
+  filter: string; hits: Record<string, string>; /** hits 是搜哪个词得到的；打字时上一个词的结果先留着 */ hitsFor: string; searching: boolean;
   flash: MascotMood | null; lastActivity: number; lastKind: string;
   error: string;
   switchJob: SwitchJob | null;
