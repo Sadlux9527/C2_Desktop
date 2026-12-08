@@ -248,20 +248,8 @@ function HomeUsagePanel() {
     return () => clearTimeout(t);
   }, [loading]);
 
-  if (corePrompt.halted) {
-    return (
-      <section className="home-panel home-panel-offline" aria-label="账号连接提示">
-        <p className="home-offline-text">{corePrompt.text}</p>
-        <div className="home-offline-acts">
-          {corePrompt.actions.map((a) => (
-            <button key={a.label} type="button" className={a.primary ? "p-btn primary" : "p-btn"} disabled={corePrompt.busy} onClick={a.onClick}>
-              {a.label}
-            </button>
-          ))}
-        </div>
-      </section>
-    );
-  }
+  // 没有账号、连接停了：用量不会自己来，不放一直呼吸的占位块。原因和入口在顶上的连接条里，这里不再说一遍
+  if (corePrompt.halted) return null;
 
   return (
     <section className="home-panel" aria-label="用量与活跃概览" aria-busy={loading} data-computing={loading ? "" : undefined} data-revealing={revealing ? "" : undefined}>

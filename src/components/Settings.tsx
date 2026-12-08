@@ -47,6 +47,7 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (!tab || !target?.title) return;
+    let found: HTMLElement | undefined;
     const raf = requestAnimationFrame(() => {
       const box = scrollRef.current;
       if (!box) return;
@@ -59,8 +60,10 @@ export function SettingsModal() {
       if (!hit) return;
       const row = hit.closest<HTMLElement>(".set-row, .set-block, section") ?? hit;
       row.scrollIntoView({ block: "center" });
+      row.setAttribute("data-set-found", "");
+      found = row;
     });
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); found?.removeAttribute("data-set-found"); };
   }, [tab, target?.seq, target?.title]);
 
   // 用 layout effect：窗口画出来时 Esc 就已经管用。WebKit 的 effect 会晚一拍，刚打开就按 Esc 会落空

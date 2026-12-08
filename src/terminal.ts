@@ -401,7 +401,7 @@ export function initTerminals(): Promise<void> {
  */
 export async function newTerminal(folder: string, opts: { run?: string; cwd?: string; env?: Record<string, string>; label?: string; focus?: boolean } = {}): Promise<string> {
   await initTerminals();
-  if (support !== "yes") throw new Error("这个版本的 C2 补丁没有终端功能");
+  if (support !== "yes") throw new Error("这个窗口连不上本机，开不了终端");
   const n = Math.max(0, ...[...entries.values()].filter((e) => e.folder === folder).map((e) => e.n)) + 1;
   const e = makeEntry(folder, n, undefined, (opts.label || "").trim(), (opts.run || "").trim(), (opts.cwd || "").trim(), opts.env);
   e.label = labelOf(e);

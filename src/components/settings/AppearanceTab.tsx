@@ -178,9 +178,12 @@ const isLookPage = (v?: string): v is LookPage => LOOK_PAGES.some((p) => p.value
 export function AppearanceTab() {
   const target = useC2((s) => s.settingsTarget);
   const [sub, setSub] = useState<LookPage>(() => (isLookPage(target?.sub) ? target.sub : "theme"));
-  useEffect(() => {
+  // 从 ⌘K 指过来的：这一次渲染就切到那个子页，设置窗口随后才找得到要滚到的那一项
+  const [seen, setSeen] = useState(target?.seq);
+  if (target?.seq !== seen) {
+    setSeen(target?.seq);
     if (isLookPage(target?.sub)) setSub(target.sub);
-  }, [target?.seq, target?.sub]);
+  }
   const theme = useTheme();
   const [ratios, setRatios] = useState<Record<string, number | null>>({});
   const [resolvedHex, setResolvedHex] = useState<Record<string, string>>({});

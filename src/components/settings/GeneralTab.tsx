@@ -164,7 +164,7 @@ export function GeneralTab() {
 
       {isShell && <h3>版本</h3>}
       {isShell && (
-        <SettingRow title="Urd 版本" desc="有新版时会提示，也可以直接在这里更新">
+        <SettingRow title="Urd 版本" desc="有新版时窗口上方会提示，也可以在这里直接更新">
           <AppVersionCtl />
         </SettingRow>
       )}

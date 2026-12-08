@@ -20,6 +20,8 @@ export interface SettingIndexItem {
   coreOnly?: boolean;
   /** 仅在桌面壳下显示 */
   shellOnly?: boolean;
+  /** 整页的结果：只打开那一页，页里没有同名的一项可指 */
+  page?: boolean;
   /** 本项被条件隐藏时，滚动定位退回到的标题（如天鹅隐藏时的「天鹅」区块） */
   fallback?: string;
 }
@@ -49,10 +51,10 @@ export const SETTINGS_INDEX: SettingIndexItem[] = [
   { title: "输入框 Markdown 与公式实时预览", aliases: ["Markdown 预览", "公式预览", "实时预览", "markdown"], tab: "appearance", tabLabel: "外观与动效", sub: "chat" },
 
   // 其他设置页
-  { title: "长期指令", aliases: ["CLAUDE.md", "全局指令", "系统提示", "memory", "instructions"], tab: "instructions", tabLabel: "长期指令" },
-  { title: "提示片段", aliases: ["常用片段", "快捷短语", "分号", "模板", "snippet"], tab: "snippets", tabLabel: "提示片段" },
-  { title: "定时任务", aliases: ["定时", "计划任务", "自动执行", "cron", "schedule"], tab: "schedules", tabLabel: "定时任务", coreOnly: true },
-  { title: "本机 MCP 服务器", aliases: ["MCP", "MCP 扩展", "工具服务器", "扩展"], tab: "mcp", tabLabel: "MCP 扩展" },
-  { title: "插件", aliases: ["官方插件", "插件目录", "扩展插件", "plugin"], tab: "plugins", tabLabel: "插件", cloudOnly: true },
+  { title: "长期指令", aliases: ["CLAUDE.md", "全局指令", "系统提示", "memory", "instructions"], tab: "instructions", tabLabel: "长期指令", page: true },
+  { title: "提示片段", aliases: ["常用片段", "快捷短语", "分号", "模板", "snippet"], tab: "snippets", tabLabel: "提示片段", page: true },
+  { title: "定时任务", aliases: ["定时", "计划任务", "自动执行", "cron", "schedule"], tab: "schedules", tabLabel: "定时任务", coreOnly: true, page: true },
+  { title: "本机 MCP 服务器", aliases: ["MCP", "MCP 扩展", "工具服务器", "扩展"], tab: "mcp", tabLabel: "MCP 扩展", page: true },
+  { title: "插件", aliases: ["官方插件", "插件目录", "扩展插件", "plugin"], tab: "plugins", tabLabel: "插件", cloudOnly: true, page: true },
   { title: "代理", aliases: ["网络代理", "HTTP 代理", "SOCKS", "翻墙", "proxy"], tab: "account", tabLabel: "账号与用量", coreOnly: true },
 ];

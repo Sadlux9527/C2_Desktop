@@ -159,7 +159,9 @@ test("设置搜索清单防过期：清单里每一项打开对应设置页都�
   const main = dlg.element().querySelector(".set-main")!;
 
   for (const item of SETTINGS_INDEX) {
-    useC2.getState().openSettings(item.tab, { title: item.title, sub: item.sub, fallback: item.fallback });
-    await expect.poll(() => main.textContent || "").toContain(item.title);
+    useC2.getState().openSettings(item.tab, item.page ? undefined : { title: item.title, sub: item.sub, fallback: item.fallback });
+    await expect.element(dlg.getByRole("heading", { level: 2, name: item.tabLabel, exact: true })).toBeVisible();
+    // 整页的结果只开页；指到某一项的要真的滚到那一项并标出来，光是页面上有这几个字不算
+    if (!item.page) await expect.poll(() => main.querySelector("[data-set-found]")?.textContent ?? "", { message: item.title }).toContain(item.title);
   }
 });

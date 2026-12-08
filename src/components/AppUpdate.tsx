@@ -26,7 +26,8 @@ const updateStatus = (s: { busy: string; got: number; total: number; bad: boolea
 export function AppUpdateBar() {
   const s = useAppUpdate();
   if (!s.version || s.version === s.skipped) return null;
-  const busy = s.busy === "download" || s.busy === "install";
+  // 正在查新版时也先别点：和设置里那一行一样，这时点了安装不会开始
+  const busy = !!s.busy;
   const status = updateStatus(s);
 
   return (
@@ -51,7 +52,7 @@ export function AppVersionCtl() {
   const note = s.busy === "check" ? "正在查…" : updateStatus(s) || s.note || (s.version ? `有新版本 ${s.version}` : "");
   return (
     <div className="set-actions">
-      <span className={`set-d${s.bad ? " bad" : ""}`} role={s.busy === "download" ? undefined : "status"}>{note || (cur && `现在是 ${cur}`)}</span>
+      <span className={`set-d set-status${s.bad ? " bad" : ""}`} role={s.busy === "download" ? undefined : "status"}>{note || (cur && `现在是 ${cur}`)}</span>
       {s.version && (
         <button type="button" className="p-btn primary" disabled={!!s.busy} onClick={() => void confirmAppUpdate(s.version)}>更新并重启</button>
       )}

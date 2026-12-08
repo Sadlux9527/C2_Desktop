@@ -38,7 +38,7 @@ const rel = (pid: string, ...p: string[]) => {
 };
 async function abs(r: string): Promise<string> {
   const h = await native.hello();
-  if (!h) throw new Error("本机通道不可用，无法读写项目资料");
+  if (!h) throw new Error("这个窗口连不上本机，读不了项目资料");
   return h.dataDir + "/" + r;
 }
 async function readJson<T>(r: string): Promise<T | null> {

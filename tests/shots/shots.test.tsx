@@ -10,7 +10,10 @@ import { put, useDisk } from "../ui/disk";
 import { docx, png, pptx, textPdf, xlsx } from "../ui/samples";
 import { closeAllPopovers } from "../../src/components/ui";
 import { useConn } from "../../src/core/conn";
+import { writeCorePrefs } from "../../src/core/transport";
+import { useAppUpdate } from "../../src/app-update";
 import { useC2 } from "../../src/store";
+import { useUiPrefs } from "../../src/ui-prefs";
 import { applyTheme, loadTheme, updateTheme } from "../../src/theme";
 import { projectSnapId } from "../../src/rewind";
 import { useDrafts } from "../../src/drafts";
@@ -196,6 +199,54 @@ shots["search-hit"] = async () => {
   await vi.waitFor(() => expect(st().filter).toBe("首页"));
   await chat({ t: "chat_search_hits", q: "首页", hits: [{ session: sessions[0].id, snippet: "…把首页的输入框换成和对话页一样的细条…" }] });
 };
+shots["set-update"] = async () => {
+  useAppUpdate.setState({ version: "0.5.0", skipped: "", busy: "", got: 0, total: 0, note: "", bad: false });
+  st().openSettings("general", { title: "Urd 版本" });
+  await expect.element(page.getByRole("dialog", { name: "设置中心" }).getByRole("button", { name: "更新并重启" })).toBeVisible();
+};
+shots["set-snippets-edit"] = async () => {
+  useC2.setState((s) => ({
+    prefs: {
+      ...s.prefs,
+      snippets: [
+        { n: "code-review", v: "请逐行审查这段改动，重点关注边界条件、错误处理与并发安全。" },
+        { n: "release-notes", v: "按新功能、问题修复、注意事项整理本次发布说明。" },
+      ],
+    },
+  }));
+  settings("snippets")();
+  const edit = page.getByRole("button", { name: "编辑", exact: true }).first();
+  await edit.click();
+  await userEvent.unhover(edit);
+  await expect.element(page.getByRole("button", { name: "保存修改", exact: true })).toBeVisible();
+};
+shots["panel-changes-wrap"] = async () => {
+  await panel("changes")();
+  await push("c2ly-activity", {
+    id: "wrap-1", tool: "fs_edit", path: "src/checkout.ts", ok: true, at: now * 1000, root: F, conv: "a",
+    old: "const total = calc(items);",
+    new: "const total = calculateDiscountedOrderTotalWithShippingAndTax(items, couponCode, shippingRegion, memberTier);",
+  });
+  const toggle = page.getByRole("button", { name: "自动换行", exact: true });
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => !!document.querySelector(".p-diff.is-wrap")).toBe(true);
+  await userEvent.unhover(toggle);
+};
+shots["search-settings"] = async () => {
+  st().openSearch("all");
+  await page.getByPlaceholder("搜索", { exact: true }).fill("天鹅");
+  await expect.element(page.getByRole("option", { name: /天鹅位置/ })).toBeVisible();
+};
+shots["home-no-account"] = async () => {
+  await writeCorePrefs({ active: "", connections: [], connected: false });
+  useConn.setState({ running: false, why: "", busy: "", official: false });
+  useC2.setState((s) => ({
+    usage: null, status: "", member: "",
+    prefs: { ...s.prefs, active: "", name: "", accounts: [] },
+  }));
+  await expect.element(page.getByRole("region", { name: "连接状态" }).getByText("还没有账号。")).toBeVisible();
+};
 for (const id of ["claude", "urd", "deepseek", "parchment", "forest", "dusk", "rose"]) {
   shots[`pal-${id}-home`] = () => { updateTheme({ palette: id }); };
   shots[`pal-${id}-chat`] = async () => { updateTheme({ palette: id }); await talking(); };
@@ -204,6 +255,8 @@ for (const id of ["claude", "urd", "deepseek", "parchment", "forest", "dusk", "r
 const only = new RegExp(import.meta.env.SHOTS_ONLY || ".");
 
 test("拍图", { timeout: 300_000 }, async () => {
+  const initConns = [...fake.prefs.connections];
+  const initAccounts = initConns.map((c: any) => ({ id: c.id, name: c.name }));
   fake.prefs = { ...fake.prefs, folders: [F, G] };
   for (const c of ["mcp_status", "mcp_reconnect", "conv_list"]) fake.on[c] = () => [];
   useDisk();
@@ -231,7 +284,14 @@ test("拍图", { timeout: 300_000 }, async () => {
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
       updateTheme({ palette: "claude" }); saveHomePrefs({ layout: "studio" });
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
-      useC2.setState({ panelTabs: ["changes", "files"], consents: [] });
+      useAppUpdate.setState({ version: "", skipped: "", busy: "", got: 0, total: 0, note: "", bad: false });
+      useUiPrefs.getState().setDiffWrap(false);
+      await writeCorePrefs({ active: "c1", connections: initConns, connected: true, folders: [F, G] });
+      useConn.setState({ running: true, why: "", busy: "", official: false });
+      useC2.setState((s) => ({
+        panelTabs: ["changes", "files"], consents: [], activities: [], status: "online", member: "甲",
+        prefs: { ...s.prefs, active: "c1", name: "甲", accounts: initAccounts, folders: [F, G], snippets: [] },
+      }));
       await usage(11, 7);
       await go();
       await wait(900); // 等动画停下来

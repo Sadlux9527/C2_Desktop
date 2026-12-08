@@ -429,7 +429,7 @@ export async function snapshotPreviewTab(
   tabId: string,
   opts: { innerRect?: Rect; pad?: number; maxWidth?: number; win?: number } = {},
 ): Promise<{ png: string; width: number; height: number } | { error: string }> {
-  if (!(await native.has("win.snapshot"))) return { error: "当前 C2 补丁不支持 win.snapshot，需要重新打补丁（1.1.0+）" };
+  if (!(await native.has("win.snapshot"))) return { error: "这个窗口不能截预览的图" };
   const el = links.get(tabId)?.iframe;
   if (!el || !el.isConnected) return { error: "这个预览标签没有挂在当前窗口里" };
   const fr = el.getBoundingClientRect();

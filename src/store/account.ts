@@ -6,6 +6,7 @@ import { PREFS_EVENT, ownsCore, switchTo } from "../core/conn";
 import type { Session, Account, Prefs, SwitchJob, C2State, SetC2, GetC2 } from "./types";
 import { saved, loadUsageCache } from "./local-cache";
 import { resetAccountServices } from "./service-events";
+import { normKey } from "../sidebar/tree";
 
 type AccountUi = Pick<C2State,
   "sessions" | "awaitingSessions" | "unreadSessions" | "draftInsert" | "loading" | "planBy"
@@ -53,6 +54,7 @@ export function bindAccount(set: SetC2, get: GetC2, hooks: AccountHooks) {
         ...official,
         me: String(p.me?.[p.active] || ""),
       };
+      const listed = (f?: string) => (f && folders.some((x: string) => normKey(x) === normKey(f)) ? f : "");
       set((s) => ({
         prefs,
         sessions: s.sessions.length ? s.sessions : (readSessionsCache<Session>(prefs.active) || []),
@@ -60,7 +62,8 @@ export function bindAccount(set: SetC2, get: GetC2, hooks: AccountHooks) {
         member: s.member || (isEmbedded ? name : ""),
         model: saved.model ?? prefs.model,
         effort: saved.effort ?? prefs.effort,
-        folder: s.folder || saved.folder || prefs.lastFolder || prefs.folders[0] || "",
+        // 上次选的文件夹已经从列表里移除了就不再选回来
+        folder: s.folder || listed(saved.folder) || listed(prefs.lastFolder) || prefs.folders[0] || "",
       }));
       // 若刚才已有服务器会话列表到了但 prefs.active 还没回来，这里顺手落一份缓存
       hooks.cacheAfterLogin(prefs.active);

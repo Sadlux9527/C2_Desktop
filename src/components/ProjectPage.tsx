@@ -78,7 +78,7 @@ export function ProjectPage() {
             <button type="button" className="ghost icon" onClick={closePage} aria-label="关闭项目资料"><CloseIcon /></button>
           </header>
           <div className="set-scroll">
-            {ok === false ? <div className="set-pane"><p className="p-empty">项目资料保存在本机，当前窗口无法访问本机存储。</p></div>
+            {ok === false ? <div className="set-pane"><p className="p-empty">这个窗口连不上本机，读不了项目资料。</p></div>
               : err ? <div className="set-pane"><p className="p-err">{err}</p></div>
               : !proj ? <div className="set-pane"><p className="p-empty">读取中…</p></div>
               : <>
@@ -86,7 +86,7 @@ export function ProjectPage() {
                 {page.tab === "notes" && <NotesTab folder={page.folder} pid={proj.id} />}
                 {page.tab === "memory" && <MemoryTab folder={page.folder} pid={proj.id} />}
                 {page.tab === "design" && <DesignTab folder={page.folder} pid={proj.id} />}
-                <p className="set-d proj-where">项目文件夹：{proj.real} · 数据在 {proj.dataDir ? `${proj.dataDir}/projects/${proj.id}/` : `应用数据目录/C2Refresh/projects/${proj.id}/`} · 按当前账号区分</p>
+                <p className="set-d proj-where">项目文件夹：{proj.real} · {proj.dataDir && `数据在 ${proj.dataDir}/projects/${proj.id}/ · `}按当前账号区分</p>
               </>}
           </div>
         </section>

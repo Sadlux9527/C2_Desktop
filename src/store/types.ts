@@ -158,7 +158,8 @@ export interface C2State {
   setShortcutsOpen(on: boolean): void;
   exportChat(fmt: ExportFormat): Promise<void>;
   createWorktree(root: string): Promise<void>;
-  addAllowedFolder(folderPath: string): Promise<void>;
+  /** quiet：只加回列表，不换新对话选的文件夹，也不往输入框里放字 */
+  addAllowedFolder(folderPath: string, quiet?: boolean): Promise<void>;
   removeAllowedFolder(folderPath: string): Promise<void>;
   /** 弹系统的选文件夹框，选中就加成工作区 */
   pickWorkspace(): Promise<void>;

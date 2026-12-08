@@ -214,7 +214,7 @@ test("工作区折叠时不藏分屏里开着的对话", async () => {
   await expect.element(page.getByRole("button", { name: "显示更多（2）", exact: true })).toBeVisible();
 });
 
-test("工作区从列表移除：不删磁盘目录、通知核心去掉它、下面对话还在、选中切到剩余首个", async ({ onTestFinished }) => {
+test("工作区从列表移除：只去掉记录，磁盘上的文件不动；下面还有对话的先问一句，之后能加回来", async ({ onTestFinished }) => {
   const prevOn = { ...fake.on };
   const prevFolders = useC2.getState().prefs.folders;
   const prevFolder = useC2.getState().folder;
@@ -225,31 +225,111 @@ test("工作区从列表移除：不删磁盘目录、通知核心去掉它、�
   });
   useDisk();
   put("/tmp/rm-a/keep.txt", "still here");
+  put("/tmp/rm-b/keep.txt", "still here");
   const folderCalls: string[][] = [];
   fake.on.set_folders = ({ folders }) => { folderCalls.push([...folders]); return null; };
   useC2.setState((s) => ({
     prefs: { ...s.prefs, folders: ["/tmp/rm-a", "/tmp/rm-b"] },
-    folder: "/tmp/rm-a",
+    folder: "/tmp/rm-b",
   }));
   const now = Math.floor(Date.now() / 1000);
   await list(conv("rm-conv-1", "旧目录的对话", { folder: "/tmp/rm-a", on_computer: true, updated_at: now }));
   await expect.element(row("旧目录的对话")).toBeVisible();
+  const menuOf = (name: string) => page.getByRole("button", { name: `${name} 的项目操作` });
+  const dialog = page.getByRole("dialog", { name: "从工作区列表移除「rm-a」？" });
 
-  await userEvent.click(page.getByRole("button", { name: "rm-a 的项目操作" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "从列表移除" }));
-
-  // 不弹确认框，直接移除
+  // 下面没有对话：不问，直接移除；新对话原来选的是它，换成剩下的第一个
+  await userEvent.click(menuOf("rm-b"));
+  await userEvent.click(page.getByRole("menuitem", { name: "从工作区列表移除" }));
+  await expect.poll(() => folderCalls).toEqual([["/tmp/rm-a"]]);
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  await expect.poll(() => folderCalls).toEqual([["/tmp/rm-b"]]);
-  expect(useC2.getState().prefs.folders).toEqual(["/tmp/rm-b"]);
-  expect(useC2.getState().folder).toBe("/tmp/rm-b");
+  await expect.element(menuOf("rm-b")).not.toBeInTheDocument();
+  expect(useC2.getState().folder).toBe("/tmp/rm-a");
+  expect(disk.has("/tmp/rm-b/keep.txt")).toBe(true);
+
+  // 下面还有对话：先说清后果，取消就不动
+  await userEvent.click(menuOf("rm-a"));
+  await userEvent.click(page.getByRole("menuitem", { name: "从工作区列表移除" }));
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText(/里面的 1 个对话还会留在侧栏/)).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "取消" }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(folderCalls).toEqual([["/tmp/rm-a"]]);
+
+  await userEvent.click(menuOf("rm-a"));
+  await userEvent.click(page.getByRole("menuitem", { name: "从工作区列表移除" }));
+  await userEvent.click(dialog.getByRole("button", { name: "移除" }));
+  await expect.poll(() => folderCalls).toEqual([["/tmp/rm-a"], []]);
+  expect(useC2.getState().folder).toBe("");
   expect(disk.has("/tmp/rm-a/keep.txt")).toBe(true);
   await expect.element(row("旧目录的对话")).toBeVisible();
 
-  // 最后一个没有对话的工作区移除后，从侧栏消失且当前选中变空
-  await userEvent.click(page.getByRole("button", { name: "rm-b 的项目操作" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "从列表移除" }));
-  await expect.poll(() => folderCalls).toEqual([["/tmp/rm-b"], []]);
-  expect(useC2.getState().folder).toBe("");
-  await expect.element(page.getByRole("button", { name: "rm-b 的项目操作" })).not.toBeInTheDocument();
+  // 对话还在，工作区那一组也还在：菜单里换成加回来
+  await userEvent.click(menuOf("rm-a"));
+  await expect.element(page.getByRole("menuitem", { name: "从工作区列表移除" })).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("menuitem", { name: "加回工作区列表" }));
+  await expect.poll(() => folderCalls).toEqual([["/tmp/rm-a"], [], ["/tmp/rm-a"]]);
+  expect(useC2.getState().prefs.folders).toEqual(["/tmp/rm-a"]);
+});
+
+test("工作区列表连着改两次：每一次都从最新的列表算，后一次不把前一次盖掉", async ({ onTestFinished }) => {
+  const prevOn = { ...fake.on }, prevPrefs = fake.prefs;
+  const prevFolders = useC2.getState().prefs.folders, prevFolder = useC2.getState().folder;
+  onTestFinished(() => {
+    for (const k of Object.keys(fake.on)) delete fake.on[k];
+    Object.assign(fake.on, prevOn);
+    fake.prefs = prevPrefs;
+    useC2.setState((s) => ({ prefs: { ...s.prefs, folders: prevFolders }, folder: prevFolder }));
+  });
+  const calls: string[][] = [];
+  let release = () => {};
+  const held = new Promise<void>((ok) => { release = ok; });
+  fake.on.set_folders = async ({ folders }) => { calls.push([...folders]); if (calls.length === 1) await held; return null; };
+  useC2.setState((s) => ({ prefs: { ...s.prefs, folders: ["/tmp/q-a", "/tmp/q-b", "/tmp/q-c"] }, folder: "" }));
+  const { removeAllowedFolder } = useC2.getState();
+  const both = Promise.all([removeAllowedFolder("/tmp/q-a"), removeAllowedFolder("/tmp/q-b")]);
+  await expect.poll(() => calls.length).toBe(1);
+  release();
+  await both;
+  expect(calls).toEqual([["/tmp/q-b", "/tmp/q-c"], ["/tmp/q-c"]]);
+  expect(useC2.getState().prefs.folders).toEqual(["/tmp/q-c"]);
+  expect(fake.prefs.folders).toEqual(["/tmp/q-c"]);
+});
+
+test("工作区列表存不下时什么都不变：内核没收到新列表，侧栏里还在，有提示", async ({ onTestFinished }) => {
+  const prevOn = { ...fake.on };
+  const prevFolders = useC2.getState().prefs.folders, prevFolder = useC2.getState().folder;
+  onTestFinished(() => {
+    for (const k of Object.keys(fake.on)) delete fake.on[k];
+    Object.assign(fake.on, prevOn);
+    useC2.setState((s) => ({ prefs: { ...s.prefs, folders: prevFolders }, folder: prevFolder }));
+  });
+  const calls: string[][] = [];
+  fake.on.set_folders = ({ folders }) => { calls.push([...folders]); return null; };
+  fake.on.core_prefs = ({ patch }) => { if (patch?.folders) throw "磁盘满了"; return fake.prefs; };
+  useC2.setState((s) => ({ prefs: { ...s.prefs, folders: ["/tmp/full-a"] }, folder: "" }));
+  await userEvent.click(page.getByRole("button", { name: "full-a 的项目操作" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "从工作区列表移除" }));
+  await expect.poll(() => useC2.getState().error).toContain("移除工作区失败");
+  useC2.setState({ error: "" });
+  expect(calls).toEqual([]);
+  await expect.element(page.getByRole("button", { name: "full-a 的项目操作" })).toBeVisible();
+});
+
+test("已经移除的工作区下面点「+」：先加回列表，再开新对话", async ({ onTestFinished }) => {
+  const prevOn = { ...fake.on }, prevPrefs = fake.prefs;
+  const prevFolders = useC2.getState().prefs.folders, prevFolder = useC2.getState().folder;
+  onTestFinished(() => {
+    for (const k of Object.keys(fake.on)) delete fake.on[k];
+    Object.assign(fake.on, prevOn);
+    fake.prefs = prevPrefs;
+    useC2.setState((s) => ({ prefs: { ...s.prefs, folders: prevFolders }, folder: prevFolder }));
+  });
+  const calls: string[][] = [];
+  fake.on.set_folders = ({ folders }) => { calls.push([...folders]); return null; };
+  useC2.setState((s) => ({ prefs: { ...s.prefs, folders: ["/tmp/plus-b"] }, folder: "/tmp/plus-b" }));
+  await list(conv("plus-conv", "还留着的对话", { folder: "/tmp/plus-a", on_computer: true, updated_at: Math.floor(Date.now() / 1000) }));
+  await userEvent.click(page.getByRole("button", { name: "在 plus-a 里新建对话" }));
+  await expect.poll(() => calls).toEqual([["/tmp/plus-a", "/tmp/plus-b"]]);
+  await expect.poll(() => useC2.getState().folder).toBe("/tmp/plus-a");
 });

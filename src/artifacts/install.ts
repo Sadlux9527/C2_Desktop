@@ -118,7 +118,7 @@ export async function install(meta: A.ArtMeta, o: { n?: number; dir?: string; de
   if (!v) throw new Error("没有这一版");
   const h = await native.hello();
   if (!h) throw new Error("原生通道不可用");
-  if (!(await native.has("proc.run"))) throw new Error("这个 C2 补丁还不能跑命令，装 App 要 1.1.3 以上");
+  if (!(await native.has("proc.run"))) throw new Error("这个窗口不能在本机跑命令，装不了 App");
 
   const bin = await hostBinary(o.step);
   o.step?.("正在生成页面…");

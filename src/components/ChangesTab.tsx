@@ -8,7 +8,7 @@ import { KIND, editsIn, type ShownFile, type TurnView } from "../turn-files";
 import { useUiPrefs } from "../ui-prefs";
 import { DOUBT, Delta } from "./Delta";
 import { EDITOR_NAME } from "./FileView";
-import { Caret, ChevronLeftIcon, CloseIcon, NoteIcon } from "./icons";
+import { Caret, CheckIcon, ChevronLeftIcon, CloseIcon, NoteIcon } from "./icons";
 import { ask } from "./ui";
 
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -21,7 +21,7 @@ export function DiffWrapToggle() {
       className={"p-btn" + (wrap ? " is-on" : "")}
       aria-pressed={wrap}
       onClick={() => useUiPrefs.getState().setDiffWrap(!wrap)}
-    >自动换行</button>
+    >{wrap && <CheckIcon size={12} />}自动换行</button>
   );
 }
 

@@ -236,7 +236,7 @@ export function ArtifactsTab() {
     } catch (e) { setStatus("没卸载掉：" + errText(e)); }
   };
 
-  if (ok === false) return <div className="p-empty">成品需要保存在本机，当前窗口无法访问本机存储。</div>;
+  if (ok === false) return <div className="p-empty">这个窗口连不上本机，读不了成品。</div>;
   if (ok === null || !loaded) return <div className="p-empty">读取成品…</div>;
   if (!meta) {
     return (

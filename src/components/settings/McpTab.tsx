@@ -287,12 +287,10 @@ export function McpTab() {
                       />
                       <button type="button" className="p-btn danger" disabled={busy} onClick={async () => {
                         const h = await native.hello();
-                        const extDir = h?.dataDir
-                          ? `${h.dataDir.replace(/[\\/]+$/, "")}/extensions/${ext.extId}`
-                          : `应用数据目录/C2Refresh/extensions/${ext.extId}`;
+                        const extDir = h?.dataDir ? `${h.dataDir.replace(/[\\/]+$/, "")}/extensions/${ext.extId} 下` : "它";
                         const ok = await ask({
                           title: `卸载扩展「${ext.displayName}」？`,
-                          body: `将注销 ${ext.mcpName}，并删除 ${extDir} 下的全部版本和凭据。`,
+                          body: `将注销 ${ext.mcpName}，并删除 ${extDir}的全部版本和凭据。`,
                           ok: "卸载",
                           danger: true,
                         });

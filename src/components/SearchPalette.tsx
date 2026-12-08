@@ -175,7 +175,7 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
           icon: <SettingsIcon />,
           title: it.title,
           meta: it.tabLabel,
-          run: () => { closeSearch(); openSettings(it.tab, { title: it.title, sub: it.sub, fallback: it.fallback }); },
+          run: () => { closeSearch(); openSettings(it.tab, it.page ? undefined : { title: it.title, sub: it.sub, fallback: it.fallback }); },
         });
       }
     }

@@ -63,7 +63,7 @@ export function SnippetsTab() {
         <input ref={nameRef} type="text" className="set-input" placeholder="简短名称，同名会覆盖" value={name} onChange={(e) => setName(e.target.value)} />
         <textarea className="set-textarea" rows={3} placeholder="片段正文内容…" value={val} onChange={(e) => setVal(e.target.value)} />
         <div className="set-actions">
-          <button type="button" className="primary" disabled={!trimmed || !val.trim()} onClick={save}>{saveLabel}</button>
+          <button type="button" className="p-btn primary" disabled={!trimmed || !val.trim()} onClick={save}>{saveLabel}</button>
           {editing !== null && (
             <button type="button" className="p-btn" onClick={reset}>取消</button>
           )}
@@ -77,7 +77,7 @@ export function SnippetsTab() {
                 <b>;{sn.n}</b>
                 <span className="set-d">{sn.v}</span>
               </div>
-              <div className="set-actions">
+              <div className="mcp-acts">
                 <button type="button" className="p-btn" onClick={() => startEdit(sn)}>编辑</button>
                 <button type="button" className="p-btn danger" onClick={() => remove(sn.n)}>删除</button>
               </div>

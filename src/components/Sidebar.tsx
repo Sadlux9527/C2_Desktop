@@ -79,7 +79,7 @@ export function Sidebar({
   })));
   const cloud = useC2(cloudOn);
   const curFolder = useC2(folderOf);
-  const { open, newChat, rename, archive, remove, pickWorkspace, removeAllowedFolder, openSearch, setShortcutsOpen } = useC2.getState();
+  const { open, newChat, rename, archive, remove, pickWorkspace, addAllowedFolder, removeAllowedFolder, openSearch, setShortcutsOpen } = useC2.getState();
 
   const {
     sidebarGroup, sidebarDateView, sidebarSort, sidebarFilter, sidebarDensity, sidebarStatusSide,
@@ -272,7 +272,9 @@ export function Sidebar({
   }, [sessions, folders, sidebarFilter, sidebarSort, cloud, alias, wsOrder, convOrder, dayKey]);
 
   /** 组头的「+」：底栏文件夹切到这个项目，开一个空白新对话 */
-  const newChatIn = (folder: string) => {
+  const newChatIn = async (folder: string) => {
+    // 已经从列表移除的工作区：先加回来。内核只认列表里的文件夹，不加回来新对话里的本机工具用不了它
+    if (!folders.some((f) => normKey(f) === normKey(folder))) await addAllowedFolder(folder, true);
     useC2.getState().setPick({ folder });
     newChat();
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".input-box textarea")?.focus());
@@ -288,6 +290,17 @@ export function Sidebar({
     const n = (await askText({ title: "重命名项目", value: shown, ok: "保存" }))?.trim();
     if (n === undefined) return;
     setFolderAlias(path, !n || n === folderBaseName(path) ? null : n);
+  };
+  // 内核只认列表里的文件夹：移除以后，下面的对话不能再在这台电脑上读写它。还有没归档的对话就先说清楚
+  const unlistProject = async (path: string, shown: string) => {
+    closePmenu();
+    const live = inFolder(path).filter((c) => !c.archived).length;
+    if (live && !await ask({
+      title: `从工作区列表移除「${shown}」？`,
+      body: `里面的 ${live} 个对话还会留在侧栏，但 Claude 不能再读写这个文件夹；加回工作区列表就恢复。\n${path} 里的文件不会动。`,
+      ok: "移除",
+    })) return;
+    void removeAllowedFolder(path);
   };
   const archiveProject = (path: string, on: boolean) => {
     closePmenu();
@@ -892,10 +905,13 @@ export function Sidebar({
                 onClick={() => { closePmenu(); void revealLocal(path); }}>在 {FILE_MANAGER} 中显示</PopItem>
               <PopItem icon={<CopyIcon />}
                 desc={path} onClick={() => { closePmenu(); copyLocalPath(path); }}>复制路径</PopItem>
-              {(inList || all.length > 0) && <div className="pop-sep" role="separator" />}
-              {inList && (
+              <div className="pop-sep" role="separator" />
+              {inList ? (
                 <PopItem icon={<CloseIcon />}
-                  onClick={() => { closePmenu(); void removeAllowedFolder(path); }}>从列表移除</PopItem>
+                  onClick={() => unlistProject(path, shown)}>从工作区列表移除</PopItem>
+              ) : (
+                <PopItem icon={<FolderPlusIcon />}
+                  onClick={() => { closePmenu(); void addAllowedFolder(path, true); }}>加回工作区列表</PopItem>
               )}
               {all.length > 0 && (
                 <>

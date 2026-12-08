@@ -8,6 +8,7 @@ import { PALETTES, updateTheme, useTheme, type Appearance, type Motion } from ".
 import { ChevronDownIcon, CloseIcon, CloudIcon, PaletteIcon, SettingsIcon } from "./icons";
 import { Popover, PopItem, Segments, menuKeys } from "./ui";
 import { LimitResets } from "./Cloud";
+import { useCorePrompt } from "./CoreConn";
 import { unreadOf, useBilling } from "../cloud/billing";
 import { paceText } from "../cloud/resets";
 import { keys } from "../paths";
@@ -133,6 +134,8 @@ function resetText(resetsAt: number, now: number) {
 }
 
 export function SidebarFooter() {
+  // 没有账号、连接停了：这时发不了消息，不说「发出一条消息后显示」
+  const halted = !!useCorePrompt().halted;
   const { member, usage, conn, status } = useC2(useShallow((s) => ({
     member: s.member, usage: s.usage, conn: s.conn, status: s.status,
   })));
@@ -152,7 +155,7 @@ export function SidebarFooter() {
 
   return (
     <div className="side-foot">
-      {quota.length === 0 && conn === "ready" && <div className="quota-empty">额度：发出一条消息后显示</div>}
+      {quota.length === 0 && conn === "ready" && !halted && <div className="quota-empty">额度：发出一条消息后显示</div>}
       {quota.map((q) => (
         <div key={q.name} className="quota">
           <span id={`quota-${q.name}`}>{label[q.name]}</span>

@@ -1,24 +1,31 @@
 import { transport } from "../bridge";
 import * as native from "../native";
-import { IS_WIN, slash, trimSlash } from "../paths";
+import { IS_WIN } from "../paths";
+import { normKey } from "../sidebar/tree";
 import type { C2State, SetC2, GetC2 } from "./types";
 import { persistToC2 } from "./settings";
 
 export function createWorkspaceActions(set: SetC2, get: GetC2): Pick<C2State, "createWorktree" | "addAllowedFolder" | "removeAllowedFolder" | "pickWorkspace"> {
   const { invoke } = transport;
   let pickingFolder = false;
-  const samePath = (a: string, b: string) => {
-    const x = slash(trimSlash(a)), y = slash(trimSlash(b));
-    return IS_WIN ? x.toLowerCase() === y.toLowerCase() : x === y;
+  // 和侧栏分组用同一个键认「是不是同一个文件夹」，不然侧栏当成两组的，这里会当成一个一起移掉
+  const same = (a: string, b: string) => normKey(a) === normKey(b);
+  let queue: Promise<unknown> = Promise.resolve();
+  /** 改工作区列表：存盘、告诉内核、更新界面。一笔一笔来，每一笔都从最新的列表算，挨得近的两次不会互相盖掉 */
+  const changeFolders = (next: (now: string[]) => string[]) => {
+    const job = queue.then(async () => {
+      const prev = get().prefs.folders, folders = next(prev);
+      // 先存盘：存不下就什么都没变。内核没收到，就把盘上的改回去
+      await persistToC2(get, { folders });
+      try { await invoke("set_folders", { folders }); } catch (e) { await persistToC2(get, { folders: prev }).catch(() => {}); throw e; }
+      set((st) => ({ prefs: { ...st.prefs, folders } }));
+      return folders;
+    });
+    queue = job.catch(() => {});
+    return job;
   };
-  /** 把文件夹列表同步给内核，落盘并更新 store */
-  const saveFolders = async (folders: string[]) => {
-    await invoke("set_folders", { folders });
-    await persistToC2(get, { folders });
-    set((st) => ({ prefs: { ...st.prefs, folders } }));
-  };
-  /** 把文件夹加到工作区列表最前面，告诉内核，并记下来 */
-  const allowFolder = (path: string) => saveFolders([...new Set([path, ...get().prefs.folders])]);
+  /** 把文件夹加到工作区列表最前面 */
+  const allowFolder = (path: string) => changeFolders((now) => [path, ...now.filter((f) => !same(f, path))]);
   return {
     async createWorktree(root) {
       if (!root) { get().localNote("请先选择一个项目文件夹再建 worktree", "warn"); return; }
@@ -37,11 +44,12 @@ export function createWorkspaceActions(set: SetC2, get: GetC2): Pick<C2State, "c
         get().localNote(`新建 worktree 失败：${e?.message || e}`, "err");
       }
     },
-    async addAllowedFolder(folderPath) {
+    async addAllowedFolder(folderPath, quiet = false) {
       const clean = folderPath.trim();
       if (!clean) return;
       try {
         await allowFolder(clean);
+        if (quiet) return;
         // 新对话：直接选中，按钮上的名字会变，不用再提示。对话中：当前工作区不变，告诉 Claude 多了一个能用的文件夹
         if (!get().current) get().setPick({ folder: clean });
         else get().insertDraft(`另外你也可以访问这个文件夹：${clean} `);
@@ -50,12 +58,9 @@ export function createWorkspaceActions(set: SetC2, get: GetC2): Pick<C2State, "c
       }
     },
     async removeAllowedFolder(folderPath) {
-      const prev = get().prefs.folders;
-      const folders = prev.filter((f) => !samePath(f, folderPath));
-      if (folders.length === prev.length) return;
       try {
-        await saveFolders(folders);
-        if (samePath(get().folder, folderPath)) get().setPick({ folder: folders[0] || "" });
+        const folders = await changeFolders((now) => now.filter((f) => !same(f, folderPath)));
+        if (same(get().folder, folderPath)) get().setPick({ folder: folders[0] || "" });
       } catch (e: any) {
         get().localNote(`移除工作区失败：${e?.message || e}`, "err");
       }

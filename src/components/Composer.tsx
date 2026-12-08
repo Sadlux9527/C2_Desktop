@@ -1052,10 +1052,10 @@ export function Composer({ home }: { home?: boolean }) {
               role="combobox" aria-autocomplete="list" aria-expanded={!!pop} aria-controls={pop ? listId : undefined}
               aria-activedescendant={pop && pop.items.length ? `${listId}-${pop.idx}` : undefined}
               placeholder={
-                corePrompt.halted === "no_account" ? "还没有账号，先连接账号再开始对话"
-                  : corePrompt.halted === "official" ? "官方 C2 Cloud 正在运行，先接管连接再开始对话"
-                  : corePrompt.halted === "load_failed" ? "设置没读出来，先按提示重试再开始对话"
-                  : corePrompt.halted === "stopped" ? "连接已断开，先重新连接再发消息"
+                corePrompt.halted === "no_account" ? "还没有账号，先按顶部提示添加"
+                  : corePrompt.halted === "official" ? "官方 C2 Cloud 开着，先按顶部提示接管"
+                  : corePrompt.halted === "load_failed" ? "设置没读出来，先按顶部提示重试"
+                  : corePrompt.halted === "stopped" ? "连接已断开，先按顶部提示重新连接"
                   : s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "回答中，可以先写下一条…" : "继续对话，输入 / 用命令")
                   : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开"
                   : s.conn === "restarting" ? "正在重启 C2…"
