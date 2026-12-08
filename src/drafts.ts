@@ -160,9 +160,9 @@ export const useDrafts = create<DraftStore>((set) => ({
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let uploadCounts = new Map<string, number>();
-/** 马上写盘。平时改动后半秒内写一次，窗口藏起来、关掉前也写 */
-export function flushDrafts() {
-  if (isPopout) return;
+/** 马上写盘，返回文字是否都存下了。弹出窗口的草稿由主窗口保存。 */
+export function flushDrafts(): boolean {
+  if (isPopout) return true;
   if (timer !== null) { clearTimeout(timer); timer = null; }
   const { buckets } = useDrafts.getState();
   const keep: [string, Saved][] = [];
@@ -179,14 +179,18 @@ export function flushDrafts() {
     if (keep.length) localStorage.setItem(KEY, JSON.stringify(saved));
     else localStorage.removeItem(KEY);
   } catch {
-    if (!keep.length) return;
+    if (!keep.length) return true;
     for (const d of Object.values(saved)) {
       d.lost += d.quotes.length;
       d.quotes = [];
     }
     try { localStorage.setItem(KEY, JSON.stringify(saved)); }
-    catch { /* 文字也存不下时，保留上次的存盘 */ }
+    catch {
+      const previous = readSaved();
+      return keep.every(([scope, d]) => !d.text.trim() || previous[scope]?.text === d.text);
+    }
   }
+  return keep.slice(MAX_SAVED).every(([, d]) => !d.text.trim());
 }
 
 if (!isPopout) {

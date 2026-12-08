@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
 import { flushDrafts } from "./drafts";
+import { choose } from "./components/ui";
 
 const SKIP_KEY = "c2-app-update-skip";
 const EVERY = 6 * 3600_000;
@@ -48,8 +49,15 @@ export async function installAppUpdate() {
       if (ev.event === "Started") set({ total: ev.data.contentLength || 0 });
       else if (ev.event === "Progress") set((s) => ({ got: s.got + ev.data.chunkLength }));
     });
+    if (!flushDrafts() && await choose({
+      title: "有草稿没存下来",
+      body: "更新重启后，这些文字可能会丢。可以稍后安装，先把它们留好。",
+      ok: "稍后安装", extra: "仍然安装", cancel: false,
+    }) !== "extra") {
+      set({ busy: "" });
+      return;
+    }
     set({ busy: "install" });
-    flushDrafts();
     await found.install(); // Windows 上到这里就退出，由安装程序重新打开
     await invoke("relaunch");
   } catch (e) {

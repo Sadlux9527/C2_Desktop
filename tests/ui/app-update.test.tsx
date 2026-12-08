@@ -4,12 +4,48 @@ import { page, userEvent } from "vitest/browser";
 import { AppUpdateBar, AppVersionCtl } from "../../src/components/AppUpdate";
 import { Composer } from "../../src/components/Composer";
 import { flushDrafts, useDrafts } from "../../src/drafts";
+import { useAppUpdate } from "../../src/app-update";
 import { useC2 } from "../../src/store";
 
 afterEach(() => {
+  localStorage.removeItem("test-quota");
+  useAppUpdate.setState({ version: "", busy: "", got: 0, total: 0, note: "", bad: false });
   useDrafts.setState({ buckets: {} });
   flushDrafts();
   for (const cmd of ["plugin:updater|check", "plugin:updater|download", "plugin:updater|install"]) delete fake.on[cmd];
+});
+
+it.each(["稍后安装", "仍然安装", "没有草稿"])("草稿存储空间不足：%s", async (choice) => {
+  const installed: string[] = [];
+  fake.on["plugin:updater|check"] = () => ({ rid: 1, version: "9.0.0", currentVersion: "1.0.0" });
+  fake.on["plugin:updater|download"] = () => 2;
+  fake.on["plugin:updater|install"] = () => { installed.push("install"); };
+  await list(conv("quota"));
+  await show(<><AppVersionCtl /><AppUpdateBar /></>);
+  const block = "x".repeat(64 * 1024);
+  let used = "";
+  for (;;) {
+    try { localStorage.setItem("test-quota", used + block); }
+    catch (e) { expect(e).toHaveProperty("name", "QuotaExceededError"); break; }
+    used += block;
+  }
+  if (choice !== "没有草稿") useDrafts.getState().setText("c1::quota", block + "未发的文字");
+  await page.getByRole("button", { name: "检查更新" }).click();
+  const update = page.getByRole("button", { name: "更新并重启" });
+  await update.click();
+  await page.getByRole("button", { name: "更新", exact: true }).click();
+  if (choice !== "没有草稿") {
+    const answer = page.getByRole("button", { name: choice });
+    await expect.element(answer).toBeVisible();
+    expect(installed).toEqual([]);
+    await answer.click();
+  }
+  if (choice === "稍后安装") {
+    await expect.element(update).toBeEnabled();
+    expect(installed).toEqual([]);
+  } else {
+    await expect.poll(() => installed).toEqual(["install"]);
+  }
 });
 
 it("确认更新后，安装程序启动前已经保存刚输入的草稿", async ({ onTestFinished }) => {
