@@ -28,8 +28,10 @@ import {
   sendAcked, sendRewind, sendScope, takeBack, useOutbox, watchUnacked, whereOf, type SentFrom, type Unacked, type Waiting,
 } from "./cloud/send";
 import { displayTitle } from "./title";
+import { folderDisplayName } from "./sidebar/tree";
+import { useUiPrefs } from "./ui-prefs";
 import type { Session, MascotMood, C2State, Consent } from "./store/types";
-import { folderOf, cloudOn, convCloud } from "./store/selectors";
+import { folderOf, cloudOn, convCloud, sessionInCloud } from "./store/selectors";
 import { save, saved } from "./store/local-cache";
 import { createPanelSlice } from "./store/panel";
 import { createCloudFilesSlice } from "./store/cloud-files";
@@ -378,6 +380,15 @@ export const useC2 = create<C2State>((set, get, api) => {
   const chatExports = createExports(set, get, isLocal, account, (event) => onChat(event));
   resetChatExports = chatExports.reset;
   cancelExportForHistory = chatExports.cancelForHistory;
+  /** 系统通知的标题：哪个项目的哪个对话。认不出是哪个对话时用 fallback */
+  const noticeTitle = (session: string | undefined, fallback: string) => {
+    const target = session ? get().sessions.find((c) => c.id === session) : undefined;
+    if (!target) return fallback;
+    // 和侧栏一样：共享项目用项目名；云端对话的目录在容器里，不当项目名
+    const project = target.project_id ? target.project || ""
+      : target.folder && !sessionInCloud(get(), target) ? folderDisplayName(target.folder, useUiPrefs.getState().folderAlias) : "";
+    return [project, displayTitle(target.title)].filter(Boolean).join(" · ");
+  };
   const onChat = (v: any) => {
     if (!v || typeof v !== "object") return;
     if (consumePrivateReply(v, get().localNote)) return;
@@ -553,15 +564,15 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (kind === "plan" && v.text === "off") { set({ planBy: { ...s.planBy, [v.session]: false } }); return; }
     if (kind === "question") {
       if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
-      reportAttention("question", "Claude 向你提出了一个问题", "等你回答");
+      reportAttention("question", "Claude 向你提出了一个问题", noticeTitle(v.session, "等你回答"));
     }
     if (kind === "plan" && v.text !== "off") {
       if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
-      reportAttention("plan", "Claude 提交了执行计划，等你审批", "计划待审批");
+      reportAttention("plan", "Claude 提交了执行计划，等你审批", noticeTitle(v.session, "计划待审批"));
     }
     if (kind === "approve") {
       if (v.session) set((st) => ({ awaitingSessions: { ...st.awaitingSessions, [v.session]: true } }));
-      reportAttention("permission", "Claude 想执行一个操作，等你允许", "需要你批准");
+      reportAttention("permission", "Claude 想执行一个操作，等你允许", noticeTitle(v.session, "需要你批准"));
     }
     if ((kind === "delta" || kind === "text" || kind === "thinking_delta" || kind === "tool_call") && v.session && s.awaitingSessions[v.session]) {
       set((st) => {
@@ -610,7 +621,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (v.session !== s.current || !tl) {
       if (kind === "error" && v.text !== "stopped by the user") {
         flash("error");
-        reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), "任务出错");
+        reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), noticeTitle(v.session, "任务出错"));
       }
       return;
     }
@@ -641,7 +652,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (kind === "user") echoText = null;
     if (kind === "error" && v.text !== "stopped by the user") {
       flash("error");
-      reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), "任务出错");
+      reportAttention("error", serverText(String(v.text || "执行出错")).slice(0, 90), noticeTitle(v.session, "任务出错"));
     }
     if (kind === "compaction") flash("compacting", 3000);
     const was = tl.context;
