@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
+import { flushDrafts } from "./drafts";
 
 const SKIP_KEY = "c2-app-update-skip";
 const EVERY = 6 * 3600_000;
@@ -48,6 +49,7 @@ export async function installAppUpdate() {
       else if (ev.event === "Progress") set((s) => ({ got: s.got + ev.data.chunkLength }));
     });
     set({ busy: "install" });
+    flushDrafts();
     await found.install(); // Windows 上到这里就退出，由安装程序重新打开
     await invoke("relaunch");
   } catch (e) {
