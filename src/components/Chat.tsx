@@ -1,5 +1,5 @@
 // 对话流（DSH 第 1 批：chat-send 回弹、chat-reveal 渐显、chat-wait 三态波浪等待行+超时、message-actions、turn-nav 当前态+落点标记、row-skip）。
-import { BookmarkIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, PencilIcon, RewindIcon } from "./icons";
+import { BookmarkIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, PencilIcon, RefreshIcon, RewindIcon } from "./icons";
 import { WaitDots } from "./WaitDots";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -131,14 +131,8 @@ const UserMsg = memo(function UserMsg({
     el.style.height = Math.min(el.scrollHeight, 320) + "px";
   }, [editing]);
 
-  const confirmRewind = async () => {
+  const startRewind = () => {
     if (!canRewind || busy) return;
-    const ok = await ask({
-      title: "从这里重新开始？",
-      body: "会把这条消息放进输入框；修改后发送会开一个新对话，记住到这一步为止的上下文，原对话保持不变。",
-      ok: "放进输入框",
-    });
-    if (!ok) return;
     useC2.getState().startRewind(session!, item.mark!, item.text, item.at * 1000);
   };
 
@@ -215,7 +209,7 @@ const UserMsg = memo(function UserMsg({
                   disabled={busy}
                   title={busy ? "等这一轮停下来再重来" : "放进底部输入框从这里重来（支持勾选恢复文件）"}
                   aria-label="从这里重来"
-                  onClick={confirmRewind}
+                  onClick={startRewind}
                 >
                   <RewindIcon size={15} />
                 </button>
@@ -348,7 +342,7 @@ const AiMsg = memo(function AiMsg({
                 aria-label="重跑这一轮"
                 onClick={rerun}
               >
-                <RewindIcon size={15} />
+                <RefreshIcon size={15} />
               </button>
             )}
             {item.at > 0 && <time>{when(item.at)}</time>}

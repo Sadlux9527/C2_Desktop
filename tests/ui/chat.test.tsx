@@ -1,9 +1,11 @@
 import { chat, conv, got, history, list, show } from "./mount";
 import { expect, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
+import { Composer } from "../../src/components/Composer";
 import { useC2 } from "../../src/store";
 import { useUiPrefs } from "../../src/ui-prefs";
-import { seal, stats, text, user } from "../unit/events";
+import { ev, seal, stats, text, user } from "../unit/events";
 
 const frame = () => new Promise((ok) => requestAnimationFrame(ok));
 const live = (kind: string, text = "") => chat({ t: "event", session: "a", kind, text });
@@ -91,4 +93,35 @@ test("M22 切换运行中对话后等待计时不继承上个会话的挂载时�
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("点「从这里重来」不弹确认框，直接把消息放进输入框并显示重来条", async () => {
+  await list(conv("rw", "重来测试"));
+  useC2.getState().open("rw");
+  await show(<><Chat /><Composer /></>);
+  await history("rw", seal([user("原始提问"), text("一段回答"), ev("mark", "m1"), stats()]));
+
+  const rewindBtn = page.getByRole("button", { name: "从这里重来", exact: true });
+  const rerunBtn = page.getByRole("button", { name: "重跑这一轮", exact: true });
+  await expect.element(rewindBtn).toBeVisible();
+  await expect.element(rerunBtn).toBeVisible();
+
+  await userEvent.click(rewindBtn);
+  await expect.element(page.getByRole("combobox")).toHaveValue("原始提问");
+  await expect.element(page.getByText(/从这条消息重新开始/)).toBeVisible();
+  expect(document.querySelector(".dlg")).toBeNull();
+});
+
+test("输入框里有没发的字时点「从这里重来」：取消后原来的字还在", async () => {
+  await list(conv("rwd", "重来和草稿"));
+  useC2.getState().open("rwd");
+  await show(<><Chat /><Composer /></>);
+  await history("rwd", seal([user("原始提问"), text("一段回答"), ev("mark", "m1"), stats()]));
+  const box = page.getByRole("combobox");
+  await userEvent.fill(box, "写了一半的草稿");
+  await userEvent.click(page.getByRole("button", { name: "从这里重来", exact: true }));
+  await expect.element(box).toHaveValue("原始提问");
+  await userEvent.click(page.getByRole("button", { name: "取消", exact: true }));
+  await expect.element(box).toHaveValue("写了一半的草稿");
+  await userEvent.fill(box, "");
 });

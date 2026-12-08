@@ -210,7 +210,6 @@ test('从一条消息重来：之后的文件改动按选择保留或撤回，�
   const again = async (text, restore) => {
     await pick('第一步'); await shows('做完了第二步');
     await js(`[...document.querySelectorAll('.chat .m.user')].find((x) => x.querySelector('.bubble').textContent === '第二步').querySelector('[aria-label="从这里重来"]').click()`);
-    await dialog(/从这里重新开始/); await click('放进输入框');
     await until('消息放进输入框', () => js(`return document.querySelector('.primary-pane .composer textarea')?.value === '第二步'`));
     if (restore) await until('勾上恢复快照', () => js(`const box = [...document.querySelectorAll('.rwcheck')].find((x) => x.textContent.includes('恢复工作区快照'))?.querySelector('input'); if (box && !box.checked) box.click(); return !!box?.checked`));
     await send(text);
