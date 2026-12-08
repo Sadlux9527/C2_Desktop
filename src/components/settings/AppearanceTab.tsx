@@ -14,6 +14,8 @@ import {
 } from "../../theme";
 import { saveHomePrefs, useHomePrefs, type HomeLayout } from "../Home";
 import { PopItem, Popover, Segments, Switch, menuKeys } from "../ui";
+import { useC2 } from "../../store";
+import type { AppearanceSubTab } from "../../settings-index";
 import { SettingRow } from "./SettingRow";
 import { MotionCards } from "./MotionCards";
 
@@ -166,13 +168,19 @@ function ZoomControl({
   );
 }
 
-type LookPage = "theme" | "type" | "home" | "side" | "chat";
+type LookPage = AppearanceSubTab;
 const LOOK_PAGES: { value: LookPage; label: string }[] = [
   { value: "theme", label: "主题" }, { value: "type", label: "文字" }, { value: "home", label: "首页与动效" }, { value: "side", label: "侧栏与品牌" }, { value: "chat", label: "对话与输入" },
 ];
 
+const isLookPage = (v?: string): v is LookPage => LOOK_PAGES.some((p) => p.value === v);
+
 export function AppearanceTab() {
-  const [sub, setSub] = useState<LookPage>("theme");
+  const target = useC2((s) => s.settingsTarget);
+  const [sub, setSub] = useState<LookPage>(() => (isLookPage(target?.sub) ? target.sub : "theme"));
+  useEffect(() => {
+    if (isLookPage(target?.sub)) setSub(target.sub);
+  }, [target?.seq, target?.sub]);
   const theme = useTheme();
   const [ratios, setRatios] = useState<Record<string, number | null>>({});
   const [resolvedHex, setResolvedHex] = useState<Record<string, string>>({});

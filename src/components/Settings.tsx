@@ -2,7 +2,7 @@ import {
   CardIcon, ClockIcon, CloseIcon, CloudIcon, FileIcon, McpIcon, PackageIcon, PaletteIcon, SlidersIcon,
   SupportIcon, TerminalIcon, UserIcon, ZapIcon, type Icon,
 } from "./icons";
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { isCoreMode } from "../bridge";
 import { cloudOn, useC2, type SettingsTab } from "../store";
 import { SchedulesTab } from "./CoreAuto";
@@ -37,11 +37,31 @@ const CLOUD_TABS = new Set<SettingsTab>(["cloud", "plugins", "subscription", "su
 // ---- 设置中心主容器 ----
 export function SettingsModal() {
   const tab = useC2((s) => s.settingsTab);
+  const target = useC2((s) => s.settingsTarget);
   const cloud = useC2((s) => cloudOn(s));
   const { openSettings, closeSettings } = useC2.getState();
+  const scrollRef = useRef<HTMLDivElement>(null);
   const supportOn = useBilling((b) => !!b.tickets?.on); // 服务器开了工单才有「支持」
   const unread = useBilling(unreadOf);
   const tabs = TABS.filter((t) => (cloud || !CLOUD_TABS.has(t.id)) && (t.id !== "support" || supportOn));
+
+  useEffect(() => {
+    if (!tab || !target?.title) return;
+    const raf = requestAnimationFrame(() => {
+      const box = scrollRef.current;
+      if (!box) return;
+      const nodes = [...box.querySelectorAll<HTMLElement>(".set-t, h3, label")];
+      const find = (wanted: string) => nodes.find((el) => {
+        const t = el.textContent?.trim() || "";
+        return t === wanted || t.startsWith(wanted + "（");
+      });
+      const hit = find(target.title) ?? (target.fallback ? find(target.fallback) : undefined);
+      if (!hit) return;
+      const row = hit.closest<HTMLElement>(".set-row, .set-block, section") ?? hit;
+      row.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [tab, target?.seq, target?.title]);
 
   // 用 layout effect：窗口画出来时 Esc 就已经管用。WebKit 的 effect 会晚一拍，刚打开就按 Esc 会落空
   useLayoutEffect(() => {
@@ -78,7 +98,7 @@ export function SettingsModal() {
             <h2>{TABS.find((t) => t.id === tab)?.label}</h2>
             <button type="button" className="ghost icon" onClick={closeSettings} aria-label="关闭设置"><CloseIcon /></button>
           </header>
-          <div className="set-scroll" key={tab}>
+          <div className="set-scroll" key={tab} ref={scrollRef}>
             {tab === "general" && <GeneralTab />}
             {tab === "appearance" && <AppearanceTab />}
             {tab === "claude" && <ClaudeTab />}

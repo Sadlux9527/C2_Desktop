@@ -2,12 +2,14 @@
 // 一条结果一行：图标、标题、灰色的项目名，右边是时间；只有全文命中才在下面多一行摘录。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { isCoreMode, isShell } from "../bridge";
 import { customCommands, type Custom } from "../cli";
 import { fuzzy } from "../fuzzy";
 import { baseName, keys } from "../paths";
-import { folderOf, useC2, type SearchTab } from "../store";
+import { SETTINGS_INDEX } from "../settings-index";
+import { cloudOn, folderOf, useC2, type SearchTab } from "../store";
 import { useUiPrefs } from "../ui-prefs";
-import { CloseIcon, FolderIcon, FolderPlusIcon, MessageIcon, NoteIcon, PackageIcon, SearchIcon, TerminalIcon, ZapIcon } from "./icons";
+import { CloseIcon, FolderIcon, FolderPlusIcon, MessageIcon, NoteIcon, PackageIcon, SearchIcon, SettingsIcon, TerminalIcon, ZapIcon } from "./icons";
 import { Segments } from "./ui";
 import { displayTitle } from "../title";
 
@@ -54,6 +56,7 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
     snippets: st.prefs.snippets,
     where: folderOf(st),
     current: st.current,
+    cloud: cloudOn(st),
   })));
   const viewMode = useUiPrefs((u) => u.viewMode);
   const toggleViewMode = useUiPrefs.getState().toggleViewMode;
@@ -161,6 +164,22 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
       }
     }
 
+    if ((s.tab === "all" || s.tab === "actions") && kw) {
+      const visibleSettings = SETTINGS_INDEX.filter((it) =>
+        (!it.cloudOnly || s.cloud) && (!it.coreOnly || isCoreMode) && (!it.shellOnly || isShell)
+      );
+      for (const it of fuzzy(kw, visibleSettings, (x) => x.title, (x) => `${x.aliases.join(" ")} ${x.tabLabel}`)) {
+        out.push({
+          id: `set:${it.tab}:${it.title}`,
+          group: "设置",
+          icon: <SettingsIcon />,
+          title: it.title,
+          meta: it.tabLabel,
+          run: () => { closeSearch(); openSettings(it.tab, { title: it.title, sub: it.sub, fallback: it.fallback }); },
+        });
+      }
+    }
+
     if (s.tab === "all" || s.tab === "actions") {
       const actions: PaletteItem[] = [
         { id: "a:new", group: "快捷操作", icon: <ZapIcon />, title: "开始新对话", kbd: "⌘N", run: () => { closeSearch(); newChat(); } },
@@ -180,7 +199,7 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
     }
 
     return out.slice(0, 60);
-  }, [q, s.tab, s.sessions, s.hits, s.hitsFor, s.folders, s.where, s.snippets, s.current, viewMode, cmds, closeSearch, open, onFullTextHit, newChat, setPick, insertDraft, openSettings, togglePanel, toggleViewMode, setShortcutsOpen, exportChat, createWorktree]);
+  }, [q, s.tab, s.sessions, s.hits, s.hitsFor, s.folders, s.where, s.snippets, s.current, s.cloud, viewMode, cmds, closeSearch, open, onFullTextHit, newChat, setPick, insertDraft, openSettings, togglePanel, toggleViewMode, setShortcutsOpen, exportChat, createWorktree]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${idx}"]`);

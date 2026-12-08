@@ -13,7 +13,7 @@ export const persistToC2 = async (get: GetC2, patch: Record<string, unknown>) =>
 };
 
 type Slice = Pick<C2State,
-  "settingsTab" | "cardNotice"
+  "settingsTab" | "settingsTarget" | "cardNotice"
   | "acctAsk" | "mcpState" | "adminNet" | "setConsentMode"
   | "setLocalPref" | "saveSnippets" | "openSettings" | "closeSettings"
   | "fetchCCSettings" | "saveCCSettings" | "fetchInstructions" | "saveInstructions"
@@ -42,8 +42,10 @@ export function createSettingsSlice(set: SetC2, get: GetC2): Slice {
     else await persistToC2(get, { mcp: next });
     await get().refreshMcp();
   };
+  let targetSeq = 0;
   return {
     settingsTab: null,
+    settingsTarget: null,
     cardNotice: null, acctAsk: "",
     mcpState: [], adminNet: true,
     async setConsentMode(mode) {
@@ -63,12 +65,17 @@ export function createSettingsSlice(set: SetC2, get: GetC2): Slice {
     saveSnippets(snippets) {
       void changePref("snippets", snippets);
     },
-    openSettings(tab = "general") {
-      set({ settingsTab: tab, cardNotice: null, instNotice: "" });
+    openSettings(tab = "general", target) {
+      set({
+        settingsTab: tab,
+        settingsTarget: target ? { ...target, seq: ++targetSeq } : null,
+        cardNotice: null,
+        instNotice: "",
+      });
       if (tab === "mcp") get().refreshMcp();
       if (tab === "account" || tab === "cloud") get().fetchAccountInfo();
     },
-    closeSettings() { set({ settingsTab: null }); },
+    closeSettings() { set({ settingsTab: null, settingsTarget: null }); },
     fetchCCSettings() { control({ t: "settings_get" }).catch(() => {}); },
     saveCCSettings(values) {
       set({ ccSaving: true });

@@ -1,7 +1,10 @@
-import { chat, conv, got, list, push, show } from "./mount";
+import { chat, conv, fake, got, hide, list, push, show } from "./mount";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SearchPalette } from "../../src/components/SearchPalette";
+import { SettingsModal } from "../../src/components/Settings";
+import { loadAttentionPrefs, saveAttentionPrefs } from "../../src/attention";
+import { SETTINGS_INDEX } from "../../src/settings-index";
 import { useC2 } from "../../src/store";
 
 const tab = () => page.getByRole("radiogroup", { name: "搜索分类" }).getByRole("radio", { checked: true });
@@ -17,6 +20,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  useC2.getState().closeSettings();
   useC2.getState().search("");
   await push("c2ly-status", "online");
 });
@@ -108,4 +112,54 @@ test("搜索发出去了服务器一直不回：到时间不再等，说没有�
     expect(asked("一直不回的词")).toBe(1);
     await expect.element(noMatch).toBeVisible();
   } finally { vi.useRealTimers(); }
+});
+
+test("⌘K 搜索设置项（支持别名），选中后打开对应设置页并切到对应子页且滚到可见", async () => {
+  hide();
+  await show(<><SearchPalette /><SettingsModal /></>);
+  await userEvent.fill(input, "吉祥物");
+  await expect.element(page.getByText("设置", { exact: true })).toBeVisible();
+  const swan = page.getByRole("option", { name: /天鹅位置/ });
+  await expect.element(swan).toBeVisible();
+  await userEvent.click(swan);
+
+  const dlg = page.getByRole("dialog", { name: "设置中心" });
+  await expect.element(dlg).toBeVisible();
+  expect(useC2.getState().settingsTab).toBe("general");
+  await expect.element(dlg.getByText("天鹅位置", { exact: true })).toBeInViewport();
+
+  // 搜索外观页子分类里的设置项（例如「字号」-> 外观与动效 -> 文字 -> 界面字号）
+  useC2.getState().closeSettings();
+  useC2.getState().openSearch("all");
+  await userEvent.fill(input, "字号");
+  const fontScale = page.getByRole("option", { name: /界面字号/ });
+  await expect.element(fontScale).toBeVisible();
+  await userEvent.click(fontScale);
+
+  expect(useC2.getState().settingsTab).toBe("appearance");
+  await expect.element(dlg.getByText("界面字号", { exact: true })).toBeVisible();
+});
+
+test("设置搜索清单防过期：清单里每一项打开对应设置页都能找到这个名称", async ({ onTestFinished }) => {
+  hide();
+  const prevMascot = loadAttentionPrefs().mascotPos;
+  const prevMcpStatus = fake.on.mcp_status;
+  fake.on.mcp_status = () => [];
+  onTestFinished(() => {
+    saveAttentionPrefs({ mascotPos: prevMascot });
+    if (prevMcpStatus) fake.on.mcp_status = prevMcpStatus;
+    else delete fake.on.mcp_status;
+  });
+  // 打开条件显示的选项与云端标记，确保清单里所有项都真实渲染出来被校验
+  saveAttentionPrefs({ mascotPos: "right" });
+  await push("c2ly-usage", { me: "m-settings", cloud: true });
+  useC2.getState().openSettings("general");
+  await show(<SettingsModal />);
+  const dlg = page.getByRole("dialog", { name: "设置中心" });
+  const main = dlg.element().querySelector(".set-main")!;
+
+  for (const item of SETTINGS_INDEX) {
+    useC2.getState().openSettings(item.tab, { title: item.title, sub: item.sub, fallback: item.fallback });
+    await expect.poll(() => main.textContent || "").toContain(item.title);
+  }
 });

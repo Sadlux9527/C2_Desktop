@@ -118,6 +118,7 @@ export interface C2State {
   splitHistoryError: string;
   // 设置中心（能力 B + 界面第 6 批）
   settingsTab: SettingsTab | null;
+  settingsTarget: { title: string; sub?: string; fallback?: string; seq: number } | null;
   ccValues: Record<string, any> | null; ccSaving: boolean;
   instructions: string | null; instSaving: boolean; instNotice: string;
   accountInfo: any; cardNotice: { ok: boolean; text: string } | null;
@@ -152,7 +153,7 @@ export interface C2State {
   consentReply(id: string, allow: boolean, remember?: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;
   setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "filesPlace" | "exportWork", value: any): Promise<void>;
   saveSnippets(snippets: Snippet[]): void;
-  openSettings(tab?: SettingsTab): void; closeSettings(): void;
+  openSettings(tab?: SettingsTab, target?: { title: string; sub?: string; fallback?: string }): void; closeSettings(): void;
   openSearch(tab?: SearchTab): void; closeSearch(): void;
   setShortcutsOpen(on: boolean): void;
   exportChat(fmt: ExportFormat): Promise<void>;
