@@ -5,6 +5,7 @@ import { keys } from "../paths";
 import { turnFileText } from "../rewind/turn";
 import { useC2 } from "../store";
 import { KIND, editsIn, type ShownFile, type TurnView } from "../turn-files";
+import { useUiPrefs } from "../ui-prefs";
 import { DOUBT, Delta } from "./Delta";
 import { EDITOR_NAME } from "./FileView";
 import { Caret, ChevronLeftIcon, CloseIcon, NoteIcon } from "./icons";
@@ -12,11 +13,24 @@ import { ask } from "./ui";
 
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
+export function DiffWrapToggle() {
+  const wrap = useUiPrefs((u) => u.diffWrap);
+  return (
+    <button
+      type="button"
+      className={"p-btn" + (wrap ? " is-on" : "")}
+      aria-pressed={wrap}
+      onClick={() => useUiPrefs.getState().setDiffWrap(!wrap)}
+    >自动换行</button>
+  );
+}
+
 interface DiffComment { key: string; file: string; line: number; text: string }
 
 /** 逐行的审查意见。diff 画一个文件的差别，bar 是攒着的意见和发送按钮 */
 function useReview() {
   const { send } = useC2.getState();
+  const diffWrap = useUiPrefs((u) => u.diffWrap);
   const [comments, setComments] = useState<Record<string, DiffComment>>({});
   const [draftKey, setDraftKey] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
@@ -64,7 +78,7 @@ function useReview() {
   const diff = (id: string, file: string, ops: DiffOp[]) => {
     const rows = buildDiffRows(ops);
     return (
-      <div className="p-diff" role="region" aria-label={`${file} 差异`} data-file={file}>
+      <div className={"p-diff" + (diffWrap ? " is-wrap" : "")} role="region" aria-label={`${file} 差异`} data-file={file}>
         {rows.map((r, ri) => {
           if (r.kind === "fold") return <div key={`f-${ri}`} className="p-diff-fold">⋯ 省略 {r.count} 行未改动 ⋯</div>;
           const lineNo = r.newLine ?? r.oldLine ?? 1;
@@ -190,21 +204,25 @@ export function ChangesTab({ items, root }: { items: ActivityRecord[]; root: str
 }
 
 /** 编辑记录，新的在前 */
-function Records({ items, review, open: wanted }: { items: ActivityRecord[]; review: Review; open?: string }) {
+function Records({ items, review, open: wanted, inTurn = false }: { items: ActivityRecord[]; review: Review; open?: string; inTurn?: boolean }) {
   const { undoChange, undoAllChanges } = useC2.getState();
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const live = useMemo(() => items.filter((a) => a.ok && !a.undone && !a.cut), [items]);
+  const showToolbar = !inTurn || live.length > 1;
   return (
     <div className="p-stack">
-      {live.length > 1 && (
+      {showToolbar && (
         <div className="p-toolbar">
-          <span className="p-muted">{live.length} 处改动可撤销</span>
+          <span className="p-muted">{live.length > 1 ? `${live.length} 处改动可撤销` : `${items.length} 处改动`}</span>
           <span className="grow" />
-          <button type="button" className="p-btn danger" onClick={async () => {
-            if (await ask({ title: `撤销全部 ${live.length} 处改动？`, body: "会按从新到旧的顺序逐条恢复文件，遇到冲突会自动停下。", ok: "全部撤销", danger: true })) {
-              await undoAllChanges(live.map((a) => a.id));
-            }
-          }}>全部撤销</button>
+          {!inTurn && <DiffWrapToggle />}
+          {live.length > 1 && (
+            <button type="button" className="p-btn danger" onClick={async () => {
+              if (await ask({ title: `撤销全部 ${live.length} 处改动？`, body: "会按从新到旧的顺序逐条恢复文件，遇到冲突会自动停下。", ok: "全部撤销", danger: true })) {
+                await undoAllChanges(live.map((a) => a.id));
+              }
+            }}>全部撤销</button>
+          )}
         </div>
       )}
       {items.map((a, idx) => {
@@ -244,8 +262,10 @@ function TurnChangesView({ turn, items, review }: { turn: TurnView; items: Activ
       <div className="p-toolbar">
         <button type="button" className="p-btn" onClick={() => useC2.getState().showTurn(null)}><ChevronLeftIcon size={12} /> 整个对话</button>
         <span className="p-muted p-turn" title={turn.title}>只看这一轮：{turn.title}</span>
+        <span className="grow" />
+        <DiffWrapToggle />
       </div>
-      {!turn.range ? <Records items={mine} review={review} open={turn.open} /> : (
+      {!turn.range ? <Records items={mine} review={review} open={turn.open} inTurn /> : (
         <>
           {turn.files.map((f) => {
             const isOpen = !!opened[f.path];

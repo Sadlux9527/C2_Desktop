@@ -89,6 +89,7 @@ export interface UiPrefsState {
   messageEnter: MessageEnter;
   composerGap: ComposerGap;
   composerMarkdown: boolean;
+  diffWrap: boolean;
   thinkMode: ThinkMode;
 
   // 侧栏视图与形态
@@ -119,6 +120,7 @@ export interface UiPrefsState {
   setMessageEnter(m: MessageEnter): void;
   setComposerGap(g: ComposerGap): void;
   setComposerMarkdown(on: boolean): void;
+  setDiffWrap(on: boolean): void;
   setThinkMode(m: ThinkMode): void;
 
   setSidebarGroup(g: SidebarGroup): void;
@@ -147,6 +149,7 @@ export const useUiPrefs = create<UiPrefsState>((set, get) => ({
   messageEnter: initMain.messageEnter === "grow" ? "grow" : "flight",
   composerGap: initMain.composerGap === "compact" || initMain.composerGap === "roomy" ? initMain.composerGap : "theme",
   composerMarkdown: initMain.composerMarkdown !== false,
+  diffWrap: !!initMain.diffWrap,
   thinkMode: initThink(),
 
   sidebarGroup: initGroup(),
@@ -174,6 +177,7 @@ export const useUiPrefs = create<UiPrefsState>((set, get) => ({
   setMessageEnter(m) { saveMain({ messageEnter: m }); set({ messageEnter: m }); },
   setComposerGap(g) { saveMain({ composerGap: g }); set({ composerGap: g }); },
   setComposerMarkdown(on) { saveMain({ composerMarkdown: on }); set({ composerMarkdown: on }); },
+  setDiffWrap(on) { saveMain({ diffWrap: on }); set({ diffWrap: on }); },
   setThinkMode(m) {
     try { localStorage.setItem(LS_THINK, m); } catch { /* */ }
     set({ thinkMode: m });

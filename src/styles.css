@@ -1246,6 +1246,8 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 .p-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .p-btn.primary { background: var(--primary-bg); color: var(--on-primary); border-color: transparent; }
 .p-btn.primary:hover:not(:disabled) { background: var(--primary-bg-hover); color: var(--on-primary); }
+.p-btn.is-on { color: var(--accent-ink); background: var(--accent-soft); border-color: color-mix(in oklch, var(--accent) 40%, var(--border-2)); }
+.p-btn.is-on:hover:not(:disabled) { color: var(--accent-ink); background: color-mix(in oklch, var(--accent) 18%, var(--surface)); }
 .p-btn.danger { color: var(--bad); }
 .p-btn.danger:hover:not(:disabled) { background: color-mix(in oklch, var(--bad) 12%, transparent); }
 
@@ -1266,7 +1268,9 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 
 /* Diff 视图与行内评论 */
 .p-diff { font: 12px/1.55 var(--font-code); overflow-x: auto; background: var(--code-block); }
+.p-diff.is-wrap { overflow-x: hidden; }
 .p-diff-row { display: grid; grid-template-columns: 34px 34px 16px minmax(0, 1fr); padding: 0 8px 0 4px; cursor: pointer; white-space: pre; }
+.p-diff.is-wrap .p-diff-row { white-space: pre-wrap; overflow-wrap: anywhere; }
 .p-diff-row:hover { filter: brightness(0.97); }
 :root[data-mode="dark"] .p-diff-row:hover { filter: brightness(1.08); }
 .p-diff-row .ln { color: var(--ink-4); text-align: right; padding-right: 6px; user-select: none; font-variant-numeric: tabular-nums; }

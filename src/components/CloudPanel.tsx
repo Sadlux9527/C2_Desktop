@@ -14,7 +14,9 @@ import { addUpload, dropUpload, retryUpload, useUploads } from "../cloud/upload"
 import { cloudRecords, cloudSignature, isCloudChange, laterChanges, undoable, type CloudRecord } from "../cloud/panel";
 import { sz } from "../cloud/steps";
 import { Caret, CheckIcon, ChevronLeftIcon, CloseIcon, FileKindIcon, RefreshIcon } from "./icons";
+import { DiffWrapToggle } from "./ChangesTab";
 import { DownloadButton } from "./Cloud";
+import { useUiPrefs } from "../ui-prefs";
 import { ask, askText } from "./ui";
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -37,6 +39,7 @@ export function useCloudRecords(on: boolean): CloudRecord[] {
 // ---- 改动 ----
 export function CloudChangesTab({ all }: { all: CloudRecord[] }) {
   const { undoCloud } = useC2.getState();
+  const diffWrap = useUiPrefs((u) => u.diffWrap);
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const items = useMemo(() => all.filter(isCloudChange).reverse(), [all]);
@@ -67,13 +70,14 @@ export function CloudChangesTab({ all }: { all: CloudRecord[] }) {
   return (
     <div className="p-stack" data-cloud="changes">
       <CloudGitBox />
-      {live.length > 1 && (
-        <div className="p-toolbar">
-          <span className="p-muted">{live.length} 处改动可撤销</span>
-          <span className="grow" />
+      <div className="p-toolbar">
+        <span className="p-muted">{live.length > 1 ? `${live.length} 处改动可撤销` : `${items.length} 处改动`}</span>
+        <span className="grow" />
+        <DiffWrapToggle />
+        {live.length > 1 && (
           <button type="button" className="p-btn danger" disabled={!!busy} onClick={undoAll}>全部撤销</button>
-        </div>
-      )}
+        )}
+      </div>
       {items.map((a, idx) => {
         const isOpen = opened[a.id] ?? idx === 0;
         const kind = a.undone ? "已撤销" : a.running ? "仍在运行" : a.halted ? "已中断" : !a.ok ? "失败"
@@ -107,7 +111,7 @@ export function CloudChangesTab({ all }: { all: CloudRecord[] }) {
                 {!a.ok ? <div className="p-err">{a.error || "执行失败"}</div>
                   : !hasText ? <div className="p-muted">（这一步没有带上文件内容）</div>
                   : (
-                    <div className="p-diff" role="region" aria-label={`${a.path} 差异`}>
+                    <div className={"p-diff" + (diffWrap ? " is-wrap" : "")} role="region" aria-label={`${a.path} 差异`}>
                       {rows.map((r, ri) => r.kind === "fold"
                         ? <div key={ri} className="p-diff-fold">⋯ 省略 {r.count} 行未改动 ⋯</div>
                         : (

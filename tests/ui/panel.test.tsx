@@ -1,8 +1,9 @@
 import { conv, fake, list, push, show } from "./mount";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { RightPanel } from "../../src/components/Panel";
 import { openTabs, useC2 } from "../../src/store";
+import { useUiPrefs } from "../../src/ui-prefs";
 
 const st = () => useC2.getState();
 const strip = page.getByRole("tablist", { name: "面板标签" });
@@ -116,4 +117,37 @@ test.each(["手动选择", "跟随对话"])("文件页在云端（%s）时，点
   await userEvent.click(page.getByRole("button", { name: "返回" }));
   await expect.element(page.getByRole("radio", { name: "本机" })).toHaveAttribute("aria-checked", "true");
   expect(st().prefs.filesPlace).toBe("pc");
+});
+
+afterEach(() => {
+  useC2.setState({ activities: [] });
+  useUiPrefs.getState().setDiffWrap(false);
+});
+
+test("改动页自动换行开关：默认不换行，打开后长行折行并记住偏好", async () => {
+  const longLine = "const veryLongIdentifierName = " + "abcdefghij".repeat(25) + ";";
+  await push("c2ly-activity", {
+    tool: "fs_edit", path: "src/demo.ts", ok: true, at: Date.now(), root: "/work",
+    old: "const x = 1;", new: longLine,
+  });
+  await expect.element(page.getByText("src/demo.ts")).toBeVisible();
+
+  const toggle = page.getByRole("button", { name: "自动换行", exact: true });
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+  const diff = document.querySelector<HTMLElement>(".p-diff")!;
+  const addRow = document.querySelector<HTMLElement>(".p-diff-row.add")!;
+  expect(getComputedStyle(addRow).whiteSpace).toBe("pre");
+  const singleLineHeight = addRow.getBoundingClientRect().height;
+  expect(diff.scrollWidth).toBeGreaterThan(diff.clientWidth);
+
+  await userEvent.click(toggle);
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => getComputedStyle(addRow).whiteSpace).toBe("pre-wrap");
+  await expect.poll(() => addRow.getBoundingClientRect().height).toBeGreaterThan(singleLineHeight);
+  expect(JSON.parse(localStorage.getItem("c2-refresh") || "{}").diffWrap).toBe(true);
+
+  await userEvent.click(toggle);
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => getComputedStyle(addRow).whiteSpace).toBe("pre");
+  expect(JSON.parse(localStorage.getItem("c2-refresh") || "{}").diffWrap).toBe(false);
 });
