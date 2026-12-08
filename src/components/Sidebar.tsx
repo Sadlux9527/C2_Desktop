@@ -22,6 +22,7 @@ import {
   buildWorkspaceTree,
   dateGroupOf,
   folderBaseName,
+  folderDisplayName,
   normKey,
   relTime,
   reorderList,
@@ -65,10 +66,11 @@ export function Sidebar({
   onPeekLeave?: () => void;
 }) {
   const {
-    sessions, current, folders, unreadSessions, awaitingSessions, consents, moving,
+    sessions, current, splitSession, folders, unreadSessions, awaitingSessions, consents, moving,
   } = useC2(useShallow((s) => ({
     sessions: s.sessions,
     current: s.current,
+    splitSession: s.splitSession,
     folders: s.prefs.folders,
     unreadSessions: s.unreadSessions,
     awaitingSessions: s.awaitingSessions,
@@ -374,7 +376,7 @@ export function Sidebar({
     const st = statusOf(c);
     const shimmerTitle = st === "running" && runningStyle === "shimmer" && !isCur;
     const wsChip = opts?.showWsChip
-      ? (isCloudSession(c) ? "云端" : c.folder ? (wsNameByFolder.get(normKey(c.folder)) || lastName(c.folder)) : "")
+      ? (isCloudSession(c) ? "云端" : c.folder ? (wsNameByFolder.get(normKey(c.folder)) || folderDisplayName(c.folder, alias)) : "")
       : "";
     const timeLabel = !wsChip ? relTime(c.updated_at, nowMs) : "";
     const canDrag = !!opts?.draggable && manual && !c.project_id;
@@ -438,12 +440,15 @@ export function Sidebar({
     );
   };
 
+  const keepShown = (c: Session) => c.id === current || c.id === splitSession || !!unreadSessions[c.id] || !!awaitingSessions[c.id];
   const limited = (key: string, list: Session[], opts?: { showWsChip?: boolean; draggable?: boolean }) => {
     const extra = list.length - GROUP_PREVIEW;
     if (extra <= 1) return list.map((c) => row(c, opts));
     const openAll = expanded.has(key);
-    const shown = openAll ? list : list.filter((c, i) => i < GROUP_PREVIEW || c.id === current);
-    const hiddenN = list.length - shown.length;
+    const collapsed = list.filter((c, i) => i < GROUP_PREVIEW || keepShown(c));
+    const hiddenN = list.length - collapsed.length;
+    if (hiddenN <= 0) return list.map((c) => row(c, opts));
+    const shown = openAll ? list : collapsed;
     return (
       <>
         {shown.map((c) => row(c, opts))}
@@ -806,7 +811,7 @@ export function Sidebar({
         {runningList.length > 0 && (
           <section className="active-shelf">
             <div className="day">运行中 · {runningList.length}</div>
-            {runningList.map((c) => row(c, { showWsChip: sidebarDateView }))}
+            {runningList.map((c) => row(c, { showWsChip: true }))}
           </section>
         )}
 
@@ -873,7 +878,7 @@ export function Sidebar({
       <Popover open={!!pmenu?.open} onClose={closePmenu} at={pmenu ? { x: pmenu.x, y: pmenu.y } : undefined} label="项目菜单">
         {pmenu && (() => {
           const { path } = pmenu;
-          const shown = alias[path] || folderBaseName(path);
+          const shown = folderDisplayName(path, alias);
           const all = inFolder(path);
           const live = all.filter((c) => !c.archived).length;
           return (

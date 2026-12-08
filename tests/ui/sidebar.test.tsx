@@ -1,5 +1,5 @@
-import { conv, got, list, push, show } from "./mount";
-import { beforeEach, expect, test, vi } from "vitest";
+import { chat, conv, got, list, push, show } from "./mount";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Header } from "../../src/components/Header";
 import { Sidebar } from "../../src/components/Sidebar";
@@ -16,6 +16,13 @@ beforeEach(async () => {
     conv("h", "家里的", { folder: "/home", updated_at: now - 5 }),
   );
   await show(<Sidebar width={268} onResize={() => {}} />);
+});
+
+afterEach(() => {
+  useC2.getState().closeSplit();
+  useC2.setState({ unreadSessions: {}, awaitingSessions: {} });
+  useUiPrefs.getState().setSidebarDateView(false);
+  useUiPrefs.getState().setSidebarGroup("workspace");
 });
 
 test("对话按文件夹分组，多出来的点「显示更多」才展开", async () => {
@@ -149,4 +156,43 @@ test("复制对话 ID：右键菜单和标题栏菜单里都有", async () => {
   await userEvent.click(page.getByRole("menuitem", { name: "复制对话 ID" }));
   await expect.poll(() => copied).toEqual(["h", "w3"]);
   write.mockRestore();
+});
+
+test("运行中置顶区按工作区排列时也各自显示项目名", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  useUiPrefs.getState().setSidebarDateView(false);
+  useUiPrefs.getState().setSidebarGroup("workspace");
+  await list(
+    conv("r1", "修登录", { folder: "/work/alpha", on_computer: true, running: true, updated_at: now }),
+    conv("r2", "改样式", { folder: "/work/beta", on_computer: true, running: true, updated_at: now - 10 }),
+  );
+  await expect.element(page.getByRole("button", { name: /修登录/ })).toHaveTextContent("修登录alpha");
+  await expect.element(page.getByRole("button", { name: /改样式/ })).toHaveTextContent("改样式beta");
+});
+
+const seedWorkspace = async () => {
+  const now = Math.floor(Date.now() / 1000);
+  await list(...Array.from({ length: 8 }, (_, i) => conv(`w${i}`, `工作 ${i}`, { folder: "/work", on_computer: true, updated_at: now - i * 60 })));
+};
+
+test("工作区折叠时不藏未读的对话，保持原顺序且显示更多只算藏起来的条数", async () => {
+  await seedWorkspace();
+  useC2.getState().markUnread("w7");
+  await expect.element(row("工作 7")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "显示更多（2）", exact: true })).toBeVisible();
+  expect(rows().filter((t) => t!.startsWith("工作"))).toEqual(["工作 0", "工作 1", "工作 2", "工作 3", "工作 4", "工作 7"]);
+});
+
+test("工作区折叠时不藏等待确认的对话", async () => {
+  await seedWorkspace();
+  await chat({ t: "event", session: "w7", kind: "question", text: JSON.stringify({ id: "q1", questions: [{ question: "继续？", options: [{ label: "是" }] }] }) });
+  await expect.element(row("工作 7")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "显示更多（2）", exact: true })).toBeVisible();
+});
+
+test("工作区折叠时不藏分屏里开着的对话", async () => {
+  await seedWorkspace();
+  useC2.getState().openSplit("w7");
+  await expect.element(row("工作 7")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "显示更多（2）", exact: true })).toBeVisible();
 });
