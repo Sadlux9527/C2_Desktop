@@ -114,13 +114,13 @@
 .day-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 3px; height: 100%; padding: 0; border-radius: 6px; color: var(--ink-2); font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 500; line-height: 18px; text-align: left; background: transparent; transition: color var(--dur-feedback); }
 .day.day-folder:hover .day-toggle, .day.day-folder[data-menu] .day-toggle { color: var(--ink); }
 .day-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.day-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; color: var(--ink-4); margin-left: 2px; }
+.day-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; color: var(--ink-3); margin-left: 2px; }
 .tree-dir-ico { flex: none; color: var(--ink-3); margin-right: 2px; }
 .day-tree-dir .day-toggle { color: var(--ink-3); font-size: calc(12.5px * var(--ui-font-scale, 1)); }
 .day-chev { flex: none; color: var(--ink-3); opacity: 0; transition: opacity var(--dur-feedback), transform var(--dsh-claude-duration-surface) var(--dsh-claude-ease-in-out); }
 .grp-folder:hover > .day.day-folder .day-chev, .grp-folder[data-folded] > .day.day-folder .day-chev, .day.day-folder:has(:focus-visible) .day-chev, .day.day-folder[data-menu] .day-chev { opacity: 1; }
 .grp-folder[data-folded] > .day.day-folder .day-chev { transform: rotate(-90deg); }
-.day-count { flex: none; font-size: 11px; font-weight: 400; color: var(--ink-4); margin-left: 2px; }
+.day-count { flex: none; font-size: 11px; font-weight: 400; color: var(--ink-3); margin-left: 2px; }
 .day-acts { flex: none; display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
 .grp-folder > .conv { padding-inline-start: calc(20px + var(--ws-indent, 0px)); }
 .conv-more { display: block; height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--ink-3); text-align: left; transition: background var(--dur-feedback), color var(--dur-feedback); }
