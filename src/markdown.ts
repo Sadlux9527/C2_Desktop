@@ -141,6 +141,7 @@ export function closeTail(text: string): string {
 
 const cache = new Map<string, string>();
 const MAX_CACHE = 400;
+const plainMd = (text: string) => `<div class="md-plain">${esc(text)}</div>`;
 /**
  * streaming=true 时跳过写入缓存，避免流式中间前缀冲掉整个对话的已完成消息缓存；并用 closeTail 补全没写完的符号。
  * 长回答流式时 Chat 只把最后一块（mdStreamParts 的 tail）以 streaming 画，所以补全只算最后还在变的那一段。
@@ -155,7 +156,12 @@ export function md(text: string, streaming = false, opts?: { bare?: boolean }): 
     cache.set(cacheKey, hit);
     return hit;
   }
-  let html = marked.parse(streaming ? closeTail(text) : text, { async: false }) as string;
+  let html: string;
+  try {
+    html = marked.parse(streaming ? closeTail(text) : text, { async: false }) as string;
+  } catch {
+    return plainMd(text);
+  }
   if (bare) html = html.replace(/<div class="code-bar">[\s\S]*?<\/div>/g, "");
   html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, "</table></div>");
   html = DOMPurify.sanitize(html, { ADD_ATTR: ["target", "data-c2-math", "data-tex"] });
@@ -177,10 +183,16 @@ export function hasRichMarkdown(text: string): boolean {
  * 流式增量拆块：把已完成的前置顶层 Markdown 块和末尾正在生长的最后一块分开，
  * 避免长回答流式输出时每帧重解析、重高亮、重消毒前面已经写完的代码块与段落。
  * 含引用链接定义（tokens.links 非空）或不足 2 块时返回 null，退回整段渲染。
+ * lexer 失败则直接返回整段的纯文本 HTML，不再解析一次。
  */
-export function mdStreamParts(text: string): { stable: string[]; tail: string } | null {
+export function mdStreamParts(text: string): { stable: string[]; tail: string } | { plainHtml: string } | null {
   if (!text || text.length < 120) return null;
-  const tokens = marked.lexer(text);
+  let tokens: ReturnType<typeof marked.lexer>;
+  try {
+    tokens = marked.lexer(text);
+  } catch {
+    return { plainHtml: plainMd(text) };
+  }
   if (tokens.links && Object.keys(tokens.links).length > 0) return null;
   const blocks: string[] = [];
   for (const tok of tokens) {

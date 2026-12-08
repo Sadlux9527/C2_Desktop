@@ -341,6 +341,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .row-skip[data-laid-out="1"] { content-visibility: auto; contain-intrinsic-size: auto var(--row-h, 240px); }
 
 .prose { font-family: var(--font-prose); font-size: 16px; line-height: 1.7; word-break: break-word; }
+.md-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prose > :first-child, .prose > .prose-blk:first-child > :first-child { margin-top: 0; }
 .prose > :last-child, .prose > .prose-blk:last-child > :last-child { margin-bottom: 0; }
 .prose p { margin: 0 0 0.9em; }
