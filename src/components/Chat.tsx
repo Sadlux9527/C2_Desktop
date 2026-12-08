@@ -18,7 +18,7 @@ import { useLocalLinks } from "./LocalLinks";
 import { motionMs, motionReduced } from "../motion";
 import { easeValueAt } from "../easing";
 import { fly } from "../send-flight";
-import { glideScroll } from "../scroll-glide";
+import { glideScroll, stopGlide } from "../scroll-glide";
 import { splitMessage } from "../attach/format";
 import { SentAttachments } from "./Attach";
 import { TurnFiles } from "./TurnFiles";
@@ -26,9 +26,11 @@ import type { TurnSpan } from "../turn-files";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
 import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToComposer, type Picked } from "../quote";
-import { captureReading, readingPositions, restoreReading } from "../chat-scroll";
+import { captureReading, keepRow, readingPositions, restoreReading, type ReadingRow } from "../chat-scroll";
 
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
+// 旧 WKWebView 没有 scrollend；停顿后不再把后续滚动算作同一手势。
+const SCROLL_IDLE_MS = 160;
 
 const when = (s: number) => {
   const d = new Date(s * 1000), now = new Date();
@@ -554,6 +556,11 @@ function ChatView({ scope }: { scope: string }) {
    *  有下限顶着，浏览器就不会把滚动位置往回夹。直接写样式，和滚动位置同一帧生效。 */
   const pad = useRef(0);
   const lastTop = useRef(0);
+  const userScrolling = useRef(false);
+  const scrollIdle = useRef(0);
+  const gestureMoved = useRef(false);
+  const wantsUp = useRef(false);
+  const touchY = useRef<number | undefined>(undefined);
   const holdUntil = useRef(0);
   const setPad = useCallback((n: number) => {
     const c = col.current; if (!c) return;
@@ -563,11 +570,11 @@ function ChatView({ scope }: { scope: string }) {
   const [below, setBelow] = useState(false);
   const [landedId, setLandedId] = useState<number | null>(null);
   const landTimer = useRef(0);
+  const turnAnchorFrame = useRef(0);
   const prevH = useRef(0);
-  const prevFirst = useRef<number | undefined>(undefined);
   const arrived = useArrivals(items, current);
-  const pendingReading = useRef<ReturnType<typeof captureReading> | undefined>(undefined);
-  const lastReading = useRef<ReturnType<typeof captureReading> | undefined>(undefined);
+  const pendingReading = useRef<ReadingRow[] | undefined>(undefined);
+  const lastReading = useRef<ReturnType<typeof captureReading>>(undefined);
   const shown = useRef(items);
 
   // 为每条 ai 消息找到所属这一轮的 user 消息（供「重跑这一轮」）
@@ -601,9 +608,12 @@ function ChatView({ scope }: { scope: string }) {
     follow.current = !pendingReading.current;
     const el = box.current!, c = col.current!;
     return () => {
+      cancelAnimationFrame(turnAnchorFrame.current);
+      clearTimeout(scrollIdle.current);
       if (!current || pendingReading.current || !shown.current.length) return;
       const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      positions.set(scope, follow.current && atBottom ? "bottom" : captureReading(el, c, shown.current));
+      const saved = follow.current && atBottom ? "bottom" : captureReading(el, c, shown.current)?.saved;
+      if (saved) positions.set(scope, saved);
     };
   }, [current, scope]);
   // 步骤日志、计划卡片里的本机图片（回答正文由 AiMsg 自己填）
@@ -625,14 +635,30 @@ function ChatView({ scope }: { scope: string }) {
   }, [setPad]);
   const toBottom = useCallback(() => {
     const el = box.current; if (!el) return;
+    if (el.scrollTop >= el.scrollHeight - el.clientHeight) return;
+    userScrolling.current = false;
+    wantsUp.current = false;
+    lastReading.current = undefined;
     el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
+  }, []);
+  const keepReading = useCallback((rowsChanged = false) => {
+    const el = box.current, c = col.current, reading = lastReading.current;
+    if (!el || !c || !reading || follow.current || anchorTurnId.current !== null) return;
+    const before = el.scrollTop;
+    // 交给原生平滑滚动，避免渲染时写 scrollTop 把滚动动画取消。
+    if (!rowsChanged && userScrolling.current) return;
+    if (!keepRow(el, reading.anchor)) {
+      restoreReading(el, c, shown.current, reading.saved);
+      lastReading.current = captureReading(el, c, shown.current);
+    }
+    if (el.scrollTop !== before) lastTop.current = el.scrollTop;
   }, []);
 
   useLayoutEffect(() => {
     const el = box.current, c = col.current; if (!el || !c) return;
+    const rowsChanged = shown.current[0]?.id !== items[0]?.id;
     shown.current = items;
-    const first = items[0]?.id;
     if (runningRef.current && !running) holdUntil.current = performance.now() + 1500;
     runningRef.current = running;
     const sameSession = prevSession.current === current;
@@ -650,6 +676,9 @@ function ChatView({ scope }: { scope: string }) {
     // 回答首行定位：刚发出新提问时定位到该轮起点（提问很长时直接贴近回答首行），底部只补刚好够用的留白
     if (chatAnchor && freshUser && latestUser) {
       pendingReading.current = undefined;
+      lastReading.current = undefined;
+      userScrolling.current = false;
+      wantsUp.current = false;
       const targetId = latestUser.id;
       anchoredUsers.current.add(targetId);
       anchorTurnId.current = targetId;
@@ -670,7 +699,8 @@ function ChatView({ scope }: { scope: string }) {
         const neededPad = targetTop <= 16 ? 0 : Math.max(0, Math.round(targetTop + sc.clientHeight - naturalH));
         return { targetTop, neededPad };
       };
-      requestAnimationFrame(() => {
+      cancelAnimationFrame(turnAnchorFrame.current);
+      turnAnchorFrame.current = requestAnimationFrame(() => {
         const sc = box.current;
         const colEl = col.current;
         if (!sc || !colEl) return;
@@ -680,63 +710,49 @@ function ChatView({ scope }: { scope: string }) {
         sc.scrollTop = m.targetTop;
         lastTop.current = sc.scrollTop;
       });
-      prevH.current = el.scrollHeight; prevFirst.current = first;
+      prevH.current = el.scrollHeight;
       return;
     }
 
     const saved = pendingReading.current;
     if (saved) {
       if (!items.length) return;
+      const restored = restoreReading(el, c, items, saved);
+      // 历史还没到、只先画了本机提示：接着等
+      if (!restored && loading) return;
       pendingReading.current = undefined;
-      follow.current = !restoreReading(el, c, items, saved);
+      follow.current = !restored;
       if (!follow.current) {
+        wantsUp.current = false;
         lastReading.current = captureReading(el, c, items);
         lastTop.current = el.scrollTop;
-        settle();
-        setBelow(true);
-        prevH.current = el.scrollHeight; prevFirst.current = first;
-        return;
       }
-    } else if (!follow.current && anchorTurnId.current === null && prevFirst.current !== first &&
-      lastReading.current && restoreReading(el, c, items, lastReading.current)) {
-      lastReading.current = captureReading(el, c, items);
-      lastTop.current = el.scrollTop;
-      settle();
-      prevH.current = el.scrollHeight; prevFirst.current = first;
-      return;
-    }
+    } else keepReading(rowsChanged);
 
-    // 往前加载了一页：保持视线不跳
-    if (prevFirst.current !== undefined && first !== prevFirst.current && el.scrollHeight > prevH.current && !follow.current) {
-      el.scrollTop += el.scrollHeight - prevH.current;
-      lastTop.current = el.scrollTop;
-      settle();
-    } else {
-      settle();
-      if (chatAnchor && anchorTurnId.current !== null) {
-        // 锚定期间不把视线强行拖到底部；超出视口底部时浮出「回到底部 ↓」
-        if (el.scrollHeight - pad.current - el.scrollTop - el.clientHeight > 80) setBelow(true);
-      } else if (follow.current) {
-        const before = el.scrollTop;
-        toBottom();
-        // 只滑真正长出来的那一段；没长高就让上一段接着滑完
-        const dist = Math.min(el.scrollTop - before, el.scrollHeight - prevH.current);
-        if (streamGrow && dist > 0) slide.start(slide.stop() + dist);
-      } else setBelow(true);
-    }
-    prevH.current = el.scrollHeight; prevFirst.current = first;
+    settle();
+    if (chatAnchor && anchorTurnId.current !== null) {
+      if (el.scrollHeight - pad.current - el.scrollTop - el.clientHeight > 80) setBelow(true);
+    } else if (follow.current) {
+      const before = el.scrollTop;
+      toBottom();
+      // 只滑真正长出来的那一段；没长高就让上一段接着滑完
+      const dist = Math.min(el.scrollTop - before, el.scrollHeight - prevH.current);
+      if (streamGrow && dist > 0) slide.start(slide.stop() + dist);
+    } else setBelow(true);
+    prevH.current = el.scrollHeight;
   }, [items, chatAnchor, current, running]);
   // 不经过 items 的高度变化（步骤收起的过渡、图片载入、输入框一侧变高变矮）也在画之前摆好
   useEffect(() => {
     const el = box.current, c = col.current; if (!el || !c) return;
     const ro = new ResizeObserver(() => {
+      keepReading();
       settle();
       if (runningRef.current && follow.current && anchorTurnId.current === null) toBottom();
       prevH.current = el.scrollHeight;
     });
     ro.observe(c); ro.observe(el);
     return () => ro.disconnect();
-  }, [settle, toBottom]);
+  }, [keepReading, settle, toBottom]);
   useLayoutEffect(() => () => slide.reset(), [slide, current]);
   useEffect(() => {
     if (!chatAnchor) { anchorTurnId.current = null; setPad(0); }
@@ -749,6 +765,9 @@ function ChatView({ scope }: { scope: string }) {
     if (!target) return;
     const el = box.current!;
     follow.current = false;
+    userScrolling.current = false;
+    wantsUp.current = false;
+    lastReading.current = undefined;
     anchorTurnId.current = null;
     // DSH turn-nav-jump：远处先跳到只差 480px，最后一段弹簧滑进去；落点短线在行上方 8px，留 24px 让它露出来
     glideScroll(el, () => el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 24);
@@ -762,6 +781,25 @@ function ChatView({ scope }: { scope: string }) {
 
   // 代码块的复制和换行按钮、本机链接和图片（markdown.ts 生成的）
   const local = useLocalLinks();
+  const finishScroll = () => {
+    if (!userScrolling.current) return;
+    clearTimeout(scrollIdle.current);
+    userScrolling.current = wantsUp.current = false;
+    // 手势期间有图片改变了行高的话，现在补齐，免得打断原生滚动。
+    keepReading();
+  };
+  const markScrollActive = () => {
+    userScrolling.current = true;
+    clearTimeout(scrollIdle.current);
+    scrollIdle.current = window.setTimeout(finishScroll, SCROLL_IDLE_MS);
+  };
+  const startScroll = (el: HTMLElement, up: boolean) => {
+    stopGlide(el);
+    gestureMoved.current = false;
+    markScrollActive();
+    wantsUp.current = up;
+    anchorTurnId.current = null;
+  };
   const onClick = (e: React.MouseEvent) => {
     if (local.onClick(e)) return;
     const t = e.target as HTMLElement;
@@ -778,13 +816,41 @@ function ChatView({ scope }: { scope: string }) {
     <div className={"chat-wrap" + (viewMode === "trace" ? " is-trace" : "")}>
       {local.overlay}
       <SelectionBar host={box} pick={answerPick} onQuote={quoteToComposer} onRemember={rememberPicked} />
-      <div className="chat" ref={box} onClick={onClick} onContextMenu={local.onContextMenu} onKeyDown={local.onKeyDown}
-        onWheel={(e) => { if (e.deltaY) anchorTurnId.current = null; }}
-        onTouchMove={() => { anchorTurnId.current = null; }}
-        onPointerDown={(e) => { if (e.target === e.currentTarget) anchorTurnId.current = null; /* 拖滚动条 */ }}
+      <div className="chat" ref={box} tabIndex={0} onClick={onClick} onContextMenu={local.onContextMenu}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finishScroll(); }}
+        onScrollEnd={() => { if (gestureMoved.current) finishScroll(); }}
+        onKeyDown={(e) => {
+          local.onKeyDown(e);
+          if (e.defaultPrevented || (e.target as Element).closest("input, textarea, [contenteditable]")) return;
+          if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home") startScroll(e.currentTarget, true);
+          else if (e.key === " " && e.target === e.currentTarget) startScroll(e.currentTarget, e.shiftKey);
+          else if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === "End") startScroll(e.currentTarget, false);
+          else wantsUp.current = false;
+        }}
+        onWheel={(e) => { if (e.deltaY && !e.ctrlKey) startScroll(e.currentTarget, e.deltaY < 0); }}
+        onTouchStart={(e) => { touchY.current = e.touches[0]?.clientY; wantsUp.current = false; }}
+        onTouchMove={(e) => {
+          const y = e.touches[0]?.clientY;
+          if (y !== undefined && touchY.current !== undefined && y !== touchY.current) startScroll(e.currentTarget, y > touchY.current);
+          touchY.current = y;
+        }}
+        onPointerDown={(e) => {
+          wantsUp.current = false;
+          if (e.pointerType === "mouse" && e.target === e.currentTarget) startScroll(e.currentTarget, true);
+        }}
+        onPointerUp={() => { wantsUp.current = false; }}
+        onLoadCapture={(e) => {
+          const row = e.target instanceof HTMLImageElement && e.target.closest<HTMLDivElement>(".row-skip[data-laid-out]");
+          if (row) { delete row.dataset.laidOut; scheduleRowMeasure(row); }
+        }}
         onScroll={(e) => {
           const el = e.currentTarget, top = el.scrollTop;
-          if (pendingReading.current) return;
+          if (pendingReading.current || top === lastTop.current) return;
+          if (userScrolling.current) {
+            gestureMoved.current = true;
+            markScrollActive();
+          }
+          const upward = Math.max(0, top) < Math.max(0, lastTop.current);
           if (top < lastTop.current - 1) anchorTurnId.current = null;
           lastTop.current = top;
           // 往上滚时收掉视口以下的留白，看不见，也不影响位置
@@ -794,10 +860,21 @@ function ChatView({ scope }: { scope: string }) {
           if (atBottom) setBelow(false);
           lastReading.current = follow.current || !col.current ? undefined : captureReading(el, col.current, shown.current);
           prevH.current = el.scrollHeight;
+          if (wantsUp.current && upward && !follow.current && lastReading.current && top < el.clientHeight * 2 &&
+            el.scrollHeight - pad.current - el.clientHeight >= 80) {
+            if (loadOlder(true)) wantsUp.current = false;
+          }
         }}>
         <div className="col-clip">
         <div className="col" ref={col}>
-          {hasMore && <button type="button" className="more" disabled={loading} onClick={() => { follow.current = false; loadOlder(); }}>{loading ? "加载中…" : "加载更早的内容"}</button>}
+          {hasMore && <button type="button" className="more" disabled={loading} onClick={() => {
+            follow.current = false;
+            anchorTurnId.current = null;
+            userScrolling.current = false;
+            wantsUp.current = false;
+            if (box.current && col.current) lastReading.current = captureReading(box.current, col.current, shown.current);
+            loadOlder();
+          }}>{loading ? "加载中…" : "加载更早的内容"}</button>}
           {loading && !items.length && current && <div className="chat-loading" role="status">正在加载对话…</div>}
           {items.map((it) => (
             <RowWrap
@@ -819,6 +896,9 @@ function ChatView({ scope }: { scope: string }) {
       {below && (
         <button type="button" className="newbelow" onClick={() => {
           anchorTurnId.current = null;
+          userScrolling.current = false;
+          wantsUp.current = false;
+          lastReading.current = undefined;
           setPad(0);
           const el = box.current!;
           glideScroll(el, () => el.scrollHeight - el.clientHeight);

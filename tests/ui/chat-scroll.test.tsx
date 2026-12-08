@@ -1,5 +1,5 @@
-import { chat, conv, got, list, show } from "./mount";
-import { expect, test } from "vitest";
+import { chat, conv, got, list, push, show } from "./mount";
+import { afterEach, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
 import { useC2 } from "../../src/store";
@@ -23,6 +23,12 @@ const more = () => page.getByRole("button", { name: "加载更早的内容" });
 const older = () => got("chat_history").filter((m) => m.before != null);
 const reply = (session: string, events: ChatEvent[], more = false, before?: number) =>
   chat({ t: "history", session, events, more, before });
+
+const originalPrefs = useUiPrefs.getState();
+afterEach(() => {
+  originalPrefs.setShowTurnNav(originalPrefs.showTurnNav);
+  originalPrefs.setChatAnchor(originalPrefs.chatAnchor);
+});
 
 function View() {
   const current = useC2((s) => s.current);
@@ -90,6 +96,51 @@ test.each(["id", "ordinal", "missing"])("没有缓存时等异步历史再恢复
   else await reply(id, mode === "ordinal" ? events : events.slice(3));
   await expect.element(row(7)).toBeInTheDocument();
   await expect.poll(() => Math.abs(topOf(userRow(7)) - before)).toBeLessThan(2);
+});
+
+test("没有缓存、先画出本机提示时，也等历史到了再恢复", async () => {
+  const id = "scroll-async-note";
+  await start(id);
+  await reply(id, all.slice(0, -3));
+  await expect.element(row(23)).toBeInTheDocument();
+  await readAt(7);
+  const before = topOf(userRow(7));
+  dropPage(id, "c1");
+  useC2.getState().open(`${id}-other`);
+  await reply(`${id}-other`, seal([user("Other conversation")]));
+  await expect.element(page.getByText("Other conversation")).toBeVisible();
+  useC2.getState().localNoteFor(id, "Background note", "warn");
+  useC2.getState().open(id);
+  await expect.element(page.getByText("Background note")).toBeVisible();
+  await reply(id, all.slice(3));
+  await expect.element(row(7)).toBeInTheDocument();
+  await expect.poll(() => Math.abs(topOf(userRow(7)) - before)).toBeLessThan(2);
+});
+
+test("切账号后再切回来，不恢复之前的位置，也不带回翻过的旧页", async () => {
+  const id = "scroll-account";
+  await start(id);
+  await reply(id, all.slice(cut), true);
+  await more().click();
+  await expect.poll(older).toMatchObject([{ session: id, before: cut + 1 }]);
+  await reply(id, all.slice(0, cut), false, cut + 1);
+  await expect.element(row(5)).toBeInTheDocument();
+  await readAt(5);
+  try {
+    await useC2.getState().switchAccount("c2");
+    await expect.poll(() => useC2.getState().prefs.active).toBe("c2");
+    await push("c2ly-status", "online");
+  } finally {
+    await useC2.getState().switchAccount("c1");
+    await expect.poll(() => useC2.getState().prefs.active).toBe("c1");
+    await push("c2ly-status", "online");
+  }
+  await list(conv(id), conv(`${id}-other`));
+  useC2.getState().open(id);
+  await reply(id, all.slice(cut), true);
+  await expect.element(row(24)).toBeInTheDocument();
+  await expect.element(row(5)).not.toBeInTheDocument();
+  await expect.poll(bottomGap).toBeLessThan(2);
 });
 
 test("离开前跟着底部，重新打开时跟上新消息", async () => {

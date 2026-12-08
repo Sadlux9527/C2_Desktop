@@ -217,31 +217,46 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (id && isLocal(id) && !(await get().sendConvBack(id))) throw new Error("对话没能送回云端");
   };
 
-  const historyRequests = new WeakMap<Timeline, { before?: number }>();
-  const loadHistory = (id: string, before?: number) => {
-    cancelExportForHistory(id);
+  type HistoryRequest = { before?: number; timer?: number };
+  const historyRequests = new WeakMap<Timeline, HistoryRequest>();
+  // null: 自动翻页失败，等按钮成功翻过这一页才恢复。
+  const autoHistory = new Map<string, number | null>();
+  const clearHistoryRequest = (timeline: Timeline) => {
+    clearTimeout(historyRequests.get(timeline)?.timer);
+    historyRequests.delete(timeline);
+  };
+  const loadHistory = (id: string, before?: number, automatic = false) => {
+    if (!automatic) cancelExportForHistory(id);
     const s = get();
-    const main = id === s.current ? tl : null;
-    const split = id === s.splitSession ? splitTl : null;
-    const ticket = { before };
-    if (main) historyRequests.set(main, ticket);
+    const main = id === s.current && (!before || before === oldestId) ? tl : null;
+    const split = id === s.splitSession && (!before || before === splitOldestId) ? splitTl : null;
+    const ticket: HistoryRequest = { before };
+    if (main) { clearHistoryRequest(main); historyRequests.set(main, ticket); }
     if (split) historyRequests.set(split, ticket);
     if (main || split) set({ ...(main ? { loading: true } : {}), ...(split ? { splitLoading: true } : {}) });
     const stillMain = () => main && tl === main && get().current === id && historyRequests.get(main) === ticket;
     const stillSplit = () => split && splitTl === split && get().splitSession === id && historyRequests.get(split) === ticket;
+    const failed = (detail: string) => {
+      const why = `对话没有加载出来：${detail}`;
+      if (main && stillMain()) {
+        if (automatic) autoHistory.set(id, null);
+        clearHistoryRequest(main); main.note(why, "err"); sync({ loading: false });
+      }
+      if (split && stillSplit()) { clearHistoryRequest(split); split.note(why, "err"); set({ splitLoading: false }); syncSplit(); }
+    };
+    if (automatic) ticket.timer = window.setTimeout(() => failed("等待历史回包超时"), 12_000);
     const source = isLocal(id)
       ? localPage(id, before, () => !!(stillMain() || stillSplit()))
       : control({ t: "chat_history", session: id, before: before ?? null });
-    source.catch((e) => {
-      const why = `对话没有加载出来：${e?.message || e}`;
-      if (main && stillMain()) { historyRequests.delete(main); main.note(why, "err"); sync({ loading: false }); }
-      if (split && stillSplit()) { historyRequests.delete(split); split.note(why, "err"); set({ splitLoading: false }); syncSplit(); }
-    });
+    source.catch((e) => failed(e?.message || String(e)));
   };
-  const finishHistory = (timeline: Timeline, before?: number) => {
-    const current = historyRequests.get(timeline);
-    if (current && (current.before ?? null) !== (before ?? null)) return false;
-    historyRequests.delete(timeline);
+  const finishHistory = (timeline: Timeline, before: number | undefined, next: number | undefined, more: boolean) => {
+    const request = historyRequests.get(timeline);
+    // 新的首页可能已经覆盖了等待中的游标；那一页再回来也不能拼接。
+    if (request && (request.before ?? null) !== (before ?? null)) {
+      if (before != null || (more && request.before === next)) return false;
+    }
+    clearHistoryRequest(timeline);
     return true;
   };
 
@@ -252,7 +267,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     resetSessionState() {
       turnSnapshots.clear(); pendingSessionNotes.clear();
       oldestId = undefined;
-      clearOlderHistory(); clearReadingPositions();
+      clearOlderHistory(); clearReadingPositions(); autoHistory.clear();
       deskCreationListener = undefined;
       sessionList.reset(); resetConnectionQuota(); resetChatExports();
     },
@@ -353,7 +368,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (v.t === "history") {
       if (!v.before) { onHandoffHistory(v.session, v.events || []); onHistoryUsers(s.prefs.active, v.session, v.events || []); }
       if (chatExports.consumeHistory(v)) return;
-      if (v.session === s.splitSession && splitTl) {
+      if (v.session === s.splitSession && splitTl && (!v.before || v.before === splitOldestId)) {
         if (!v.before) resetSplitStream();
         else flushSplitStream();
         const curSplit = s.sessions.find((c) => c.id === s.splitSession);
@@ -361,11 +376,11 @@ export const useC2 = create<C2State>((set, get, api) => {
         if (v.events?.length) splitOldestId = v.events[0].id;
         if (!v.before && !curSplit?.running) splitTl.expireCards();
         if (!v.before) for (const e of v.events || []) if (e.kind === "user") removeSplitEcho(e.text, e.at);
-        set({ splitHasMore: !!v.more, ...(finishHistory(splitTl, v.before) ? { splitLoading: false } : {}) });
+        set({ splitHasMore: !!v.more, ...(finishHistory(splitTl, v.before, splitOldestId, !!v.more) ? { splitLoading: false } : {}) });
         syncSplit();
         if (v.session !== s.current) return;
       }
-      if (v.session !== s.current || !tl) return;
+      if (v.session !== s.current || !tl || (v.before && v.before !== oldestId)) return;
       const cur = s.sessions.find((c) => c.id === s.current);
       const evs: ChatEvent[] = v.events || [];
       const page = { events: evs, more: !!v.more };
@@ -395,7 +410,14 @@ export const useC2 = create<C2State>((set, get, api) => {
         tl.loadPage(evs, !!v.before, !!cur?.running, page.more);
         if (retained?.events.length) tl.loadPage(retained.events, true, !!cur?.running, retained.more);
       }
-      if (v.before && v.before === oldestId && latestHistory) rememberOlder(v.session, owner, latestHistory, page);
+      if (v.before) {
+        if (latestHistory) rememberOlder(v.session, owner, latestHistory, page);
+        if (historyRequests.get(tl)?.before === v.before) {
+          // 游标往前走了就解开；没走的这一格不再自动请求，失败过的仍等按钮
+          if (evs[0]?.id && evs[0].id !== v.before) autoHistory.delete(v.session);
+          else if (autoHistory.get(v.session) !== null) autoHistory.set(v.session, v.before);
+        }
+      }
       oldestId = retained?.events[0]?.id ?? (v.before && !evs.length ? oldestId : evs[0]?.id);
       if (!v.before && !cur?.running) tl.expireCards();
       if (!v.before) {
@@ -405,7 +427,8 @@ export const useC2 = create<C2State>((set, get, api) => {
         const idleMsg = checkIdleAdvice(v.session, tl.context, !!cur?.running, cloudOn(get()), get().handoff === v.session);
         if (idleMsg) tl.note(idleMsg, "warn", true);
       }
-      sync({ hasMore: retained?.more ?? page.more, ...(finishHistory(tl, v.before) ? { loading: false } : {}) }); return;
+      const hasMore = retained?.more ?? page.more;
+      sync({ hasMore, ...(finishHistory(tl, v.before, oldestId, hasMore) ? { loading: false } : {}) }); return;
     }
     if (v.t !== "event") return;
     const kind: string = v.kind;
@@ -854,7 +877,17 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (c && c === get().handoff) { dropHandoff(); set({ handoff: null }); get().localNote("已停下，没有开新对话。"); } // 只写了一半的摘要不带走
       if (c) control({ t: "chat_stop", session: c }).catch(() => {});
     },
-    loadOlder() { const c = get().current; if (c && oldestId !== undefined) loadHistory(c, oldestId); },
+    loadOlder(automatic = false) {
+      const { current, loading, hasMore } = get();
+      const before = oldestId;
+      if (!current || loading || !before) return false;
+      if (automatic) {
+        const last = autoHistory.get(current);
+        if (!hasMore || last === null || last === before || chatExports.hasHistoryJob(current)) return false;
+      }
+      loadHistory(current, before, automatic);
+      return true;
+    },
     async answer(session, qid, answer) {
       await control({ t: "chat_answer", session, id: qid, answer });
       set((st) => {

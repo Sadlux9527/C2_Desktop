@@ -48,6 +48,13 @@ test("超过 40 个对话，先丢最久没打开的；刚重新打开过的留�
   expect((await cache.readPage(id(1)))?.events).toEqual(page(1));
 }, 40_000);
 
+test("最新页和翻过的旧页接不上时，旧页连同那次的首页一起丢掉", () => {
+  const range = (a: number, b: number): ChatEvent[] => Array.from({ length: b - a + 1 }, (_, i) => ({ kind: "user", text: `第 ${a + i} 条`, id: a + i, at: a + i }));
+  cache.rememberOlder("gap", "", { events: range(11, 20), more: true }, { events: range(1, 10), more: false });
+  expect(cache.rebaseOlder("gap", "", { events: range(31, 40), more: true })).toBeUndefined();
+  expect(cache.peekHistoryHead("gap", "")).toBeNull();
+});
+
 test("内容相同才算同一页", () => {
   const a = page(1);
   expect(cache.samePage(a, page(1))).toBe(true);

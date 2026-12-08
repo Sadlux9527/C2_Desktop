@@ -123,6 +123,10 @@ export function createExports(set: SetC2, get: GetC2, isLocal: (id: string) => b
     }
   }
 
+  function hasHistoryJob(session: string) {
+    return exportJob?.session === session || fullExportJob?.session === session || peekJob?.session === session;
+  }
+
   transport.onConn((conn) => { if (conn !== "ready" && conn !== "connecting") reset(); });
 
   function consumeTranscript(v: any) {
@@ -147,9 +151,10 @@ export function createExports(set: SetC2, get: GetC2, isLocal: (id: string) => b
   }
 
   function consumeHistory(v: any) {
-    if (peekJob && v.session === peekJob.session) {
-      peekJob.events = (v.events || []).concat(peekJob.events);
-      if (v.more && v.events?.length && peekJob.events.length < 160) return true;
+    if (peekJob && v.session === peekJob.session && v.before == null) {
+      // 摘要只取末尾，但服务器余下的导出页也要收完，不能当成首页画出来。
+      if (peekJob.events.length < 160) peekJob.events = (v.events || []).concat(peekJob.events);
+      if (v.more && v.events?.length) return true;
       const job = peekJob; peekJob = null;
       clearTimeout(job.timer);
       const conv: Partial<Session> = get().sessions.find((c) => c.id === job.session) || {};
@@ -187,5 +192,5 @@ export function createExports(set: SetC2, get: GetC2, isLocal: (id: string) => b
     return false;
   }
 
-  return { actions, consumeTranscript, consumeHistory, consumeError, reset, cancelForHistory };
+  return { actions, consumeTranscript, consumeHistory, consumeError, reset, cancelForHistory, hasHistoryJob };
 }

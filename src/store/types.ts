@@ -146,7 +146,7 @@ export interface C2State {
   continueTask(session: string): Promise<void>;
   markUnread(id: string): void;
   open(id: string): void; newChat(): void; send(text: string, images: { media_type: string; data: string }[], expectedSession?: string | null, directRewind?: Pick<Rewind, "session" | "at" | "atMs">, onSession?: (session: string) => void): Promise<void>;
-  stop(): void; loadOlder(): void; answer(session: string, qid: string, answer: unknown): Promise<void>;
+  stop(): void; loadOlder(automatic?: boolean): boolean; answer(session: string, qid: string, answer: unknown): Promise<void>;
   consentReply(id: string, allow: boolean, remember?: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;
   setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "filesPlace" | "exportWork", value: any): Promise<void>;
   saveSnippets(snippets: Snippet[]): void;

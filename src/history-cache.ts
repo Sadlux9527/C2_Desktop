@@ -44,8 +44,8 @@ export function rememberOlder(session: string, account: string, head: HistoryPag
 
 export function rebaseOlder(session: string, account: string, head: HistoryPage): HistoryPage | undefined {
   const key = pageKey(session, account), older = olderForHead(session, account, head);
-  if (!head.more) olderHistory.delete(key);
-  else if (older) olderHistory.set(key, { ...older, head });
+  if (head.more && older) olderHistory.set(key, { ...older, head });
+  else olderHistory.delete(key);
   return older;
 }
 let dbPromise: Promise<IDBDatabase | null> | null = null;

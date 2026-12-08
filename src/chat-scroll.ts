@@ -1,14 +1,15 @@
 import type { Item } from "./timeline";
 
-type ReadingRow = { eventId?: number; kind: Item["k"]; index: number; top: number };
+export type ReadingRow = { eventId?: number; kind: Item["k"]; index: number; top: number };
 type ReadingPosition = ReadingRow[] | "bottom";
+type RowAnchor = { row: Element; top: number };
 let positions = new Map<string, ReadingPosition>();
 
 export const readingPositions = () => positions;
 export function clearReadingPositions() { positions = new Map(); }
 
 // 每个条目占一行，只有「加载更早」在条目之前。二分查找，不量完整列。
-export function topRow(rows: HTMLCollection, top: number, start: number, end: number): number {
+function topRow(rows: HTMLCollection, top: number, start: number, end: number): number {
   let lo = start, hi = end;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
@@ -18,33 +19,67 @@ export function topRow(rows: HTMLCollection, top: number, start: number, end: nu
   return lo;
 }
 
-export function captureReading(box: HTMLElement, col: HTMLElement, items: Item[]): ReadingRow[] {
-  const rows = col.children, start = rows[0]?.classList.contains("more") ? 1 : 0;
+const firstMessage = (col: HTMLElement) => col.firstElementChild?.classList.contains("more") ? 1 : 0;
+
+export function pinRow(box: HTMLElement, col: HTMLElement, count = col.children.length - firstMessage(col)) {
+  const rows = col.children, start = firstMessage(col);
+  const end = start + count;
   const top = box.getBoundingClientRect().top;
-  const index = Math.min(items.length - 1, topRow(rows, top, start, start + items.length) - start);
+  const i = topRow(rows, top, start, end);
+  if (i >= end) return;
+  const row = rows[i];
+  return { row, top: row.getBoundingClientRect().top - top, index: i - start };
+}
+
+export function keepRow(box: HTMLElement, anchor: RowAnchor): boolean {
+  if (!anchor.row.isConnected) return false;
+  const view = box.getBoundingClientRect();
+  const shift = anchor.row.getBoundingClientRect().top - view.top - anchor.top;
+  const scale = view.height / box.offsetHeight || 1;
+  if (Math.abs(shift) >= 1) box.scrollTop += shift / scale;
+  return true;
+}
+
+export function captureReading(box: HTMLElement, col: HTMLElement, items: Item[]) {
+  const anchor = pinRow(box, col, items.length);
+  if (!anchor) return;
+  const { index } = anchor;
+  const top = box.getBoundingClientRect().top, start = firstMessage(col);
   const saved: ReadingRow[] = [];
   for (const i of [index, index + 1, index - 1, index + 2, index - 2]) {
-    const item = items[i], row = rows[start + i];
-    if (item && row) saved.push({ eventId: item.eventId, kind: item.k, index: i, top: row.getBoundingClientRect().top - top });
+    const item = items[i], row = col.children[start + i];
+    if (item && row) saved.push({ eventId: item.eventId, kind: item.k, index: i, top: i === index ? anchor.top : row.getBoundingClientRect().top - top });
   }
-  return saved;
+  return { anchor, saved };
 }
 
 export function restoreReading(box: HTMLElement, col: HTMLElement, items: Item[], saved: ReadingRow[]): boolean {
-  const start = col.firstElementChild?.classList.contains("more") ? 1 : 0;
+  const start = firstMessage(col);
   const locate = (a: ReadingRow) => a.eventId === undefined
     ? (items[a.index]?.k === a.kind ? a.index : -1)
     : items.findIndex((it) => it.eventId === a.eventId && it.k === a.kind);
-  for (const a of saved) {
-    const index = locate(a);
-    if (index < 0) continue;
+  const place = (index: number, top: number) => {
+    if (index < 0) return false;
     const row = col.children[start + index];
-    if (!row) continue;
-    // Replayed rows can still have an intrinsic placeholder from content-visibility.
+    if (!row) return false;
+    // 重放后有些行仍可能只占着 content-visibility 的占位高度。
     box.dataset.restoring = "";
-    box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - a.top;
+    keepRow(box, { row, top });
     delete box.dataset.restoring;
     return true;
+  };
+  for (const a of saved) {
+    if (place(locate(a), a.top)) return true;
+  }
+  const id = saved.find((a) => a.eventId !== undefined)?.eventId;
+  if (id !== undefined) {
+    // 附近几行都不在这一页时，退到当前已加载的最近一条历史记录。
+    let nearest = -1, gap = Infinity;
+    for (let i = 0; i < items.length; i++) {
+      const key = items[i].eventId;
+      if (key !== undefined && Math.abs(key - id) < gap) { nearest = i; gap = Math.abs(key - id); }
+    }
+    return place(nearest, 0);
   }
   return false;
 }
