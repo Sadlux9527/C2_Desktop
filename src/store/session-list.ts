@@ -16,20 +16,37 @@ interface SessionHooks {
   queueNote(id: string, text: string): void;
 }
 
+/** 全文搜索发出去以后，等服务器回包最多这么久 */
+const SEARCH_REPLY_MS = 10_000;
+
 export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2State>["subscribe"], { loadHistory, mark, queueNote }: SessionHooks) {
   const backJobs = new Map<string, Promise<boolean>>();
   let searchTimer = 0;
+  let replyTimer = 0;
   let sessionsFromServer = false;
   let accountVersion = 0;
   let localList: LocalConv[] = [];
   // 搜索：服务器和本机各回各的，同一个词的合在一起
   let found = { q: "", server: {} as Record<string, string>, local: {} as Record<string, string> };
+  // 全文搜索在等什么：wait 是打完字到发出去之间那一小会儿，之后服务器和本机各回各的
+  let pending = { q: "", wait: false, server: false, local: false };
+  const online = () => get().conn === "ready" && get().status === "online";
+  const settle = (part?: "server" | "local") => {
+    if (part) pending[part] = false;
+    if (!pending.server) clearTimeout(replyTimer);
+    const searching = pending.wait || pending.server || pending.local;
+    if (get().searching !== searching) set({ searching });
+  };
   const showHits = (q: string, part: "server" | "local", map: Record<string, string>) => {
     if (q !== get().filter) return;
     if (found.q !== q) found = { q, server: {}, local: {} };
     found[part] = map;
     set({ hits: { ...found.local, ...found.server } });
+    // 还没发出去就到的，是上一次搜同一个词的回包，这一次的照样要发、要等
+    if (pending.q === q && !pending.wait) settle(part);
   };
+  // 断线后服务器不会再回这一次了
+  subscribe(() => { if (pending.server && !online()) settle("server"); });
   const onServer = (list: Session[]) => list.filter((c) => !c.local);
   const account = () => String(get().usage?.me || get().prefs.me || "");
   const isLocal = (id: string | null | undefined) => !!id && !!get().sessions.find((c) => c.id === id)?.local;
@@ -102,6 +119,8 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
 
   function reset() {
     clearTimeout(searchTimer);
+    clearTimeout(replyTimer);
+    pending = { q: "", wait: false, server: false, local: false };
     backJobs.clear();
     found = { q: "", server: {}, local: {} };
     localList = [];
@@ -175,13 +194,26 @@ export function createSessionList(set: SetC2, get: GetC2, subscribe: StoreApi<C2
     },
     search(q) {
       const filter = q.trim().toLowerCase();
-      set({ filter, hits: filter.length < 2 ? {} : get().hits });
       clearTimeout(searchTimer);
+      clearTimeout(replyTimer);
+      // 没连上、本机也没有存对话时没处可搜，不显示「正在搜索」
+      pending = { q: filter, wait: filter.length >= 2 && (online() || localList.length > 0), server: false, local: false };
+      set({ filter, searching: pending.wait, ...(filter.length < 2 ? { hits: {} } : {}) });
+      if (filter.length < 2) return;
       const version = accountVersion;
-      if (filter.length >= 2) searchTimer = window.setTimeout(() => {
-        control({ t: "chat_search", q: filter }).catch(() => {});
+      searchTimer = window.setTimeout(() => {
+        const sent = pending = { q: filter, wait: false, server: online(), local: localList.length > 0 };
+        const done = (part: "server" | "local") => { if (pending === sent) settle(part); };
+        if (sent.server) {
+          control({ t: "chat_search", q: filter }).catch(() => done("server"));
+          // 发出去了不等于会回：到时间还没回就不等了，已有的结果留着
+          replyTimer = window.setTimeout(() => done("server"), SEARCH_REPLY_MS);
+        }
         // 本机的对话在本机搜（断线时也行），两边的结果合在一起
-        if (localList.length) void searchLocal(account(), filter).then((map) => { if (version === accountVersion) showHits(filter, "local", map); });
+        if (sent.local) void searchLocal(account(), filter)
+          .then((map) => { if (version === accountVersion) showHits(filter, "local", map); }, () => {})
+          .finally(() => { if (version === accountVersion) done("local"); });
+        settle();
       }, 250);
     },
   };

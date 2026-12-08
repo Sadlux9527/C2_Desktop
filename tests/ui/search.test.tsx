@@ -1,5 +1,5 @@
-import { chat, conv, list, show } from "./mount";
-import { beforeEach, expect, test } from "vitest";
+import { chat, conv, got, list, push, show } from "./mount";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SearchPalette } from "../../src/components/SearchPalette";
 import { useC2 } from "../../src/store";
@@ -14,6 +14,11 @@ beforeEach(async () => {
   );
   useC2.getState().openSearch("all");
   await show(<SearchPalette />);
+});
+
+afterEach(async () => {
+  useC2.getState().search("");
+  await push("c2ly-status", "online");
 });
 
 test("一条结果一行：标题、项目名、时间；只有全文命中才多一行摘录", async () => {
@@ -56,4 +61,51 @@ test("搜文件夹不用打全，名字里有的排在前面", async () => {
   await expect.poll(titles).toEqual(["design-export-site", "my-desk"]);
   await userEvent.fill(page.getByPlaceholder("搜索", { exact: true }), "mdk");
   await expect.poll(titles).toEqual(["my-desk"]);
+});
+
+const input = page.getByPlaceholder("搜索", { exact: true });
+const searchingNote = page.getByText("正在搜索对话内容…", { exact: true });
+const noMatch = page.getByText("没有匹配结果", { exact: true });
+const asked = (q: string) => got("chat_search").filter((m) => m.q === q).length;
+
+test("全文搜索发出去、还没回来时显示正在搜索，回了空结果才说没有匹配结果", async () => {
+  await userEvent.fill(input, "找不到的内容");
+  await expect.element(searchingNote).toBeVisible();
+  await expect.element(noMatch).not.toBeInTheDocument();
+  await expect.poll(() => asked("找不到的内容")).toBe(1);
+  await expect.element(searchingNote).toBeVisible();
+  await chat({ t: "chat_search_hits", q: "找不到的内容", hits: [] });
+  await expect.element(noMatch).toBeVisible();
+  await expect.element(searchingNote).not.toBeInTheDocument();
+});
+
+test("搜索发出去以后断线就不再等；没连上时搜，不显示正在搜索", async () => {
+  await userEvent.fill(input, "发出去才断线");
+  await expect.poll(() => asked("发出去才断线")).toBe(1);
+  await expect.element(searchingNote).toBeVisible();
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await expect.element(noMatch).toBeVisible();
+  await userEvent.fill(input, "离线时搜");
+  await expect.element(noMatch).toBeVisible();
+  await expect.element(searchingNote).not.toBeInTheDocument();
+});
+
+test("同一个词改走又改回来，上一次的回包先到：这一次照样发出去", async () => {
+  await userEvent.fill(input, "来回的词");
+  await expect.poll(() => asked("来回的词")).toBe(1);
+  await userEvent.fill(input, "别的词");
+  await userEvent.fill(input, "来回的词");
+  await chat({ t: "chat_search_hits", q: "来回的词", hits: [] });
+  await expect.poll(() => asked("来回的词")).toBe(2);
+});
+
+test("搜索发出去了服务器一直不回：到时间不再等，说没有匹配结果", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await userEvent.fill(input, "一直不回的词");
+    await expect.element(searchingNote).toBeVisible();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked("一直不回的词")).toBe(1);
+    await expect.element(noMatch).toBeVisible();
+  } finally { vi.useRealTimers(); }
 });

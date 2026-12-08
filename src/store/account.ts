@@ -68,7 +68,7 @@ export function bindAccount(set: SetC2, get: GetC2, hooks: AccountHooks) {
     resetAccountServices();
     set({
       sessions: [], awaitingSessions: {}, unreadSessions: {}, draftInsert: null, loading: false,
-      hits: {}, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
+      hits: {}, searching: false, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
       shell: get().shell.filter((r) => !r.cloud),
       consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
       usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,

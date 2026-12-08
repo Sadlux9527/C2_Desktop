@@ -714,7 +714,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       consent: "skip", denyAsk: false, writesInFolder: false, net: true, hooks: false, keepRunning: false, mcp: [], askFirst: false, filesPlace: "", exportWork: false, me: "",
     },
     model: "", effort: "", folder: "", planBy: {}, newPlace: "computer",
-    filter: "", hits: {},
+    filter: "", hits: {}, searching: false,
     flash: null, lastActivity: Date.now(), lastKind: "",
     error: "",
     switchJob: null,

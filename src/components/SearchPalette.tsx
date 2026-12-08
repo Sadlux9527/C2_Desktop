@@ -48,6 +48,7 @@ export function SearchPalette() {
     tab: st.searchTab,
     sessions: st.sessions,
     hits: st.hits,
+    searching: st.searching,
     folders: st.prefs.folders,
     snippets: st.prefs.snippets,
     where: folderOf(st),
@@ -229,7 +230,9 @@ export function SearchPalette() {
 
         <div className="spal-list" ref={listRef} role="listbox">
           {!items.length ? (
-            <div className="spal-empty">没有匹配结果</div>
+            <div className="spal-empty">
+              {s.searching && (s.tab === "all" || s.tab === "sessions") ? "正在搜索对话内容…" : "没有匹配结果"}
+            </div>
           ) : (
             items.map((it, i) => {
               const showHead = i === 0 || items[i - 1].group !== it.group;
