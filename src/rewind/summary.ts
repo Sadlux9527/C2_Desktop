@@ -35,12 +35,12 @@ export function formatRestoreConfirmBody(preview: RestorePreview): string {
       lines.push(`⚠ 其中 ${preview.manualCount} 项在你停下对话后被手动修改过，恢复将会覆盖这些改动！`);
     }
     if (preview.otherSessionCount > 0) {
-      lines.push(`⚠ 其中 ${preview.otherSessionCount} 项同时被当前目录里的其他会话改过。`);
+      lines.push(`⚠ 其中 ${preview.otherSessionCount} 项同时被当前目录里的其他对话改过。`);
     }
     const labelOf = (d: RestoreDiffItem) => {
       const tag = d.status === "A" ? "将删除(新增)" : d.status === "D" ? "将恢复(已删)" : d.status === "R" ? "将改回原名" : "将还原(修改)";
       const name = d.status === "R" && d.oldPath ? `${d.path} → ${d.oldPath}` : d.path;
-      const flags = [d.manual ? "⚠ 手动修改" : "", d.otherSession ? "其他会话改过" : ""].filter(Boolean);
+      const flags = [d.manual ? "⚠ 手动修改" : "", d.otherSession ? "其他对话改过" : ""].filter(Boolean);
       return `• [${tag}] ${name}${flags.length ? `（${flags.join("，")}）` : ""}`;
     };
     for (const d of preview.diffs.slice(0, 15)) lines.push(labelOf(d));

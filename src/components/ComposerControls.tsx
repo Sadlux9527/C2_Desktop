@@ -120,8 +120,8 @@ export function PlusMenu({
           )}
           <PopItem desc="选一个本机文件夹，让 Claude 能读写里面的文件" onClick={() => { setOpen(false); onAddFolder(); }}>添加工作区…</PopItem>
           <div className="pop-sep" role="separator" />
-          <PopItem desc="引用另一段对话摘要或向其发消息（/ref）" onClick={() => { setOpen(false); useC2.getState().setCrossOpen("ref"); }}>跨会话引用 / 发消息…</PopItem>
-          <PopItem desc={keys("带当前摘要开临时会话问一句（Cmd+;）")} onClick={() => { setOpen(false); useC2.getState().setBtwOpen(true); }}>旁路提问 /btw</PopItem>
+          <PopItem desc="引用另一段对话摘要或向其发消息（/ref）" onClick={() => { setOpen(false); useC2.getState().setCrossOpen("ref"); }}>跨对话引用 / 发消息…</PopItem>
+          <PopItem desc={keys("带当前摘要开临时对话问一句（Cmd+;）")} onClick={() => { setOpen(false); useC2.getState().setBtwOpen(true); }}>旁路提问 /btw</PopItem>
         </div>
       </Popover>
     </>

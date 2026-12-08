@@ -236,7 +236,7 @@ export function Header({
               ref={inputRef}
               className="top-title-input"
               value={draft}
-              aria-label="会话标题"
+              aria-label="对话标题"
               onChange={(e) => setDraft(e.target.value)}
               onBlur={commitRename}
               onKeyDown={(e) => {
@@ -261,13 +261,13 @@ export function Header({
             className={"ghost icon top-more" + (menuOpen ? " is-open" : "")}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            title="会话操作（重命名、导出、归档、删除）"
-            aria-label="会话操作"
+            title="对话操作（重命名、导出、归档、删除）"
+            aria-label="对话操作"
             onClick={() => setMenuOpen(!menuOpen)}
           >
             <ChevronDownIcon size={14} />
           </button>
-          <Popover open={menuOpen} onClose={() => setMenuOpen(false)} anchor={moreBtn} side="below-left" label="会话操作">
+          <Popover open={menuOpen} onClose={() => setMenuOpen(false)} anchor={moreBtn} side="below-left" label="对话操作">
             <div role="menu" className="pop-body" onKeyDown={menuKeys}>
               {!s.session?.project_id && !s.session?.local && (
                 <PopItem onClick={() => { setMenuOpen(false); startRename(); }}>重命名对话</PopItem>

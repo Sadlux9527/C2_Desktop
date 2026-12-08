@@ -195,7 +195,7 @@ function HomeUsagePanel() {
     return total ? `${Math.round((100 * (src.cache_read || 0)) / total)}%` : "—";
   }, [today, week, month]);
 
-  // 过去 12 周（84 天）按日统计会话活跃度热力格
+  // 过去 36 周按日统计会话活跃度热力格
   const heat = useMemo(() => {
     const counts = new Map<string, number>();
     const fmtKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -206,7 +206,7 @@ function HomeUsagePanel() {
     }
     const end = new Date();
     end.setHours(0, 0, 0, 0);
-    const days = 24 * 7;
+    const days = 36 * 7;
     const cells: { key: string; label: string; count: number; level: number }[] = [];
     let max = 1;
     for (let i = days - 1; i >= 0; i--) {
@@ -290,7 +290,7 @@ function HomeUsagePanel() {
               <span>
                 {hoverDay
                   ? `${hoverDay.label}：${hoverDay.count} 个活跃对话`
-                  : `近 24 周有 ${heat.activeDays} 天使用记录`}
+                  : `近 36 周有 ${heat.activeDays} 天使用记录`}
               </span>
               <span className="home-heat-legend" aria-hidden="true">
                 少 <i className="lv-0" /><i className="lv-1" /><i className="lv-2" /><i className="lv-3" /><i className="lv-4" /> 多

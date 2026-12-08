@@ -24,7 +24,7 @@ export function SnippetsTab() {
         <input type="text" className="set-input" placeholder="简短名称，同名会覆盖" value={name} onChange={(e) => setName(e.target.value)} />
         <textarea className="set-textarea" rows={3} placeholder="片段正文内容…" value={val} onChange={(e) => setVal(e.target.value)} />
         <div className="set-actions">
-          <button type="button" className="primary" disabled={!name.trim() || !val.trim()} onClick={add}>保存片段</button>
+          <button type="button" className="primary" disabled={!name.trim() || !val.trim()} onClick={add}>{snippets.some((x) => x.n === name.trim()) ? "覆盖片段" : "保存片段"}</button>
         </div>
       </div>
       {snippets.length ? (

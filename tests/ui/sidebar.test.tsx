@@ -168,7 +168,7 @@ test("复制对话 ID：右键菜单和标题栏菜单里都有", async () => {
   await expect.poll(() => copied).toEqual(["h"]);
   useC2.getState().open("w3");
   await show(<Header sideHidden={false} onToggleSide={() => {}} />);
-  await userEvent.click(page.getByRole("button", { name: "会话操作" }));
+  await userEvent.click(page.getByRole("button", { name: "对话操作" }));
   await userEvent.click(page.getByRole("menuitem", { name: "复制对话 ID" }));
   await expect.poll(() => copied).toEqual(["h", "w3"]);
   write.mockRestore();

@@ -50,7 +50,7 @@ export function BtwModal() {
         </div>
         <div className="df-body">
           <div className="df-warn">
-            说明：C2 没有共享上下文的原生旁路，此处会附带当前对话的精简摘要开启一个临时会话提问（会多消耗一次额度）；问完可一键归档并回到原对话，不打断当前主线。
+            说明：C2 没有共享上下文的原生旁路，此处会附带当前对话的精简摘要开启一个临时对话提问（会多消耗一次额度）；问完可一键归档并回到原对话，不打断当前主线。
           </div>
           <textarea
             autoFocus
@@ -67,7 +67,7 @@ export function BtwModal() {
           <div className="df-acts">
             <button type="button" className="ghost" onClick={() => setBtwOpen(false)}>取消</button>
             <button type="button" className="primary" disabled={busy || !q.trim()} onClick={submit}>
-              {busy ? "正在打开临时会话…" : "发送旁路提问"}
+              {busy ? "正在打开临时对话…" : "发送旁路提问"}
             </button>
           </div>
         </div>
@@ -135,15 +135,15 @@ export function CrossSessionModal() {
 
   return (
     <div className="set-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setCrossOpen(null); }}>
-      <div className="df-modal" role="dialog" aria-modal="true" aria-label="跨会话协作">
+      <div className="df-modal" role="dialog" aria-modal="true" aria-label="跨对话协作">
         <div className="set-top">
-          <h2>跨会话协作</h2>
+          <h2>跨对话协作</h2>
           <button type="button" className="ghost icon" onClick={() => setCrossOpen(null)} aria-label="关闭"><CloseIcon /></button>
         </div>
         <div className="df-body">
           <Segments<"ref" | "send">
             small
-            label="跨会话方式"
+            label="跨对话方式"
             value={mode}
             onChange={(m) => setCrossOpen(m)}
             options={[

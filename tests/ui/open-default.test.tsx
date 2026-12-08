@@ -25,3 +25,25 @@ test("文件可以用系统默认的程序打开：右键菜单和查看页都�
   await userEvent.click(page.getByRole("button", { name: "默认应用" }));
   await expect.poll(() => opened).toEqual(["/work/README.md", "/work/README.md"]);
 });
+
+test("编辑器选了「默认应用」时，查看页和右键菜单里只留一个用默认应用打开的入口", async () => {
+  fake.on.native = ({ op }: any) => {
+    if (op === "hello") return { bundleId: "test", platform: "mac", dataDir: "/data", ops: ["ws.open", "ws.reveal"], limits: { readMax: 8 << 20 } };
+    throw "没有这个操作";
+  };
+  fake.on.list_dir = ({ rel }) => (rel ? [] : [["README.md", false]]);
+  await list(conv("a", "甲", { folder: "/work", on_computer: true }));
+  const st = useC2.getState(), prefs = st.prefs;
+  useC2.setState({ prefs: { ...prefs, editor: "system" } });
+  try {
+    st.open("a"); st.setPanel(true); st.setPanelTab("files");
+    await show(<RightPanel />);
+    await userEvent.click(page.getByText("README.md"), { button: "right" });
+    await expect.element(page.getByRole("menuitem", { name: /默认应用/ })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await st.openPanelFile("README.md");
+    await expect.element(page.getByRole("button", { name: "默认应用" })).toBeVisible();
+  } finally {
+    useC2.setState({ prefs });
+  }
+});

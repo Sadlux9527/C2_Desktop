@@ -402,7 +402,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
                   setNotice({
                     k: "info",
                     text: curScope !== scope
-                      ? `已选元素 ${picked.src || picked.url}，已保存到原会话草稿（未放入当前切换后的会话）。`
+                      ? `已选元素 ${picked.src || picked.url}，已保存到原对话草稿（未放入当前切换后的对话）。`
                       : picked.src
                         ? `已选元素 ${picked.src}${picked.shared ? "（使用处，组件定义在别处）" : ""}，已加入输入框。`
                         : "已截取点击位置与页面地址并加入输入框（该页面未接入 Vite 点选插件，无源码行号）。",

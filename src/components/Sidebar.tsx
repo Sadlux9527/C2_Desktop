@@ -910,17 +910,20 @@ export function Sidebar({
           );
         })()}
       </Popover>
-      {!peek && <Grip width={width} onResize={onResize} />}
+      {!peek && <Grip onResize={onResize} />}
     </aside>
   );
 }
 
-function Grip({ width, onResize }: { width: number; onResize: (w: number) => void }) {
+function Grip({ onResize }: { onResize: (w: number) => void }) {
   const start = useRef<[number, number] | null>(null);
   return (
     <div className="grip" onMouseDown={(e) => {
-      e.preventDefault(); start.current = [e.clientX, width];
-      const move = (ev: MouseEvent) => { if (start.current) onResize(Math.max(200, Math.min(440, start.current[1] + ev.clientX - start.current[0]))); };
+      e.preventDefault();
+      // 窄窗口里样式会把侧栏压窄（max-width）：从看得到的宽度拖起，也不拖过那个上限
+      const side = e.currentTarget.parentElement!, cap = parseFloat(getComputedStyle(side).maxWidth) || 440;
+      start.current = [e.clientX, side.getBoundingClientRect().width];
+      const move = (ev: MouseEvent) => { if (start.current) onResize(Math.max(200, Math.min(440, cap, start.current[1] + ev.clientX - start.current[0]))); };
       const up = () => { start.current = null; removeEventListener("mousemove", move); removeEventListener("mouseup", up); };
       addEventListener("mousemove", move); addEventListener("mouseup", up);
     }} />

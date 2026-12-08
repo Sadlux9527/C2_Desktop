@@ -45,7 +45,7 @@
   --divider: var(--dsh-claude-divider);        /* 只分隔、不是边：比最浅的边框还轻一档 */
   --accent: var(--dsw-alias-brand-primary);
   --accent-2: var(--accent);                   /* 点缀：等待小点、落定线、天鹅气泡；Urd 配色里是金色 */
-  --accent-hover: var(--dsw-alias-button-primary-hover);
+  --accent-hover: color-mix(in oklch, var(--accent) 86%, black); /* 跟着强调色走（含自定义的），一律压暗 */
   --on-accent: var(--dsw-alias-brand-text);
   --accent-soft: var(--dsw-alias-state-business-tertiary);
   --accent-ink: var(--dsw-alias-link);         /* 强调色当文字用时取更深的链接色，保证浅色对比度 */
@@ -77,6 +77,11 @@
 :root[data-mode="light"] {
   --st-await: #b87f00;
 }
+/* 主按钮的底和字。强调色直接当底，白字多数配色只有 3:1 上下：浅色把底压暗一档，深色换成浅底深字。
+   Urd 浅色本来就够（7:1）不动；自定义了强调色的照用户选的颜色，字由 theme.ts 挑黑白里看得清的 */
+:root { --primary-bg: color-mix(in oklch, var(--accent) 86%, black); --primary-bg-hover: color-mix(in oklch, var(--accent) 76%, black); --on-primary: var(--on-accent); }
+:root[data-mode="dark"] { --primary-bg: var(--accent-ink); --primary-bg-hover: color-mix(in oklch, var(--accent-ink) 88%, white); --on-primary: var(--canvas); }
+:root[data-palette="urd"][data-mode="light"], :root[data-custom-accent] { --primary-bg: var(--accent); --primary-bg-hover: var(--accent-hover); --on-primary: var(--on-accent); }
 :root[data-mode="dark"] {
   color-scheme: dark;
   --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.45);
@@ -119,7 +124,7 @@ input, textarea, select { font: inherit; color: inherit; }
   transition-duration: var(--dsh-claude-duration-reduced) !important;
 }
 .app { display: flex; height: 100%; }
-html.shell .side, html.shell .main { padding-top: 28px; }
+html.shell .side, html.shell .main, html.shell .rpanel { padding-top: 28px; }
 html.shell .side-top { padding-top: 4px; }
 html.shell .top { height: 38px; }
 html.shell .rpanel-head { height: 38px; }
@@ -348,8 +353,8 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .msg-editor-hint { margin-right: auto; font-size: 12px; color: var(--ink-3); }
 .msg-ed-btn { height: 28px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--border-2); background: transparent; color: var(--ink-2); font-size: 12.5px; font-weight: 500; transition: background var(--dur-feedback), color var(--dur-feedback); }
 .msg-ed-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.msg-ed-btn.save { border-color: transparent; background: var(--accent); color: var(--on-accent); }
-.msg-ed-btn.save:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
+.msg-ed-btn.save { border-color: transparent; background: var(--primary-bg); color: var(--on-primary); }
+.msg-ed-btn.save:hover:not(:disabled) { background: var(--primary-bg-hover); color: var(--on-primary); }
 .row-skip[data-laid-out="1"] { content-visibility: auto; contain-intrinsic-size: auto var(--row-h, 240px); }
 .chat[data-restoring] .row-skip { content-visibility: visible; }
 
@@ -683,8 +688,8 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .qfoot { padding: 10px 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .qrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .qrow .hint { padding: 0; font-size: 12px; color: var(--ink-3); }
-.primary { padding: 7px 16px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-weight: 500; transition: background-color var(--dur-feedback), color var(--dur-feedback); }
-.primary:not(:disabled):hover { background: var(--accent-hover); opacity: 1; }
+.primary { padding: 7px 16px; border-radius: 9px; background: var(--primary-bg); color: var(--on-primary); font-weight: 500; transition: background-color var(--dur-feedback), color var(--dur-feedback); }
+.primary:not(:disabled):hover { background: var(--primary-bg-hover); opacity: 1; }
 .primary:disabled, .p-btn.primary:disabled, .msg-ed-btn.save:disabled { background: var(--surface-2); color: var(--ink-4); border-color: transparent; opacity: 1; }
 .ghost { padding: 7px 14px; border-radius: 9px; color: var(--ink-2); }
 .ghost:hover { background: var(--surface-2); }
@@ -1123,7 +1128,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 /* Studio 用量与热力图仪表盘（与输入框同宽、直接落在画布上） */
 .home-panel { width: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; display: flex; flex-direction: column; gap: 10px; }
 .home-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.home-panel-link { font-size: 12px; color: var(--ink-3); padding: 2px 6px; border-radius: 6px; transition: color var(--dur-feedback), background var(--dur-feedback); }
+.home-panel-link { font-size: 12px; color: var(--ink-3); padding: 2px 6px; margin-right: -6px; border-radius: 6px; transition: color var(--dur-feedback), background var(--dur-feedback); }
 .home-panel-link:hover { color: var(--ink); background: var(--hover); }
 .home-overview { display: flex; flex-direction: column; gap: 10px; }
 .home-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
@@ -1194,7 +1199,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 .p-tab-n { margin-left: 4px; font-style: normal; font-size: 11px; color: var(--accent-ink); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 960px) {
-  .side { max-width: 26vw; }
+  .side { --side-cap: 26vw; max-width: var(--side-cap); }
   .rpanel { position: fixed; right: 0; top: 0; bottom: 0; width: min(420px, 88vw) !important; box-shadow: -12px 0 32px rgba(20, 20, 19, 0.12); background: var(--canvas); border-left: var(--hairline) solid var(--border-2); padding: 0 10px 8px; }
   :root[data-mode="dark"] .rpanel { box-shadow: -12px 0 32px rgba(0, 0, 0, 0.5); }
   .rpanel-head { margin: 0 -10px 8px; padding: 0 10px; }
@@ -1215,8 +1220,8 @@ select.dlg-input.att-input { padding-right: 6px; }
 button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 .p-btn { flex: none; padding: 3px 8px; border-radius: var(--r-row); font-size: 12px; line-height: 18px; color: var(--ink-2); background: var(--surface); border: var(--hairline) solid var(--border-2); transition: background var(--dur-feedback), color var(--dur-feedback); }
 .p-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.p-btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
-.p-btn.primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
+.p-btn.primary { background: var(--primary-bg); color: var(--on-primary); border-color: transparent; }
+.p-btn.primary:hover:not(:disabled) { background: var(--primary-bg-hover); color: var(--on-primary); }
 .p-btn.danger { color: var(--bad); }
 .p-btn.danger:hover:not(:disabled) { background: color-mix(in oklch, var(--bad) 12%, transparent); }
 
@@ -1695,7 +1700,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .pick-thumb { width: 32px; height: 24px; object-fit: cover; border-radius: var(--r-xs); border: var(--hairline) solid var(--border-2); flex: none; background: var(--surface); }
 .pick-shot-wrap { margin: 6px 0; border-radius: var(--r-s); overflow: hidden; border: var(--hairline) solid var(--border-2); background: var(--surface); max-height: 180px; display: flex; align-items: center; justify-content: center; }
 .pick-shot { max-width: 100%; max-height: 180px; display: block; object-fit: contain; }
-.pv-empty { margin: auto 0; }
+.pv-empty { margin: auto 0; padding: 12px 14px 20%; text-wrap: balance; }
 .pv-empty-sub { margin-top: 8px; }
 .pv-srvs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pv-srv { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 2px 0 9px; border-radius: var(--r-row); background: var(--hover); font-size: 12px; color: var(--ink-2); }
@@ -1781,7 +1786,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .split-head .run { width: 7px; height: 7px; border-radius: 50%; background: var(--dsh-claude-status-running); animation: status-breathe var(--dsh-claude-period-status-breathe) var(--dsh-claude-ease-in-out) infinite; flex: none; }
 .split-chat { flex: 1; min-height: 0; overflow-x: clip; overflow-y: scroll; overflow-anchor: none; }
 .split-col { padding: 12px 18px 28px; }
-.split-dock { flex: none; padding: 8px 16px 12px; background: var(--canvas); border-top: var(--hairline) solid var(--divider); }
+.split-dock { flex: none; padding: 8px 28px 12px 18px; background: var(--canvas); border-top: var(--hairline) solid var(--divider); }
 .split-dock .composer { margin-top: 0 !important; }
 
 /* ---- 顶栏按钮（12-01，12-02 整理）：照 DSH header-band，右上角只留「对话 / 轨迹」、⋯ 视图菜单、工作区图标；
@@ -1803,10 +1808,10 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-2); }
 .app { overflow-x: clip; }
 .side { transition: margin-inline-start var(--dsh-claude-duration-slide) var(--dsh-claude-ease-settle); }
 .side[data-closing] {
-  margin-inline-start: calc(-1 * max(200px, var(--side-w)));
+  margin-inline-start: calc(-1 * min(var(--side-cap, 100vw), max(200px, var(--side-w))));
   transition-duration: var(--side-exit); transition-timing-function: var(--dsh-claude-ease-glide);
 }
-@starting-style { .side[data-anim] { margin-inline-start: calc(-1 * max(200px, var(--side-w))); } }
+@starting-style { .side[data-anim] { margin-inline-start: calc(-1 * min(var(--side-cap, 100vw), max(200px, var(--side-w)))); } }
 .rpanel { transition: margin-inline-end var(--dsh-claude-duration-slide) var(--dsh-claude-ease-settle), translate var(--dsh-claude-duration-slide) var(--dsh-claude-ease-settle); }
 .rpanel[data-closing] {
   margin-inline-end: calc(-1 * clamp(300px, var(--rp-w), 65vw));

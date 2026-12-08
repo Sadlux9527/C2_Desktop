@@ -872,13 +872,13 @@ export const useC2 = create<C2State>((set, get, api) => {
       const s = get();
       const cur = s.current;
       if (expectedSession !== undefined && cur !== expectedSession) {
-        get().localNoteFor(expectedSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
+        get().localNoteFor(expectedSession, "发送准备期间切换了对话，已取消本次发送以免发错对话", "warn");
         throw new Error("session changed");
       }
       const rw = directRewind ? { ...directRewind, text: typed } : s.rewind;
       if (isLocal(rw ? rw.session : cur)) {
         await ensureOnServer(rw ? rw.session : cur);
-        if (get().current !== cur) { get().localNoteFor(cur, "对话已送回云端；期间切换了会话，这条消息没有发出", "warn"); throw new Error("session changed"); }
+        if (get().current !== cur) { get().localNoteFor(cur, "对话已送回云端；期间切换了对话，这条消息没有发出", "warn"); throw new Error("session changed"); }
       }
       const createsNewSession = !cur || !!rw;
       const snapDir = folderOf(s);
@@ -908,7 +908,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         // 等待快照期间可能切换会话、账号或工作区。
         const current = get();
         if (current.current !== cur || current.prefs.active !== s.prefs.active || folderOf(current) !== snapDir) {
-          get().localNoteFor(cur, "发送准备期间会话、账号或工作区发生变化，已取消发送", "warn");
+          get().localNoteFor(cur, "发送准备期间对话、账号或工作区发生变化，已取消发送", "warn");
           throw new Error("send target changed");
         }
       }

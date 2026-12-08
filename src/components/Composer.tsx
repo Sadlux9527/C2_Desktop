@@ -77,8 +77,8 @@ const SLASH: [string, string][] = [
   ["/settings", keys("打开设置中心（Cmd+,）")],
   ["/code-review", "审查当前项目最近改动并生成可跳转审查卡片"],
   ["/goal", "定一个完成条件，Claude 一直干到满足为止：/goal <条件> · /goal 看状态 · /goal clear 取消（同一时间只跑一个）"],
-  ["/btw", keys("旁路提问（Cmd+;）：带当前摘要开临时会话问一句")],
-  ["/ref", "引用其他对话记录或跨会话发消息"],
+  ["/btw", keys("旁路提问（Cmd+;）：带当前摘要开临时对话问一句")],
+  ["/ref", "引用其他对话记录或跨对话发消息"],
   ["/help", "命令和快捷键"],
 ];
 /** 只有 C2 Cloud 才有的命令 */
@@ -628,7 +628,7 @@ export function Composer({ home }: { home?: boolean }) {
       const curSt = useC2.getState();
       if (curSt.current !== startSession || folderOf(curSt) !== startFolder) {
         disarmFlight();
-        curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
+        curSt.localNoteFor(startSession, "发送准备期间切换了对话，已取消本次发送以免发错对话", "warn");
         return;
       }
       if (!sentImgs.length && useUiPrefs.getState().messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); setTimeout(() => setLaunching(false), 600); }
@@ -774,7 +774,7 @@ export function Composer({ home }: { home?: boolean }) {
       }
       const curSt = useC2.getState();
       if (curSt.current !== startSession || folderOf(curSt) !== startFolder) {
-        curSt.localNoteFor(startSession, "发送准备期间切换了会话，已取消本次发送以免发错会话", "warn");
+        curSt.localNoteFor(startSession, "发送准备期间切换了对话，已取消本次发送以免发错对话", "warn");
         return;
       }
       await send(withUploads(compose()), pics, startSession);

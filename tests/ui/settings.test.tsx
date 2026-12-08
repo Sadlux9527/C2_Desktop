@@ -4,7 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import { SettingsModal } from "../../src/components/Settings";
 import { switchTo } from "../../src/core/conn";
 import { useC2 } from "../../src/store";
-import { applyTheme, loadTheme } from "../../src/theme";
+import { applyTheme, loadTheme, updateTheme } from "../../src/theme";
 
 const tab = (name: string) => userEvent.click(page.getByRole("dialog").getByRole("button", { name }).first());
 
@@ -127,4 +127,16 @@ test("已经存过主题设置时，保留原来的 Claude 配色和衬线正文
 
   await userEvent.click(page.getByRole("radiogroup", { name: "外观分类" }).getByRole("radio", { name: "文字" }));
   await expect.element(page.getByRole("button", { name: /正文字体/ }).getByText("Anthropic 衬线", { exact: true })).toBeVisible();
+});
+
+test("自定义强调色太浅时，按钮上的字换成深色；够深的照旧用白字；没自定义就不动", () => {
+  const onAccent = () => document.documentElement.style.getPropertyValue("--on-accent");
+  applyTheme(loadTheme(), false, false);
+  expect(onAccent()).toBe("");
+  updateTheme({ custom: { accent: "#ffffff" } });
+  expect(onAccent()).toBe("#141413");
+  updateTheme({ custom: { accent: "#4f45b0" } });
+  expect(onAccent()).toBe("#ffffff");
+  updateTheme({ custom: {} });
+  expect(onAccent()).toBe("");
 });

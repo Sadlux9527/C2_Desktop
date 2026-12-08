@@ -136,6 +136,8 @@ const failedTalk = [
 /** 回答中按了一次 Esc：停止按钮旁的提示 */
 shots["stop-confirm"] = async () => { await talking(); await page.getByRole("combobox").click(); await userEvent.keyboard("{Escape}"); };
 shots["steps-failed"] = async () => { st().open("d"); await history("d", failedTalk); };
+/** 权限确认卡：强调色的「允许」挨着红字的「拒绝」 */
+shots["consent"] = async () => { await talking(); await push("c2ly-consent", { id: 9001, tool: "exec", summary: "rm -rf node_modules && pnpm install" }); await expect.element(page.getByRole("button", { name: "允许", exact: true })).toBeVisible(); };
 /** 有本机对话在跑时关窗口：退出前问一句 */
 shots["exit-confirm"] = async () => { await talking(); await emit("urd-exit-requested", "close"); await expect.element(page.getByRole("dialog", { name: "退出 Urd？" })).toBeVisible(); };
 /** 这一轮改过文件、留有快照：重跑前可以先把文件恢复回去 */
@@ -222,7 +224,7 @@ test("拍图", { timeout: 300_000 }, async () => {
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
       updateTheme({ palette: "claude" }); saveHomePrefs({ layout: "studio" });
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
-      useC2.setState({ panelTabs: ["changes", "files"] });
+      useC2.setState({ panelTabs: ["changes", "files"], consents: [] });
       await usage(11, 7);
       await go();
       await wait(900); // 等动画停下来

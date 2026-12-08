@@ -51,16 +51,16 @@ export function createExports(set: SetC2, get: GetC2, isLocal: (id: string) => b
         let events: RawEvent[];
         try { events = await localEvents(owner, sessionId, controller.signal); }
         finally { localControllers.delete(controller); }
-        if (taskGeneration !== generation || account() !== owner) throw new Error("读取会话记录已取消");
+        if (taskGeneration !== generation || account() !== owner) throw new Error("读取对话记录已取消");
         const conv: Partial<Session> = get().sessions.find((c) => c.id === sessionId) || {};
         const { exportToMarkdown } = await import("../export");
-        if (taskGeneration !== generation || account() !== owner) throw new Error("读取会话记录已取消");
+        if (taskGeneration !== generation || account() !== owner) throw new Error("读取对话记录已取消");
         return exportToMarkdown(displayTitle(conv.title, "未命名对话"), conv, events).slice(-8000);
       }
       return new Promise<string>((resolve, reject) => {
-        if (peekJob) { clearTimeout(peekJob.timer); peekJob.reject(new Error("已有正在读取的会话")); peekJob = null; }
+        if (peekJob) { clearTimeout(peekJob.timer); peekJob.reject(new Error("已有正在读取的对话")); peekJob = null; }
         const timer = window.setTimeout(() => {
-          if (peekJob?.session === sessionId) { peekJob = null; reject(new Error("读取会话记录超时")); }
+          if (peekJob?.session === sessionId) { peekJob = null; reject(new Error("读取对话记录超时")); }
         }, 12000);
         peekJob = { session: sessionId, events: [], resolve, reject, timer };
         control({ t: "chat_export", session: sessionId }).catch((e) => {
@@ -96,7 +96,7 @@ export function createExports(set: SetC2, get: GetC2, isLocal: (id: string) => b
     exportJob?.controller?.abort(new Error("导出已取消"));
     if (exportJob) clearTimeout(exportJob.timer);
     if (fullExportJob) clearTimeout(fullExportJob.timer);
-    if (peekJob) { clearTimeout(peekJob.timer); peekJob.reject(new Error("读取会话记录已取消")); }
+    if (peekJob) { clearTimeout(peekJob.timer); peekJob.reject(new Error("读取对话记录已取消")); }
     exportJob = null; fullExportJob = null; peekJob = null;
     set({ exporting: false });
   }
@@ -119,7 +119,7 @@ export function createExports(set: SetC2, get: GetC2, isLocal: (id: string) => b
       const peek = peekJob;
       peekJob = null;
       clearTimeout(peek.timer);
-      peek.reject(new Error("历史已开始读取，会话摘要读取已取消"));
+      peek.reject(new Error("历史已开始读取，对话摘要读取已取消"));
     }
   }
 

@@ -150,7 +150,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
         at={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : undefined} label="文件操作">
         {ctxMenu && (
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>
-            {!ctxMenu.isDir && <PopItem onClick={() => { openInEditor(ctxMenu.rel, 1); setCtxMenu(null); }}>用 {EDITOR_NAME[editor] || editor} 打开</PopItem>}
+            {!ctxMenu.isDir && editor !== "system" && <PopItem onClick={() => { openInEditor(ctxMenu.rel, 1); setCtxMenu(null); }}>用 {EDITOR_NAME[editor] || editor} 打开</PopItem>}
             {!ctxMenu.isDir && <PopItem onClick={() => { void openDefault(ctxMenu.rel); setCtxMenu(null); }}>用默认应用打开</PopItem>}
             <PopItem onClick={() => { revealInFinder(ctxMenu.rel); setCtxMenu(null); }}>在 {FILE_MANAGER} 中显示</PopItem>
             <PopItem onClick={() => { navigator.clipboard.writeText(ctxMenu.rel).catch(() => {}); setCtxMenu(null); }}>复制相对路径</PopItem>

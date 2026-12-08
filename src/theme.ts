@@ -179,6 +179,12 @@ export function applyTheme(t: Theme, withFlip = false, persist = true) {
   // 自定义颜色覆写
   const c = t.custom || {};
   setOrDel("--accent", c.accent);
+  // 主按钮是强调色底：自定义的强调色太浅、白字看不清时换成深色字
+  const onWhite = c.accent ? contrastRatio("#ffffff", c.accent) : null;
+  setOrDel("--on-accent", onWhite === null ? undefined : onWhite >= 3 ? "#ffffff" : "#141413");
+  // 强调色当文字的那一档跟着自定义的强调色走
+  setOrDel("--accent-ink", c.accent ? `color-mix(in oklch, ${c.accent} 80%, var(--ink))` : undefined);
+  if (c.accent) root.dataset.customAccent = ""; else delete root.dataset.customAccent;
   setOrDel("--canvas", c.canvas);
   setOrDel("--ink", c.ink);
   setOrDel("--code-ink", c.codeInk);
