@@ -21,6 +21,81 @@ use tokio_rustls::{
 };
 use zeroize::Zeroizing;
 
+#[tokio::test]
+async fn unexpected_exit_clears_running_and_reports_failure() {
+    let core = Core::default();
+    let (reply, answer) = oneshot::channel();
+    let generation = {
+        let mut events = core.events.lock().unwrap();
+        events.reset();
+        let generation = events.generation;
+        events.queue_question(generation, Ask { tool: "fixture".into(), summary: "".into(), reply }).unwrap();
+        generation
+    };
+    for panics in [true, false] {
+        let (exit, task, finished, run) = controlled_connection(generation, panics);
+        core.lifecycle.lock().await.running = Some(run);
+        assert!(core.is_running().await);
+        exit.send(()).unwrap();
+        let mut emitted = None;
+        watch_connection(&core, generation, task, finished, |event| emitted = Some(event)).await;
+        assert!(!core.is_running().await, "finished connection still reports running");
+        let emitted = emitted.unwrap();
+        assert_eq!(emitted.generation, generation);
+        assert_eq!(emitted.name, "c2ly-status");
+        assert_eq!(emitted.payload, "stopped|连接任务异常退出");
+        assert_eq!(core.events.lock().unwrap().snapshot()["events"][0]["payload"], emitted.payload);
+    }
+    assert!(answer.await.is_err(), "unanswered permission must not survive the task");
+}
+
+fn controlled_connection(generation: u64, panics: bool) -> (
+    oneshot::Sender<()>,
+    tauri::async_runtime::JoinHandle<()>,
+    oneshot::Sender<bool>,
+    Running,
+) {
+    let (exit, wait) = oneshot::channel();
+    let task = tauri::async_runtime::JoinHandle::Tokio(tokio::spawn(async move {
+        wait.await.unwrap();
+        assert!(!panics, "controlled connection failure");
+    }));
+    let (finished, completed) = oneshot::channel();
+    (exit, task, finished, Running { generation, ctl: Control::new(), wake: Arc::new(Notify::new()), completed })
+}
+
+#[tokio::test]
+async fn stopped_connection_observer_ignores_a_new_generation() {
+    let core = Core::default();
+    core.events.lock().unwrap().reset();
+    let (exit, task, finished, old) = controlled_connection(1, false);
+    let (exit_new, task_new, finished_new, new) = controlled_connection(2, false);
+    let mut life = core.lifecycle.lock().await;
+    life.running = Some(old);
+    exit.send(()).unwrap();
+    let state = &core;
+    tokio::join!(
+        watch_connection(&core, 1, task, finished, |_| panic!("stopped connection reported failure")),
+        async move {
+            halt(state, &mut life).await.unwrap();
+            state.events.lock().unwrap().reset();
+            life.running = Some(new);
+            drop(life);
+        }
+    );
+    assert!(core.is_running().await);
+    assert!(core.events.lock().unwrap().latest.is_empty());
+    exit_new.send(()).unwrap();
+    let mut life = core.lifecycle.lock().await;
+    tokio::join!(
+        watch_connection(&core, 2, task_new, finished_new, |_| panic!("stopped connection reported failure")),
+        async move {
+            halt(state, &mut life).await.unwrap();
+            drop(life);
+        }
+    );
+}
+
 #[test]
 fn non_json_update_notice_is_routed_as_log() {
     let (name, value) = classify_report_line("update: notice ignored: fixture".into());

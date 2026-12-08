@@ -44,9 +44,10 @@ struct Prepared {
     identity: identity::Identity,
 }
 struct Running {
+    generation: u64,
     ctl: Arc<Control>,
     wake: Arc<Notify>,
-    task: tauri::async_runtime::JoinHandle<()>,
+    completed: oneshot::Receiver<bool>,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -67,6 +68,7 @@ struct Events {
     seq: u64,
     latest: BTreeMap<String, Event>,
     pending: BTreeMap<u64, (Event, oneshot::Sender<bool>)>,
+    questions_open: bool,
 }
 impl Events {
     fn event(&mut self, name: &str, payload: Value) -> Event {
@@ -79,7 +81,7 @@ impl Events {
         }
     }
     fn queue_question(&mut self, generation: u64, ask: Ask) -> Option<Event> {
-        if self.generation != generation {
+        if self.generation != generation || !self.questions_open {
             return None;
         }
         self.pending.retain(|_, (_, tx)| !tx.is_closed());
@@ -112,6 +114,12 @@ impl Events {
         self.generation += 1;
         self.latest.clear();
         self.pending.clear();
+        self.questions_open = true;
+    }
+
+    fn close_questions(&mut self) {
+        self.questions_open = false;
+        self.pending.clear();
     }
 }
 #[derive(Default)]
@@ -122,6 +130,11 @@ pub struct Core {
     lifecycle: AsyncMutex<Lifecycle>,
     events: Mutex<Events>,
     consent: Mutex<Option<Arc<Consent>>>,
+}
+impl Core {
+    async fn is_running(&self) -> bool {
+        self.lifecycle.lock().await.running.is_some()
+    }
 }
 
 #[tauri::command]
@@ -279,7 +292,21 @@ pub async fn start(app: AppHandle, state: State<'_, Core>) -> Result<(), String>
             run_device_loop(&conn.url, None, root, signal, consent, &log).await;
         }
     });
-    life.running = Some(Running { ctl, wake, task });
+    let (finished, completed) = oneshot::channel();
+    life.running = Some(Running {
+        generation,
+        ctl,
+        wake,
+        completed,
+    });
+    let observer = watched.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = observer.state::<Core>();
+        watch_connection(&state, generation, task, finished, |event| {
+            let _ = observer.emit("core-event", event);
+        })
+        .await;
+    });
     tauri::async_runtime::spawn(yield_to_official(watched, generation));
     Ok(())
 }
@@ -381,18 +408,48 @@ async fn halt(state: &Core, life: &mut Lifecycle) -> Result<(), String> {
     if let Some(run) = life.running.take() {
         run.ctl.stop();
         run.wake.notify_one();
-        let result = run.task.await;
-        *state.consent.lock().unwrap() = None;
-        state.events.lock().unwrap().pending.clear();
-        keyring::set_default_credential_builder(keyring::default::default_credential_builder());
-        c2ly_core::set_proxy(None);
-        result.map_err(|_| "连接任务异常退出")?;
+        let failed = run.completed.await.unwrap_or(true);
+        clear_connection(state);
+        state.events.lock().unwrap().close_questions();
+        if failed {
+            return Err("连接任务异常退出".into());
+        }
     }
     Ok(())
 }
+
+fn clear_connection(state: &Core) {
+    *state.consent.lock().unwrap() = None;
+    keyring::set_default_credential_builder(keyring::default::default_credential_builder());
+    c2ly_core::set_proxy(None);
+}
+
+async fn watch_connection(
+    state: &Core,
+    generation: u64,
+    task: tauri::async_runtime::JoinHandle<()>,
+    finished: oneshot::Sender<bool>,
+    emit: impl FnOnce(Event),
+) {
+    let failed = task.await.is_err();
+    // halt 拿着生命周期锁等连接退出，得先让它收到结果。
+    let _ = finished.send(failed);
+    let mut life = state.lifecycle.lock().await;
+    if !life.running.as_ref().is_some_and(|run| run.generation == generation) {
+        return;
+    }
+    life.running = None;
+    clear_connection(state);
+    let mut events = state.events.lock().unwrap();
+    events.close_questions();
+    let event = events.event("c2ly-status", json!("stopped|连接任务异常退出"));
+    events.latest.insert(event.name.clone(), event.clone());
+    emit(event);
+}
+
 #[tauri::command]
 pub async fn is_running(state: State<'_, Core>) -> Result<bool, ()> {
-    Ok(state.lifecycle.lock().await.running.is_some())
+    Ok(state.is_running().await)
 }
 #[tauri::command]
 pub async fn network_back(state: State<'_, Core>) -> Result<(), ()> {

@@ -95,9 +95,8 @@ async function pushLocal() {
 }
 
 async function halt() {
-  await invoke("stop");
-  proxyFails = 0;
-  set({ running: false });
+  // 连接任务退出时出了错，stop 会报错，但连接确实已经停了
+  try { await invoke("stop"); } finally { proxyFails = 0; set({ running: false }); }
 }
 
 async function launch() {
@@ -282,7 +281,11 @@ async function act(step: ReturnType<typeof onStatus>, c: ConnRec) {
 
 async function status(raw: string) {
   const c = activeConn(), state = raw.split("|")[0];
-  if (state === "stopped") { set({ running: false }); return; }
+  if (state === "stopped") {
+    const why = raw.slice("stopped|".length);
+    set({ running: false, ...(why ? { why } : {}) });
+    return;
+  }
   if (!c || (turning && state === "error")) return;
   if (state === "online") set({ running: true, official: false });
   const step = onStatus(raw, c, proxyFails, key?.conn === c.id && !!key.code);

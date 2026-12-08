@@ -1,7 +1,7 @@
 // 内置核心：设置「账号与用量」里的账号和连接，以及主界面顶上的连接条。
 import { useRef, useState, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { readParentPrefs } from "../bridge";
+import { readParentPrefs, transport } from "../bridge";
 import { activeConn, askKey, connect, disconnect, importNow, newLoginCode, pairPhone, removeAccount, saveLink, switchTo, useConn } from "../core/conn";
 import { useC2 } from "../store";
 import { SettingRow as Row } from "./settings/SettingRow";
@@ -18,6 +18,17 @@ function useLink() {
 
 export function CoreBar() {
   const s = useLink();
+  const { conn, connDetail } = useC2(useShallow(({ conn, connDetail }) => ({ conn, connDetail })));
+  // 设置还没读到时不知道有没有账号：先不显示，免得每次启动闪一下「还没有账号」
+  if (conn === "connecting") return null;
+  if (conn === "disconnected") return (
+    <section className="updbar connstate" aria-label="连接状态">
+      <div className="updrow">
+        <span className="updtitle" role="status">设置没读出来{connDetail ? `：${connDetail}` : ""}</span>
+        <button type="button" className="primary" onClick={() => transport.start()}>重试</button>
+      </div>
+    </section>
+  );
   if (s.privacy || (s.online && !s.busy)) return null;
   const btn = (label: string, onClick: () => void, primary = false) =>
     <button type="button" className={primary ? "primary" : "ghost"} disabled={!!s.busy} onClick={onClick}>{label}</button>;
