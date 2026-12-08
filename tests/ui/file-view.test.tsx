@@ -251,7 +251,7 @@ test("点回答里的文件：项目里的在右侧打开，项目外的用默�
   await userEvent.click(text("外面"));
   await expect.poll(() => opened).toEqual(["/tmp/外面.pdf"]);
   await userEvent.click(text("报告"), { button: "right" });
-  await userEvent.click(page.getByText("用默认程序打开"));
+  await userEvent.click(page.getByText("用默认应用打开"));
   await expect.poll(() => opened).toEqual(["/tmp/外面.pdf", "/work/报告.pdf"]);
 });
 

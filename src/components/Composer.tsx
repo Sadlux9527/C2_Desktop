@@ -1047,7 +1047,7 @@ export function Composer({ home }: { home?: boolean }) {
             <textarea ref={ta} rows={1} value={text}
               role="combobox" aria-autocomplete="list" aria-expanded={!!pop} aria-controls={pop ? listId : undefined}
               aria-activedescendant={pop && pop.items.length ? `${listId}-${pop.idx}` : undefined}
-              placeholder={s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "正在回答中，可继续输入排队插话…" : "输入 / 以使用命令") : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开" : s.conn === "restarting" ? "正在重启 C2…" : s.conn === "switching" ? "正在切换账号…" : s.conn === "pairing" || s.conn === "denied" ? "还没连上，先按顶部提示在 C2 Cloud 里允许连接" : "正在连接 C2…"}
+              placeholder={s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "回答中，可以先写下一条…" : "继续对话，输入 / 用命令") : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开" : s.conn === "restarting" ? "正在重启 C2…" : s.conn === "switching" ? "正在切换账号…" : s.conn === "pairing" || s.conn === "denied" ? "还没连上，先按顶部提示在 C2 Cloud 里允许连接" : "正在连接 C2…"}
               onChange={(e) => {
                 const v = e.target.value;
                 setText(v);
@@ -1073,7 +1073,7 @@ export function Composer({ home }: { home?: boolean }) {
                   className={"inline-send" + (bang ? " run" : "")}
                   disabled={!hasContent || sending || s.conn !== "ready"}
                   onClick={go}
-                  title={bang ? "运行（Enter）" : s.running ? "排队插话（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
+                  title={bang ? "运行（Enter）" : s.running ? "排到后面（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
                   aria-label="发送"
                 >
                   {bang ? (

@@ -19,9 +19,9 @@ test("文件可以用系统默认的程序打开：右键菜单和查看页都�
   st.open("a"); st.setPanel(true); st.setPanelTab("files");
   await show(<RightPanel />);
   await userEvent.click(page.getByText("README.md"), { button: "right" });
-  await userEvent.click(page.getByText("用默认程序打开"));
+  await userEvent.click(page.getByText("用默认应用打开"));
   await expect.poll(() => opened).toEqual(["/work/README.md"]);
   await st.openPanelFile("README.md");
-  await userEvent.click(page.getByRole("button", { name: "默认程序" }));
+  await userEvent.click(page.getByRole("button", { name: "默认应用" }));
   await expect.poll(() => opened).toEqual(["/work/README.md", "/work/README.md"]);
 });

@@ -700,7 +700,7 @@ export function Sidebar({
           aria-expanded={viewOpen}
           data-open={viewOpen || undefined}
           onClick={() => setViewOpen(!viewOpen)}
-          title="切换工作区、已归档或全部会话视图"
+          title="切换工作区、已归档或全部对话视图"
         >
           <span>{VIEW_LABELS[sidebarFilter]}</span>
           <ChevronDownIcon size={12} className="ws-view-caret" />
@@ -742,7 +742,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <Popover open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewBtn} side="below-left" className="ws-view-pop" label="会话视图">
+        <Popover open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewBtn} side="below-left" className="ws-view-pop" label="对话视图">
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>
             {([
               ["active", "工作区"],
@@ -787,7 +787,7 @@ export function Sidebar({
             >最近更新</PopItem>
 
             <div className="pop-sep" role="separator" />
-            <div className="pop-label">筛选会话</div>
+            <div className="pop-label">筛选对话</div>
             <PopItem
               tick={sidebarFilter === "active"}
               icon={<EyeOffIcon />}

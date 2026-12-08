@@ -120,8 +120,8 @@ export function Mascot() {
   if (prefs.mascotFiveHour && q5) rows.push(["5H 额度", `${Math.round(q5.utilization)}%`]);
   if (prefs.mascotWeek && q7) rows.push(["7D 额度", `${Math.round(q7.utilization)}%`]);
   if (prefs.mascotSession) {
-    if (stats.costUsd >= 0.005) rows.push(["本会话", `$${stats.costUsd.toFixed(2)}`]);
-    else if (stats.turns > 0) rows.push(["本会话", `${stats.turns} 回合`]);
+    if (stats.costUsd >= 0.005) rows.push(["本对话", `$${stats.costUsd.toFixed(2)}`]);
+    else if (stats.turns > 0) rows.push(["本对话", `${stats.turns} 回合`]);
   }
 
   const hasBubble = prefs.mascotBubble && rows.length > 0;

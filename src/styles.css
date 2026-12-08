@@ -778,7 +778,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .inline-stop { color: var(--ink); }
 .inline-stop:hover:not(:disabled) { background: var(--hover); }
 .inline-stop::before { content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; box-sizing: border-box; border: 1.6px solid currentColor; border-radius: 50%; }
-.inline-stop::after { content: ""; position: absolute; inset: 0; margin: auto; width: 4px; height: 4px; border-radius: 1.2px; background: currentColor; }
+.inline-stop::after { content: ""; position: absolute; inset: 0; margin: auto; width: 6px; height: 6px; border-radius: 1.5px; background: currentColor; }
 
 
 .composer.bang textarea { font-family: var(--font-code); font-size: 14px; }
@@ -1194,12 +1194,15 @@ select.dlg-input.att-input { padding-right: 6px; }
 .p-tab-n { margin-left: 4px; font-style: normal; font-size: 11px; color: var(--accent-ink); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 960px) {
-  .rpanel { position: fixed; right: 0; top: 0; bottom: 0; width: min(420px, 88vw) !important; box-shadow: var(--shadow-pop); background: var(--canvas); border-left: var(--hairline) solid var(--border-2); padding: 0 10px 8px; }
+  .side { max-width: 26vw; }
+  .rpanel { position: fixed; right: 0; top: 0; bottom: 0; width: min(420px, 88vw) !important; box-shadow: -12px 0 32px rgba(20, 20, 19, 0.12); background: var(--canvas); border-left: var(--hairline) solid var(--border-2); padding: 0 10px 8px; }
+  :root[data-mode="dark"] .rpanel { box-shadow: -12px 0 32px rgba(0, 0, 0, 0.5); }
   .rpanel-head { margin: 0 -10px 8px; padding: 0 10px; }
   .rpanel .pgrip { display: none; }
 }
 
 .p-empty { padding: 28px 14px; text-align: center; font-size: 13px; color: var(--ink-3); }
+.rpanel-body > .p-empty, .rpanel-body > * > .p-empty, .p-output-list > .p-empty, .p-tree > .p-empty { margin: auto 0; padding: 12px 14px 20%; text-wrap: balance; }
 .p-muted { font-size: 12px; color: var(--ink-3); }
 .p-err { padding: 8px 10px; border-radius: var(--r-s); background: color-mix(in oklch, var(--bad) 10%, transparent); color: var(--bad); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
 .p-stack { display: flex; flex-direction: column; gap: 8px; min-height: 0; }

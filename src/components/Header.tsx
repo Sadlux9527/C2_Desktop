@@ -327,7 +327,7 @@ export function Header({
         <Popover open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewBtn} side="below-right" label="视图选项">
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>
             <PopItem tick={s.splitOpen} desc={keys("左右两栏同时看两个对话 · ⌘\\")} onClick={() => { setViewOpen(false); if (s.splitOpen) closeSplit(); else openSplit(); }}>分屏</PopItem>
-            <PopItem tick={ui.showTurnNav} desc="对话边上的轮次刻度 · Alt+↑/↓" onClick={() => setShowTurnNav(!ui.showTurnNav)}>轮次导航</PopItem>
+            <PopItem tick={ui.showTurnNav} desc={keys("对话边上的轮次刻度 · ⌥↑/↓")} onClick={() => setShowTurnNav(!ui.showTurnNav)}>轮次导航</PopItem>
             {ui.showTurnNav && (
               <>
                 <div className="pop-label">导航位置</div>

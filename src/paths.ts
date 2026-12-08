@@ -4,10 +4,10 @@
 
 export const IS_WIN = /^Win/i.test(navigator.platform);
 /** 文件管理器在界面文字里叫什么 */
-export const FILE_MANAGER = IS_WIN ? "资源管理器" : "Finder";
-/** 界面文字里的快捷键一律按 mac 写（⌘N、⌃ ⇧ Tab、Cmd+J），Windows 上换成 Ctrl+N 这种写法 */
+export const FILE_MANAGER = IS_WIN ? "资源管理器" : "访达";
+/** 界面文字里的快捷键一律按 mac 写（⌘N、⌃ ⇧ Tab、⌥↑、Cmd+J），Windows 上换成 Ctrl+N / Alt+↑ 这种写法 */
 export const keys = (s: string) =>
-  IS_WIN ? s.replace(/⇧⌘/g, "Ctrl+Shift+").replace(/[⌘⌃] ?|Cmd\+/g, "Ctrl+").replace(/⇧ ?/g, "Shift+") : s;
+  IS_WIN ? s.replace(/⇧⌘/g, "Ctrl+Shift+").replace(/[⌘⌃] ?|Cmd\+/g, "Ctrl+").replace(/⌥ ?/g, "Alt+").replace(/⇧ ?/g, "Shift+") : s;
 
 const DRIVE = /^[A-Za-z]:[\\/]/;
 

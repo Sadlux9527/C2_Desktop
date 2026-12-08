@@ -60,7 +60,7 @@ export function TerminalTab({ root }: { root: string }) {
   };
 
   if (s.support === "no") {
-    return <div className="p-empty">终端要用 C2 补丁里的原生通道。当前窗口没有原生通道（不在 C2 里，或补丁版本太旧）。</div>;
+    return <div className="p-empty">这个窗口开不了终端：不在 C2 里，或 C2 补丁太旧。</div>;
   }
 
   return (

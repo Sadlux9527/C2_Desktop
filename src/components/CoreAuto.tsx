@@ -61,7 +61,7 @@ export function SchedulesTab() {
   const edit = (id: string, patch: Partial<Schedule>) => save((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   return (
     <div className="set-pane">
-      <p className="set-d">到点时自动开一个新对话，把提示发出去。Urd 要开着。当时有对话在运行或你正在输入，就等到空闲再开始，最多等两小时。用的是你的正常额度。</p>
+      <p className="set-d">到点自动开一个新对话并发出提示，Urd 要开着。</p>
       {!list.length && <p className="p-empty">还没有定时任务。</p>}
       {list.map((s) => (
         <fieldset key={s.id} className="core-task">
@@ -93,6 +93,7 @@ export function SchedulesTab() {
           </div>
         </fieldset>
       ))}
+      {list.length > 0 && <p className="set-d">当时有对话在运行或你正在输入，会等到空闲再开始（最多等两小时），使用正常额度。</p>}
       <div className="set-actions">
         <button type="button" className="p-btn" onClick={() => save((all) => [...all, { id: "s" + Date.now(), n: "每日检查", v: "", folder: useC2.getState().folder || "", at: "09:00", days: "weekdays", on: true, last: "" }])}>新建定时任务</button>
       </div>

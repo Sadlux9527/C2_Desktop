@@ -117,7 +117,7 @@ export function FileView({ root, rel }: { root: string; rel: string }) {
         <span className="grow" />
         <button type="button" className="p-btn" onClick={() => insertDraft(`${atPath(root, rel)} `)} title="插入到输入框">@</button>
         <button type="button" className="p-btn" onClick={() => revealInFinder(rel)} title={`在 ${FILE_MANAGER} 中显示`}>{FILE_MANAGER}</button>
-        <button type="button" className="p-btn" onClick={() => void openDefault(rel)} title="用系统默认的程序打开">默认程序</button>
+        <button type="button" className="p-btn" onClick={() => void openDefault(rel)} title="用默认应用打开">默认应用</button>
         <button type="button" className="p-btn" onClick={() => openInEditor(rel, 1)}>{EDITOR_NAME[editor] || editor}</button>
       </div>
       {editErr && <div className="p-err">{editErr}</div>}

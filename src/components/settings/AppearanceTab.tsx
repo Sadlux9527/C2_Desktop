@@ -328,10 +328,10 @@ export function AppearanceTab() {
       {sub === "chat" && <ChatComposerSettingsSection />}
 
       {sub === "home" && <>
-      <SettingRow title="新会话页版面" desc="概览有用量和活跃热力图，经典只有居中的输入框">
+      <SettingRow title="新对话页版面" desc="概览有用量和活跃热力图，经典只有居中的输入框">
         <Segments<HomeLayout>
           small
-          label="新会话页版面"
+          label="新对话页版面"
           value={homePrefs.layout}
           onChange={(layout) => saveHomePrefs({ layout })}
           options={[
@@ -340,8 +340,8 @@ export function AppearanceTab() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="新会话页水波纹背景" desc="鼠标经过时泛起点阵波纹">
-        <Switch on={homePrefs.ripple} onChange={(v) => saveHomePrefs({ ripple: v })} label="新会话页水波纹背景" />
+      <SettingRow title="新对话页水波纹背景" desc="鼠标经过时泛起点阵波纹">
+        <Switch on={homePrefs.ripple} onChange={(v) => saveHomePrefs({ ripple: v })} label="新对话页水波纹背景" />
       </SettingRow>
       <SettingRow title="动效档位" desc="「减弱」会关掉大部分动画">
         <Segments<Motion> small label="动效档位" value={theme.motion} onChange={(motion) => update({ motion })}
@@ -459,10 +459,10 @@ function SidebarSettingsSection() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="会话状态点位置" desc="运行中、有新回复（蓝）、等你确认（黄）的小点">
+      <SettingRow title="对话状态点位置" desc="运行中、有新回复（蓝）、等你确认（黄）的小点">
         <Segments<SidebarStatusSide>
           small
-          label="会话状态点位置"
+          label="对话状态点位置"
           value={statusSide}
           onChange={setSidebarStatusSide}
           options={[
@@ -478,7 +478,7 @@ function SidebarSettingsSection() {
           value={collapsedMode}
           onChange={setSidebarCollapsedMode}
           options={[
-            { value: "rail", label: "窄图标轨" },
+            { value: "rail", label: "图标栏" },
             { value: "hidden", label: "完全隐藏" },
           ]}
         />

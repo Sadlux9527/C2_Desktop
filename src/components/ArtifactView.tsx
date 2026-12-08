@@ -236,7 +236,7 @@ export function ArtifactsTab() {
     } catch (e) { setStatus("没卸载掉：" + errText(e)); }
   };
 
-  if (ok === false) return <div className="p-empty">成品要用原生通道存在本机，这个 C2 还没打上 1.0 以上的补丁。</div>;
+  if (ok === false) return <div className="p-empty">成品要存到本机，需要 C2 补丁 1.0 以上。</div>;
   if (ok === null || !loaded) return <div className="p-empty">读取成品…</div>;
   if (!meta) {
     return (
@@ -282,7 +282,7 @@ export function ArtifactsTab() {
       </div>
       <Popover open={pickOpen} onClose={() => setPickOpen(false)} anchor={pickBtn} side="below-left" label="成品列表" className="art-pop">
         <div role="menu" className="pop-body" onKeyDown={menuKeys}>
-          {sorted.mine.length > 0 && <div className="pop-label">这个会话</div>}
+          {sorted.mine.length > 0 && <div className="pop-label">这个对话</div>}
           {sorted.mine.map(row)}
           {sorted.mine.length > 0 && sorted.rest.length > 0 && <div className="pop-sep" />}
           {sorted.rest.length > 0 && sorted.mine.length > 0 && <div className="pop-label">其他</div>}

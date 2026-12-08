@@ -429,7 +429,7 @@ export function ContextRing({
             <p className="ctx-note">{scale.note}</p>
           </>
         )}
-        <StatGrid title="会话统计" part={part} rows={timeRows(stats, session)} />
+        <StatGrid title="对话统计" part={part} rows={timeRows(stats, session)} />
         <StatGrid title="Token 用量" part={part} rows={tokenRows(stats)} />
         <div className="ctx-acts">
           <button type="button" className="p-btn" onClick={() => { close(); useC2.getState().setPanelTab("details"); useC2.getState().setPanel(true); }}>

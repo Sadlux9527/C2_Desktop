@@ -78,7 +78,7 @@ export function ProjectPage() {
             <button type="button" className="ghost icon" onClick={closePage} aria-label="关闭项目资料"><CloseIcon /></button>
           </header>
           <div className="set-scroll">
-            {ok === false ? <div className="set-pane"><p className="p-empty">项目资料存在本机，要用打过 1.0 以上补丁的 C2。</p></div>
+            {ok === false ? <div className="set-pane"><p className="p-empty">项目资料存在本机，需要 C2 补丁 1.0 以上。</p></div>
               : err ? <div className="set-pane"><p className="p-err">{err}</p></div>
               : !proj ? <div className="set-pane"><p className="p-empty">读取中…</p></div>
               : <>

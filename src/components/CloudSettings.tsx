@@ -189,7 +189,7 @@ function LocalSec() {
   return (
     <section data-cloud="local">
       <h3>保存在这台电脑上的对话</h3>
-      <p className="set-d">完成的对话可以移到这台电脑上，并从服务器清除：服务器要等这里确认存好之后才删除。之后仍可在这里阅读；在其中发消息时，会自动送回云端继续。这些对话只在这台电脑上，换电脑之前请先把它们送回云端。</p>
+      <p className="set-d">完成的对话可以移到这台电脑上保存，服务器上的会删掉；换电脑前先送回云端。</p>
       {autoMove !== null && (
         <Row title="自动移到这台电脑" desc={moveMin ? `对话闲置 ${moveMin} 分钟后自动移走（时间由管理员设置）。置顶的对话不会被移走。` : "管理员没有开启自动移动；仍可在对话的菜单里手动移走。"}>
           <Switch on={autoMove && moveMin > 0} disabled={!moveMin} onChange={(v) => void change(v)} label="自动移到这台电脑" />
@@ -288,7 +288,7 @@ export function PluginsTab() {
   return (
     <div className="set-pane" data-cloud="plugins">
       <SetError />
-      <p className="set-d">来自 Claude Code 官方插件目录，安装在你自己的云端工作间里，云端对话和本机对话都能用。本机对话里，插件的技能通过 C2 在你电脑上干活；插件自带的工具在 C2 服务器上运行，每次调用都先问你。新装的插件从下一个对话开始生效。</p>
+      <p className="set-d">从 Claude Code 官方插件目录安装，云端和本机对话都能用，下一个对话生效。</p>
       {!plugins ? (!error && <p className="set-d"><WaitDots /></p>) : (
         <>
           {plugins.notice && <div className="set-ok" role="status" data-cloud="plug-notice">{plugins.notice}</div>}

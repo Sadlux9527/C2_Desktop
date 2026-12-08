@@ -56,7 +56,7 @@ export function useLocalLinks() {
         {menu && (
           <div role="menu" onKeyDown={menuKeys}>
             <PopItem onClick={() => { close(); void openLocal(menu.ref); }}>打开</PopItem>
-            <PopItem onClick={() => { close(); void openDefault(menu.ref.path); }}>用默认程序打开</PopItem>
+            <PopItem onClick={() => { close(); void openDefault(menu.ref.path); }}>用默认应用打开</PopItem>
             <PopItem onClick={() => { close(); void revealLocal(menu.ref.path); }}>在 {FILE_MANAGER} 中显示</PopItem>
             <PopItem onClick={() => { close(); copyLocalPath(menu.ref.path); }} desc={absPath(menu.ref.path)}>复制路径</PopItem>
           </div>
@@ -92,7 +92,7 @@ function ImageViewer({ view, onClose }: { view: { src: string; alt: string; path
           <div className="local-viewer-bar">
             <span className="local-viewer-name" title={absPath(view.path)}>{name}</span>
             <button type="button" className="p-btn" onClick={() => void openDefault(view.path)}>
-              用默认程序打开
+              用默认应用打开
             </button>
             <button type="button" className="p-btn" onClick={() => void revealLocal(view.path)}>在 {FILE_MANAGER} 中显示</button>
             <button type="button" className="p-btn" onClick={() => dlg.current?.close()} autoFocus>关闭</button>

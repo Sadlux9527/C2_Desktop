@@ -357,7 +357,7 @@ export function McpTab() {
       )}
 
       {!mcp.length ? (
-        !form && <div className="p-empty">还没有 MCP 服务器。点右上角「添加」填一条启动命令，或者「从其他应用导入」。</div>
+        !form && <div className="p-empty">还没有 MCP 服务器。</div>
       ) : (
         <div className="mcp-list">
           {mcp.map((s) => form?.old?.name === s.name ? <McpForm key={s.name} old={form.old} onDone={done} /> : (

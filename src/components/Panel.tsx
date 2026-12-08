@@ -151,7 +151,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
         {ctxMenu && (
           <div role="menu" className="pop-body" onKeyDown={menuKeys}>
             {!ctxMenu.isDir && <PopItem onClick={() => { openInEditor(ctxMenu.rel, 1); setCtxMenu(null); }}>用 {EDITOR_NAME[editor] || editor} 打开</PopItem>}
-            {!ctxMenu.isDir && <PopItem onClick={() => { void openDefault(ctxMenu.rel); setCtxMenu(null); }}>用默认程序打开</PopItem>}
+            {!ctxMenu.isDir && <PopItem onClick={() => { void openDefault(ctxMenu.rel); setCtxMenu(null); }}>用默认应用打开</PopItem>}
             <PopItem onClick={() => { revealInFinder(ctxMenu.rel); setCtxMenu(null); }}>在 {FILE_MANAGER} 中显示</PopItem>
             <PopItem onClick={() => { navigator.clipboard.writeText(ctxMenu.rel).catch(() => {}); setCtxMenu(null); }}>复制相对路径</PopItem>
             <PopItem onClick={() => { insertDraft(`${atPath(root, ctxMenu.rel)} `); setCtxMenu(null); }}>加到输入框（@路径）</PopItem>
@@ -181,7 +181,7 @@ function OutputTab({ items, root }: { items: ActivityRecord[]; root: string }) {
     <div className="p-output">
       <div className="p-stack p-output-list">
         {!items.length ? (
-          <div className="p-empty">还没有命令执行记录。可以在下方直接运行一条命令。</div>
+          <div className="p-empty">还没运行过命令，可以在下面输入一条。</div>
         ) : items.map((a, idx) => {
           const isOpen = opened[a.id] ?? idx === 0;
           let badge: React.ReactNode = "", cls = "good";
@@ -314,7 +314,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
       {/* 会话统计（默认折叠） */}
       <section className="sp-sec">
         <button type="button" className="sp-head clickable" onClick={() => setFoldStats(!foldStats)}>
-          <h2>会话统计 <span className="sp-chev"><Caret open={!foldStats} /></span></h2>
+          <h2>对话统计 <span className="sp-chev"><Caret open={!foldStats} /></span></h2>
           {foldStats && <span className="sp-reading">{stats.turns} 回合 · {stats.steps} 步</span>}
         </button>
         {!foldStats && (
@@ -346,7 +346,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
       {/* 产出 */}
       <section className="sp-sec">
         <div className="sp-head">
-          <h2>产出</h2>
+          <h2>改过的文件</h2>
           {outputs.length > 0 && <span className="sp-reading">{outputs.length} 个文件</span>}
         </div>
         {outputs.length ? (
@@ -360,7 +360,7 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
             ))}
           </div>
         ) : (
-          <div className="sp-note">本次还没有改过文件</div>
+          <div className="sp-note">这次还没改过文件</div>
         )}
       </section>
     </div>
@@ -398,7 +398,7 @@ function TasksTab({ outputs }: { outputs: ActivityRecord[] }) {
   );
 
   if (!agents.length && !bgJobs.length) {
-    return <div className="p-empty">当前没有运行中或历史子任务与后台命令。</div>;
+    return <div className="p-empty">没有子任务或后台命令。</div>;
   }
 
   return (
@@ -552,7 +552,7 @@ const TAB_ICON: Record<PanelTab, Icon> = {
 };
 const TAB_DESC: Record<PanelTab, string> = {
   changes: "Claude 改过的文件，能看差别和撤销", files: "项目文件夹里的文件", output: "Claude 跑过的命令", terminal: "在项目文件夹里开终端",
-  preview: "打开本机的网页应用", artifacts: "Claude 做好的页面和图", tasks: "子任务和后台命令", details: "用量、用时和产出",
+  preview: "打开本机的网页应用", artifacts: "Claude 做好的页面和图", tasks: "子任务和后台命令", details: "用量、用时和改过的文件",
 };
 const count = (n: number) => (n > 0 ? <em className="p-tab-n">{n > 99 ? "99+" : n}</em> : null);
 

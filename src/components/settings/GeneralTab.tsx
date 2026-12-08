@@ -1,5 +1,6 @@
 import { useShallow } from "zustand/react/shallow";
 import { isShell } from "../../bridge";
+import { keys } from "../../paths";
 import { AppVersionCtl } from "../AppUpdate";
 import { useC2, type ConsentMode } from "../../store";
 import { useUiPrefs, type ThinkMode, type TurnNavPosition } from "../../ui-prefs";
@@ -11,7 +12,7 @@ import { VscodeExtRow } from "../Cloud";
 import { SettingRow } from "./SettingRow";
 
 const EDITORS: [string, string][] = [
-  ["vscode", "VS Code"], ["cursor", "Cursor"], ["zed", "Zed"], ["windsurf", "Windsurf"], ["idea", "IntelliJ IDEA"], ["system", "系统默认"],
+  ["vscode", "VS Code"], ["cursor", "Cursor"], ["zed", "Zed"], ["windsurf", "Windsurf"], ["idea", "IntelliJ IDEA"], ["system", "默认应用"],
 ];
 
 // ---- 1. 通用与权限 ----
@@ -68,7 +69,7 @@ export function GeneralTab() {
           ]}
         />
       </SettingRow>
-      <SettingRow title="消息导航位置" desc="对话边上的轮次刻度。Alt+↑ / Alt+↓ 跳到上一轮 / 下一轮">
+      <SettingRow title="消息导航位置" desc={keys("对话边上的轮次刻度。⌥↑ / ⌥↓ 跳到上一轮 / 下一轮")}>
         <Segments<TurnNavPosition>
           small
           label="消息导航位置"
@@ -155,8 +156,8 @@ export function GeneralTab() {
           <SettingRow title="气泡显示本周额度">
             <Switch on={attn.mascotWeek} onChange={(v) => saveAttentionPrefs({ mascotWeek: v })} label="气泡显示本周额度" />
           </SettingRow>
-          <SettingRow title="气泡显示本会话花费" desc="还没花钱时显示回合数">
-            <Switch on={attn.mascotSession} onChange={(v) => saveAttentionPrefs({ mascotSession: v })} label="气泡显示本会话花费" />
+          <SettingRow title="气泡显示本对话花费" desc="还没花钱时显示回合数">
+            <Switch on={attn.mascotSession} onChange={(v) => saveAttentionPrefs({ mascotSession: v })} label="气泡显示本对话花费" />
           </SettingRow>
         </div>
       )}
