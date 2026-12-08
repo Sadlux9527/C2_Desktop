@@ -471,6 +471,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .cc-count i { font-style: normal; } .cc-count .plus { color: var(--ok); } .cc-count .minus { color: var(--bad); }
 .cc-under { margin: 0 6px 3px 30px; font: 12px/1.5 var(--font-code); color: var(--ink-4); white-space: pre-wrap; word-break: break-word; max-height: 6em; overflow: hidden; }
 .step.err .cc-under { color: color-mix(in oklch, var(--bad) 75%, var(--ink-3)); }
+.cc-under.tool-error-line { white-space: nowrap; text-overflow: ellipsis; }
 .cloud-diff { margin: 4px 0 6px 30px; max-height: 340px; overflow: auto; padding: 4px 0; border-radius: 8px; border: var(--hairline) solid var(--border-2); background: var(--code-block); font: 12px/1.55 var(--font-code); }
 .cloud-diff-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); padding: 0 10px 0 4px; white-space: pre-wrap; word-break: break-word; color: var(--ink-2); }
 .cloud-diff-row .sg { color: var(--ink-4); text-align: center; user-select: none; }

@@ -157,6 +157,7 @@ function lineOf(s: Step) {
   return res;
 }
 const firstLine = (t: string) => (t.split("\n").map((l) => l.replace(/[*`#>]/g, "").trim()).find(Boolean) || "").slice(0, 120);
+const errorLine = (s: FileToolStep) => s.err ? s.result.split("\n").find((l) => l.trim())?.trim() : undefined;
 
 const MergedFileRow = memo(function MergedFileRow({ entry }: { entry: Extract<MergedEntry, { kind: "files" }> }) {
   const [open, setOpen] = useState(false);
@@ -164,6 +165,7 @@ const MergedFileRow = memo(function MergedFileRow({ entry }: { entry: Extract<Me
     ? (entry.reads ? "读写" : entry.edits ? "修改" : "写入")
     : "读取";
   const kind = entry.edits || entry.writes ? "edit" : "read";
+  const error = !open && entry.err && entry.ops.map(errorLine).find(Boolean);
   const detail = [
     entry.reads ? `读 ${entry.reads}` : "",
     entry.edits ? `改 ${entry.edits}` : "",
@@ -186,6 +188,7 @@ const MergedFileRow = memo(function MergedFileRow({ entry }: { entry: Extract<Me
         </span>
         <RollCount value={"×" + entry.ops.length} title={detail} />
       </button>
+      {error && <div className="cc-under tool-error-line">{error}</div>}
       {open && (
         <div className="merged-sub">
           {entry.ops.map((op, i) => <StepRow key={i} s={op} thinkMode="collapsed" />)}
@@ -270,6 +273,7 @@ const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<
   const err = (s.k === "tool" && s.err) || (s.k === "agent" && s.err);
   const hasBody = s.k !== "web";
   const fp = filePathOf(s);
+  const error = !isOpen && s.k === "tool" && errorLine(s);
 
   // 思考三种模式：continuous 或轨迹模式持续展开；progressive 思考中显示 4 行渐隐窗口；collapsed 默认收起
   const showFullThink = s.k === "think" && (isOpen || thinkMode === "continuous");
@@ -294,6 +298,7 @@ const DeskRow = memo(function DeskRow({ s, thinkMode, forceOpen }: { s: Exclude<
           ) : lineOf(s)}
         </span>
       </button>
+      {error && <div className="cc-under tool-error-line">{error}</div>}
       {showProgThink && (
         <ThinkWindow text={s.text} onOpen={() => setOpen(true)} />
       )}
