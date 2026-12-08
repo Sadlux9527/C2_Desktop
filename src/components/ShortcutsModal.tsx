@@ -17,7 +17,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
       ["⌘ ,", "打开设置中心"],
       ["⌘ /", "打开 / 关闭此快捷键总表"],
       ["⌘ ;", "旁路提问（/btw）"],
-      [IS_WIN ? "F5" : "⌘ R", "在 C2 中热刷新界面"], // Windows 上输入框里的 Ctrl+R 是搜历史
+      [IS_WIN ? "F5" : "⌘ R", "刷新界面"], // Windows 上输入框里的 Ctrl+R 是搜历史
     ],
   },
   {

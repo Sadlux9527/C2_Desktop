@@ -27,7 +27,7 @@ const when = (ms: number) => {
 export function ProjectPage() {
   const page = P.useProject((s) => s.page);
   const rev = P.useProject((s) => s.rev);
-  const [proj, setProj] = useState<{ info: P.ProjectInfo | null; id: string; real: string } | null>(null);
+  const [proj, setProj] = useState<{ info: P.ProjectInfo | null; id: string; real: string; dataDir: string } | null>(null);
   const [ok, setOk] = useState<boolean | null>(null);
   const [err, setErr] = useState("");
 
@@ -49,9 +49,9 @@ export function ProjectPage() {
       if (!live) return;
       setOk(yes);
       if (!yes) return;
-      const { id, real } = await P.projectId(page.folder);
-      const info = await P.getProject(page.folder);
-      if (live) { setProj({ info, id, real }); setErr(""); }
+      const [h, { id, real }, info] = await Promise.all([native.hello(), P.projectId(page.folder), P.getProject(page.folder)]);
+      const dataDir = h?.dataDir?.replace(/[\\/]+$/, "") || "";
+      if (live) { setProj({ info, id, real, dataDir }); setErr(""); }
     })().catch((e) => { if (live) setErr(errText(e)); });
     return () => { live = false; };
   }, [page?.folder, rev]);
@@ -78,7 +78,7 @@ export function ProjectPage() {
             <button type="button" className="ghost icon" onClick={closePage} aria-label="关闭项目资料"><CloseIcon /></button>
           </header>
           <div className="set-scroll">
-            {ok === false ? <div className="set-pane"><p className="p-empty">项目资料存在本机，需要 C2 补丁 1.0 以上。</p></div>
+            {ok === false ? <div className="set-pane"><p className="p-empty">项目资料保存在本机，当前窗口无法访问本机存储。</p></div>
               : err ? <div className="set-pane"><p className="p-err">{err}</p></div>
               : !proj ? <div className="set-pane"><p className="p-empty">读取中…</p></div>
               : <>
@@ -86,7 +86,7 @@ export function ProjectPage() {
                 {page.tab === "notes" && <NotesTab folder={page.folder} pid={proj.id} />}
                 {page.tab === "memory" && <MemoryTab folder={page.folder} pid={proj.id} />}
                 {page.tab === "design" && <DesignTab folder={page.folder} pid={proj.id} />}
-                <p className="set-d proj-where">项目文件夹：{proj.real} · 数据在 C2Refresh/projects/{proj.id}/ · 按当前账号区分</p>
+                <p className="set-d proj-where">项目文件夹：{proj.real} · 数据在 {proj.dataDir ? `${proj.dataDir}/projects/${proj.id}/` : `应用数据目录/C2Refresh/projects/${proj.id}/`} · 按当前账号区分</p>
               </>}
           </div>
         </section>

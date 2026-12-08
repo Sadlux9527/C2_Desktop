@@ -38,7 +38,7 @@ const rel = (pid: string, ...p: string[]) => {
 };
 async function abs(r: string): Promise<string> {
   const h = await native.hello();
-  if (!h) throw new Error("原生通道不可用，项目资料要在打过补丁的 C2 里用");
+  if (!h) throw new Error("本机通道不可用，无法读写项目资料");
   return h.dataDir + "/" + r;
 }
 async function readJson<T>(r: string): Promise<T | null> {

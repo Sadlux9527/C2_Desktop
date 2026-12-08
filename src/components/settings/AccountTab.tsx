@@ -113,7 +113,7 @@ export function AccountTab() {
       {isCoreMode ? <CoreNet /> : <>
       <h3>账号管理</h3>
       <div className="sp-sec">
-        <div className="sp-row"><span className="sp-k">添加或删除账号</span><span className="sp-v">{isEmbedded ? "放 use-orig-ui 开关后按 Cmd+Shift+R，切回原版界面操作" : "菜单栏「Claude → 显示 C2 原窗口」"}</span></div>
+        <div className="sp-row"><span className="sp-k">添加或删除账号</span><span className="sp-v">请在 Urd 桌面端的账号管理中操作</span></div>
       </div>
       </>}
 
