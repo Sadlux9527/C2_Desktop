@@ -1,6 +1,12 @@
 //! Adapted from c2lycloud/c2-cloud-client 162274b, apps/desktop/src-tauri/src/main.rs.
 //! Apache-2.0, Copyright 2026 The C2 Cloud authors.
+use std::collections::VecDeque;
+use std::process::Stdio;
+use std::time::Duration;
 use tauri::AppHandle;
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+const SHELL_TAIL: usize = 30_000;
 
 /// A new Git worktree of the repository holding `root`, for a conversation of its own.
 #[tauri::command]
@@ -61,7 +67,6 @@ fn windows_shell(command: &str) -> std::process::Command {
 /// theirs.
 #[tauri::command]
 pub(crate) async fn run_shell(root: String, command: String) -> Result<serde_json::Value, String> {
-    const MAX: usize = 30_000;
     let dir = tauri::async_runtime::spawn_blocking(move || c2ly_core::folders::allowed(&root))
         .await
         .map_err(|e| e.to_string())?
@@ -79,29 +84,232 @@ pub(crate) async fn run_shell(root: String, command: String) -> Result<serde_jso
         c.args(["-lc", &command]);
         c
     };
-    cmd.current_dir(&dir)
-        .stdin(std::process::Stdio::null())
+    cmd.current_dir(&dir);
+    shell_output(cmd).await
+}
+
+async fn shell_output(mut cmd: tokio::process::Command) -> Result<serde_json::Value, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
-        .await
-        .map_err(|_| "stopped after 2 minutes".to_string())?
-        .map_err(|e| e.to_string())?;
-    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-    let err = String::from_utf8_lossy(&out.stderr);
-    if !err.trim().is_empty() {
+    let (status, stdout, stderr) = tokio::time::timeout(Duration::from_secs(120), async {
+        let mut child = cmd.spawn()?;
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        tokio::try_join!(child.wait(), read_shell_tail(stdout), read_shell_tail(stderr))
+    })
+    .await
+    .map_err(|_| "stopped after 2 minutes".to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "code": status.code(), "out": shell_text(stdout, stderr) }))
+}
+
+/// What the owner sees: stdout, then stderr when it says anything, cut to the last
+/// `SHELL_TAIL` bytes. The same text as cutting the two whole outputs joined together.
+fn shell_text(stdout: ShellTail, stderr: ShellTail) -> String {
+    let mut cut_output = stdout.discarded;
+    let mut text = stdout.into_text();
+    if stderr.non_blank && stderr.discarded {
+        // stderr alone filled the tail, so no stdout or separator can survive the cut.
+        cut_output = true;
+        text = stderr.into_text();
+    } else if stderr.non_blank {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&err);
+        text.push_str(&stderr.into_text());
     }
-    if text.len() > MAX {
-        let mut cut = text.len() - MAX;
+    if text.len() > SHELL_TAIL {
+        cut_output = true;
+        let mut cut = text.len() - SHELL_TAIL;
         while !text.is_char_boundary(cut) {
             cut += 1;
         }
-        text = format!("…\n{}", &text[cut..]);
+        text.drain(..cut);
     }
-    Ok(serde_json::json!({ "code": out.status.code(), "out": text }))
+    if cut_output {
+        text.insert_str(0, "\u{2026}\n");
+    }
+    text
+}
+
+#[derive(Default)]
+struct ShellTail {
+    bytes: VecDeque<u8>,
+    discarded: bool,
+    non_blank: bool,
+}
+
+impl ShellTail {
+    fn push(&mut self, text: &str) {
+        self.non_blank = self.non_blank || !text.trim().is_empty();
+        let discard = (self.bytes.len() + text.len()).saturating_sub(SHELL_TAIL);
+        self.discarded |= discard != 0;
+        // A piece longer than the tail replaces everything kept so far.
+        let own = discard.saturating_sub(self.bytes.len());
+        self.bytes.drain(..discard - own);
+        self.bytes.extend(&text.as_bytes()[own..]);
+    }
+
+    fn into_text(mut self) -> String {
+        while self.bytes.front().is_some_and(|b| b & 0xc0 == 0x80) {
+            self.bytes.pop_front();
+        }
+        String::from_utf8(self.bytes.into()).unwrap()
+    }
+}
+
+async fn read_shell_tail(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<ShellTail> {
+    let mut tail = ShellTail::default();
+    let mut buf = [0; 8192];
+    let mut carry = 0;
+    loop {
+        let read = pipe.read(&mut buf[carry..]).await?;
+        if read == 0 {
+            if carry != 0 {
+                tail.push("\u{fffd}");
+            }
+            return Ok(tail);
+        }
+        let end = carry + read;
+        let mut remaining = &buf[..end];
+        carry = 0;
+        // Decode lossily before counting bytes, keeping incomplete UTF-8 for the next read.
+        loop {
+            match std::str::from_utf8(remaining) {
+                Ok(text) => {
+                    tail.push(text);
+                    break;
+                }
+                Err(e) => {
+                    let (valid, rest) = remaining.split_at(e.valid_up_to());
+                    tail.push(std::str::from_utf8(valid).unwrap());
+                    match e.error_len() {
+                        Some(n) => {
+                            tail.push("\u{fffd}");
+                            remaining = &rest[n..];
+                        }
+                        None => {
+                            carry = rest.len();
+                            buf.copy_within(end - carry..end, 0);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    const FIXTURE: &str = "URD_SHELL_OUTPUT_FIXTURE";
+
+    /// The old way: both outputs whole, joined, then cut.
+    fn whole_then_cut(stdout: &[u8], stderr: &[u8]) -> String {
+        let mut text = String::from_utf8_lossy(stdout).to_string();
+        let err = String::from_utf8_lossy(stderr);
+        if !err.trim().is_empty() {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&err);
+        }
+        if text.len() > SHELL_TAIL {
+            let mut cut = text.len() - SHELL_TAIL;
+            while !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text = format!("\u{2026}\n{}", &text[cut..]);
+        }
+        text
+    }
+
+    #[tokio::test]
+    async fn tails_read_piece_by_piece_give_the_same_text_as_cutting_the_whole_output() {
+        let long = |unit: &str, bytes: usize| unit.repeat(bytes / unit.len() + 1).into_bytes();
+        // A three-byte character across the 8192-byte read, and across the cut.
+        let mut split_read = vec![b'a'; 8191];
+        split_read.extend("\u{4e2d}\u{6587}".as_bytes());
+        let mut split_cut = "\u{4e2d}".as_bytes().to_vec();
+        split_cut.extend(vec![b'b'; SHELL_TAIL - 1]);
+        let mut bad = vec![b'x'; 8190];
+        bad.extend([0xe4, 0xb8, b'y', 0xff, 0xe4]);
+        let outputs: Vec<Vec<u8>> = vec![
+            vec![],
+            b"short\n".to_vec(),
+            b"no newline".to_vec(),
+            b"   \n\t".to_vec(),
+            vec![b' '; SHELL_TAIL + 500],
+            vec![b'e'; SHELL_TAIL],
+            vec![b'e'; SHELL_TAIL + 1],
+            long("line of output\n", 3 * SHELL_TAIL),
+            long("\u{4e2d}\u{6587}\u{8f93}\u{51fa}", 2 * SHELL_TAIL + 1),
+            split_read,
+            split_cut,
+            bad,
+        ];
+        for stdout in &outputs {
+            for stderr in &outputs {
+                let text = shell_text(
+                    read_shell_tail(&stdout[..]).await.unwrap(),
+                    read_shell_tail(&stderr[..]).await.unwrap(),
+                );
+                assert!(
+                    text == whole_then_cut(stdout, stderr),
+                    "stdout {} bytes starting {:?}, stderr {} bytes starting {:?}",
+                    stdout.len(), &stdout[..stdout.len().min(8)], stderr.len(), &stderr[..stderr.len().min(8)],
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "subprocess fixture"]
+    fn shell_output_fixture() {
+        // Only when the test below starts it; a plain `--include-ignored` run passes by.
+        if std::env::var_os(FIXTURE).is_none() {
+            return;
+        }
+        let mut stdout = std::io::stdout().lock();
+        let mut stderr = std::io::stderr().lock();
+        for _ in 0..48 * 1024 {
+            stdout.write_all(&[b'A'; 1024]).unwrap();
+        }
+        stdout.flush().unwrap();
+        // stderr is non-blank, even though its retained tail contains only whitespace.
+        stderr.write_all(b"error").unwrap();
+        for _ in 0..2 * 1024 {
+            stderr.write_all(&[b' '; 1024]).unwrap();
+        }
+        stderr.write_all("\u{3000}".as_bytes()).unwrap();
+        stderr.write_all(&[b'\t'; 29_999]).unwrap();
+        stderr.flush().unwrap();
+        std::process::exit(23);
+    }
+
+    #[tokio::test]
+    async fn shell_output_drains_both_pipes_and_keeps_the_utf8_tail() {
+        let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args([
+            "--exact",
+            "c2::commands::project::tests::shell_output_fixture",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(FIXTURE, "1");
+        let out = shell_output(cmd).await.unwrap();
+        assert_eq!(out["code"], 23);
+        let text = out["out"].as_str().unwrap();
+        assert!(text.starts_with("\u{2026}\n"));
+        let body = &text["\u{2026}\n".len()..];
+        assert_eq!(body.len(), 29_999);
+        assert!(body.bytes().all(|b| b == b'\t'));
+    }
 }
 
 /// An image dropped on the window, as an attachment `{media_type, data}` (base64).
