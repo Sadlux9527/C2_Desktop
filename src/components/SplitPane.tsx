@@ -38,6 +38,7 @@ export function SplitPane() {
 
   const draftScope = `${s.activeAccount || ""}::${s.id || "__split__"}`;
   const text = useDrafts((st) => draftBucketOf(draftScope)(st).text);
+  const lost = useDrafts((st) => draftBucketOf(draftScope)(st).lost);
   const setText = (u: string | ((prev: string) => string)) => useDrafts.getState().setText(draftScope, u);
 
   const [pickOpen, setPickOpen] = useState(false);
@@ -231,6 +232,12 @@ export function SplitPane() {
       <div className="split-dock">
         <Outbox session={s.id} />
         <div className={"composer inline no-mascot" + (!text.trim() ? " draft-empty" : "")}>
+          {!!lost && (
+            <div className="cbar tipbar" role="status">
+              <span>上次没发的草稿里有 {lost} 个附件没留下（图片和文件不存盘），要的话重新加一下。</span>
+              <button type="button" className="p-btn" onClick={() => useDrafts.getState().dismissLost(draftScope)}>知道了</button>
+            </div>
+          )}
           <div className="input-box">
             <textarea
               ref={ta}

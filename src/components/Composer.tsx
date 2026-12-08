@@ -24,8 +24,7 @@ import * as native from "../native";
 import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, ocrPending, ocrTodo, pageList, pagesToAttach, renderPages, runOcr, slideImages, unsupportedHint, type Att } from "../attach/extract";
 import { IMAGE_BYTES, IMAGE_MIME, IMAGE_TYPES, shrinkToSend } from "../attach/image";
 import { atPath, baseName, extOf, keys } from "../paths";
-import { buildBlock, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
-import { isQuote } from "../quote";
+import { buildBlock, isQuote, joinMessage, splitMessage, type SentAttachment } from "../attach/format";
 import { AttachCard, PickedCard, SentAttachments, fmtChars } from "./Attach";
 import { useProjectCards } from "../project/cards";
 import { buildPickBlock, pickScopeKey, removePickedCard, updatePickedCard, usePickedCards } from "../pick";
@@ -951,6 +950,12 @@ export function Composer({ home }: { home?: boolean }) {
           );
         })()}
         {tip && tip.scope === draftScope && <div className="cbar tipbar" role="status" data-cloud="draft-tip"><span>{tip.text}</span></div>}
+        {!!curDraft.lost && (
+          <div className="cbar tipbar" role="status">
+            <span>上次没发的草稿里有 {curDraft.lost} 个附件没留下（图片和文件不存盘），要的话重新加一下。</span>
+            <button type="button" className="p-btn" onClick={() => useDrafts.getState().dismissLost(draftScope)}>知道了</button>
+          </div>
+        )}
         {bang && (
           <div className="cbar bangbar">
             {cloudConv ? "! 这条会作为命令在你的云端容器里运行（工作文件夹，最长 2 分钟）· Esc 取消"

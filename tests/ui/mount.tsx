@@ -35,9 +35,12 @@ beforeAll(async () => {
   await vi.waitFor(() => expect(useC2.getState().prefs.active).toBe("c1"));
   await push("c2ly-status", "online");
 });
-afterEach(() => {
+export function hide() {
   root?.unmount(); root = null;
   document.getElementById("root")?.remove();
+}
+afterEach(() => {
+  hide();
   useC2.getState().newChat();
   fake.sent.length = 0;
 });
