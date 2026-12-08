@@ -1,7 +1,7 @@
 // 内置核心：设置「账号与用量」里的账号和连接，以及主界面顶上的连接条。
 import { useRef, useState, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { readParentPrefs, transport } from "../bridge";
+import { isCoreMode, readParentPrefs, transport } from "../bridge";
 import { activeConn, askKey, connect, disconnect, importNow, newLoginCode, pairPhone, removeAccount, saveLink, switchTo, useConn } from "../core/conn";
 import { useC2 } from "../store";
 import { SettingRow as Row } from "./settings/SettingRow";
@@ -16,32 +16,94 @@ function useLink() {
   return { ...c, conn: activeConn(), online: c.running && status === "online" };
 }
 
+export interface CoreAction {
+  label: string;
+  primary?: boolean;
+  onClick: () => void;
+}
+
+export interface CorePrompt {
+  /** 不会自己恢复、停下来等人处理的状态；null 表示在线、正在连接/重连、或正在执行操作 */
+  halted: "load_failed" | "official" | "no_account" | "stopped" | null;
+  text: string;
+  actions: CoreAction[];
+  busy: boolean;
+}
+
+/** 首页、输入框和顶部连接条共用的停机提示与动作 */
+export function useCorePrompt(): CorePrompt {
+  const s = useLink();
+  const { conn, connDetail, status } = useC2(useShallow(({ conn, connDetail, status }) => ({ conn, connDetail, status })));
+  if (!isCoreMode) return { halted: null, text: "", actions: [], busy: false };
+  // 设置还没读到时不知道有没有账号：先不算停机，免得启动时闪一下「还没有账号」
+  if (conn === "connecting") return { halted: null, text: "", actions: [], busy: false };
+  if (conn === "disconnected") {
+    return {
+      halted: "load_failed",
+      text: `设置没读出来${connDetail ? `：${connDetail}` : ""}`,
+      actions: [{ label: "重试", primary: true, onClick: () => transport.start() }],
+      busy: false,
+    };
+  }
+  if (s.privacy || s.busy) return { halted: null, text: "", actions: [], busy: !!s.busy };
+  if (s.official) {
+    return {
+      halted: "official",
+      text: "官方 C2 Cloud 开着，这台电脑现在由它连接，Urd 没有连。",
+      actions: [{ label: s.conn ? "退出官方并接管" : "导入设置并接管", primary: true, onClick: () => void connect(true) }],
+      busy: false,
+    };
+  }
+  if (!s.conn) {
+    return {
+      halted: "no_account",
+      text: s.why || "还没有账号。",
+      actions: [
+        { label: "输入激活码", primary: true, onClick: () => askKey("first") },
+        { label: "从官方 C2 Cloud 导入", onClick: () => void importNow() },
+      ],
+      busy: false,
+    };
+  }
+  if (!s.running && status !== "online") {
+    return {
+      halted: "stopped",
+      text: s.why || "已断开。",
+      actions: [
+        { label: "连接", primary: true, onClick: () => void connect() },
+        { label: "连接设置", onClick: () => useC2.getState().openSettings("account") },
+      ],
+      busy: false,
+    };
+  }
+  return { halted: null, text: "", actions: [], busy: false };
+}
+
 export function CoreBar() {
   const s = useLink();
-  const { conn, connDetail } = useC2(useShallow(({ conn, connDetail }) => ({ conn, connDetail })));
+  const prompt = useCorePrompt();
+  const conn = useC2((x) => x.conn);
   // 设置还没读到时不知道有没有账号：先不显示，免得每次启动闪一下「还没有账号」
   if (conn === "connecting") return null;
-  if (conn === "disconnected") return (
-    <section className="updbar connstate" aria-label="连接状态">
-      <div className="updrow">
-        <span className="updtitle" role="status">设置没读出来{connDetail ? `：${connDetail}` : ""}</span>
-        <button type="button" className="primary" onClick={() => transport.start()}>重试</button>
-      </div>
-    </section>
-  );
+  if (prompt.halted) {
+    return (
+      <section className="updbar connstate" aria-label="连接状态">
+        <div className="updrow">
+          <span className="updtitle" role="status">{prompt.text}</span>
+          {prompt.actions.map((a) => (
+            <button key={a.label} type="button" className={a.primary ? "primary" : "ghost"} disabled={prompt.busy} onClick={a.onClick}>{a.label}</button>
+          ))}
+        </div>
+      </section>
+    );
+  }
   if (s.privacy || (s.online && !s.busy)) return null;
   const btn = (label: string, onClick: () => void, primary = false) =>
     <button type="button" className={primary ? "primary" : "ghost"} disabled={!!s.busy} onClick={onClick}>{label}</button>;
   const settings = btn("连接设置", () => useC2.getState().openSettings("account"));
   let text = s.busy, actions = null;
   if (!s.busy) {
-    if (s.official) {
-      text = "官方 C2 Cloud 开着，这台电脑现在由它连接，Urd 没有连。";
-      actions = btn(s.conn ? "退出官方并接管" : "导入设置并接管", () => void connect(true), true);
-    } else if (!s.conn) {
-      text = s.why || "还没有账号。";
-      actions = <>{btn("输入激活码", () => askKey("first"), true)}{btn("从官方 C2 Cloud 导入", () => void importNow())}</>;
-    } else if (!s.running) {
+    if (!s.running) {
       text = s.why || "已断开。";
       actions = <>{btn("连接", () => void connect(), true)}{settings}</>;
     } else {

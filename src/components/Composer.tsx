@@ -14,6 +14,7 @@ import { FILES_MARK, sz } from "../cloud/steps";
 import { crawl, customCommands, expandCustom, matchFiles } from "../cli";
 import { CheckIcon, CloseIcon, EnterIcon, FileIcon, TargetIcon } from "./icons";
 import { Mascot, useAttentionPrefs } from "./Mascot";
+import { useCorePrompt } from "./CoreConn";
 import { Outbox } from "./Outbox";
 import { ask, choose } from "./ui";
 import { armFlight, disarmFlight } from "../send-flight";
@@ -150,6 +151,7 @@ export function Composer({ home }: { home?: boolean }) {
   } = useC2.getState();
   const [mdFolded, setMdFolded] = useState(false);
   const attn = useAttentionPrefs();
+  const corePrompt = useCorePrompt();
   // 按「账号 + 会话」隔离草稿正文、待发附件、图片与回退带回卡片，跨首页/对话/分屏共享同一响应式存储
   const draftScope = `${s.prefs.active || ""}::${s.current || "__new__"}`;
   const draftScopeRef = useRef(draftScope); draftScopeRef.current = draftScope;
@@ -1046,7 +1048,18 @@ export function Composer({ home }: { home?: boolean }) {
             <textarea ref={ta} rows={1} value={text}
               role="combobox" aria-autocomplete="list" aria-expanded={!!pop} aria-controls={pop ? listId : undefined}
               aria-activedescendant={pop && pop.items.length ? `${listId}-${pop.idx}` : undefined}
-              placeholder={s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "回答中，可以先写下一条…" : "继续对话，输入 / 用命令") : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开" : s.conn === "restarting" ? "正在重启 C2…" : s.conn === "switching" ? "正在切换账号…" : s.conn === "pairing" || s.conn === "denied" ? "还没连上，先按顶部提示在 C2 Cloud 里允许连接" : "正在连接 C2…"}
+              placeholder={
+                corePrompt.halted === "no_account" ? "还没有账号，先连接账号再开始对话"
+                  : corePrompt.halted === "official" ? "官方 C2 Cloud 正在运行，先接管连接再开始对话"
+                  : corePrompt.halted === "load_failed" ? "设置没读出来，先按提示重试再开始对话"
+                  : corePrompt.halted === "stopped" ? "连接已断开，先重新连接再发消息"
+                  : s.conn === "ready" ? (home ? "描述任务或提出问题" : s.running ? "回答中，可以先写下一条…" : "继续对话，输入 / 用命令")
+                  : s.conn === "window_closed" ? "C2 窗口被关了，先按顶部提示重新打开"
+                  : s.conn === "restarting" ? "正在重启 C2…"
+                  : s.conn === "switching" ? "正在切换账号…"
+                  : s.conn === "pairing" || s.conn === "denied" ? "还没连上，先按顶部提示在 C2 Cloud 里允许连接"
+                  : "正在连接 C2…"
+              }
               onChange={(e) => {
                 const v = e.target.value;
                 setText(v);

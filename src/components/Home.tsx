@@ -6,6 +6,7 @@ import { expiryLeft, paceText } from "../cloud/resets";
 import { ChevronRightIcon } from "./icons";
 import { Composer } from "./Composer";
 import { Consents } from "./Consent";
+import { useCorePrompt } from "./CoreConn";
 import { Segments } from "./ui";
 import { motionMs, motionReduced } from "../motion";
 
@@ -178,6 +179,7 @@ function Stat({ k, v, wait }: { k: string; v: string; wait?: boolean }) {
 function HomeUsagePanel() {
   const { usage, sessions } = useC2(useShallow((s) => ({ usage: s.usage, sessions: s.sessions })));
   const { openSettings } = useC2.getState();
+  const corePrompt = useCorePrompt();
   const [tab, setTab] = useState<"overview" | "quota">("overview");
   const [hoverDay, setHoverDay] = useState<{ label: string; count: number } | null>(null);
 
@@ -232,7 +234,7 @@ function HomeUsagePanel() {
   const activeSessions = sessions.filter((c) => !c.archived).length;
 
   // 用量还没到：数字位放占位块一起呼吸；到了以后占位块淡掉、数字从模糊里显出来，只播一次（DSH home-panel 骨架与揭示）
-  const loading = !usage;
+  const loading = !usage && !corePrompt.halted;
   const waited = useRef(loading);
   const [revealing, setRevealing] = useState(false);
   // layout effect：和占位块撤掉落在同一帧，底色才有过渡可走
@@ -245,6 +247,21 @@ function HomeUsagePanel() {
     const t = setTimeout(() => setRevealing(false), motionMs("--dsh-claude-duration-fade", 300));
     return () => clearTimeout(t);
   }, [loading]);
+
+  if (corePrompt.halted) {
+    return (
+      <section className="home-panel home-panel-offline" aria-label="账号连接提示">
+        <p className="home-offline-text">{corePrompt.text}</p>
+        <div className="home-offline-acts">
+          {corePrompt.actions.map((a) => (
+            <button key={a.label} type="button" className={a.primary ? "p-btn primary" : "p-btn"} disabled={corePrompt.busy} onClick={a.onClick}>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="home-panel" aria-label="用量与活跃概览" aria-busy={loading} data-computing={loading ? "" : undefined} data-revealing={revealing ? "" : undefined}>

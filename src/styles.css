@@ -1151,6 +1151,10 @@ select.dlg-input.att-input { padding-right: 6px; }
 
 /* Studio 用量与热力图仪表盘（与输入框同宽、直接落在画布上） */
 .home-panel { width: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; display: flex; flex-direction: column; gap: 10px; }
+.home-panel-offline { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; padding: 12px 14px; border-radius: var(--r-pop); background: color-mix(in srgb, var(--ink) 5%, var(--canvas)); }
+:root[data-mode="dark"] .home-panel-offline { background: color-mix(in srgb, var(--ink) 7%, var(--card)); }
+.home-offline-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); flex: 1 1 220px; }
+.home-offline-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .home-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .home-panel-link { font-size: 12px; color: var(--ink-3); padding: 2px 6px; margin-right: -6px; border-radius: 6px; transition: color var(--dur-feedback), background var(--dur-feedback); }
 .home-panel-link:hover { color: var(--ink); background: var(--hover); }
