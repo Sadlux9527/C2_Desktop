@@ -158,6 +158,7 @@ export interface C2State {
   exportChat(fmt: ExportFormat): Promise<void>;
   createWorktree(root: string): Promise<void>;
   addAllowedFolder(folderPath: string): Promise<void>;
+  removeAllowedFolder(folderPath: string): Promise<void>;
   /** 弹系统的选文件夹框，选中就加成工作区 */
   pickWorkspace(): Promise<void>;
   fetchCCSettings(): void; saveCCSettings(values: Record<string, any>): void;

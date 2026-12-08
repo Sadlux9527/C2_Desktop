@@ -1,19 +1,24 @@
 import { transport } from "../bridge";
 import * as native from "../native";
-import { IS_WIN } from "../paths";
+import { IS_WIN, slash, trimSlash } from "../paths";
 import type { C2State, SetC2, GetC2 } from "./types";
 import { persistToC2 } from "./settings";
 
-export function createWorkspaceActions(set: SetC2, get: GetC2): Pick<C2State, "createWorktree" | "addAllowedFolder" | "pickWorkspace"> {
+export function createWorkspaceActions(set: SetC2, get: GetC2): Pick<C2State, "createWorktree" | "addAllowedFolder" | "removeAllowedFolder" | "pickWorkspace"> {
   const { invoke } = transport;
   let pickingFolder = false;
-  /** 把文件夹加到工作区列表最前面，告诉内核，并记下来 */
-  const allowFolder = async (path: string) => {
-    const folders = [...new Set([path, ...get().prefs.folders])];
+  const samePath = (a: string, b: string) => {
+    const x = slash(trimSlash(a)), y = slash(trimSlash(b));
+    return IS_WIN ? x.toLowerCase() === y.toLowerCase() : x === y;
+  };
+  /** 把文件夹列表同步给内核，落盘并更新 store */
+  const saveFolders = async (folders: string[]) => {
     await invoke("set_folders", { folders });
     await persistToC2(get, { folders });
     set((st) => ({ prefs: { ...st.prefs, folders } }));
   };
+  /** 把文件夹加到工作区列表最前面，告诉内核，并记下来 */
+  const allowFolder = (path: string) => saveFolders([...new Set([path, ...get().prefs.folders])]);
   return {
     async createWorktree(root) {
       if (!root) { get().localNote("请先选择一个项目文件夹再建 worktree", "warn"); return; }
@@ -42,6 +47,17 @@ export function createWorkspaceActions(set: SetC2, get: GetC2): Pick<C2State, "c
         else get().insertDraft(`另外你也可以访问这个文件夹：${clean} `);
       } catch (e: any) {
         get().localNote(`添加工作区失败：${e?.message || e}`, "err");
+      }
+    },
+    async removeAllowedFolder(folderPath) {
+      const prev = get().prefs.folders;
+      const folders = prev.filter((f) => !samePath(f, folderPath));
+      if (folders.length === prev.length) return;
+      try {
+        await saveFolders(folders);
+        if (samePath(get().folder, folderPath)) get().setPick({ folder: folders[0] || "" });
+      } catch (e: any) {
+        get().localNote(`移除工作区失败：${e?.message || e}`, "err");
       }
     },
     async pickWorkspace() {

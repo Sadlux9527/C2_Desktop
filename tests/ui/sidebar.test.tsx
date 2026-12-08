@@ -1,4 +1,5 @@
-import { chat, conv, got, list, push, show } from "./mount";
+import { chat, conv, fake, got, list, push, show } from "./mount";
+import { disk, put, useDisk } from "./disk";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Header } from "../../src/components/Header";
@@ -211,4 +212,44 @@ test("工作区折叠时不藏分屏里开着的对话", async () => {
   useC2.getState().openSplit("w7");
   await expect.element(row("工作 7")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "显示更多（2）", exact: true })).toBeVisible();
+});
+
+test("工作区从列表移除：不删磁盘目录、通知核心去掉它、下面对话还在、选中切到剩余首个", async ({ onTestFinished }) => {
+  const prevOn = { ...fake.on };
+  const prevFolders = useC2.getState().prefs.folders;
+  const prevFolder = useC2.getState().folder;
+  onTestFinished(() => {
+    for (const k of Object.keys(fake.on)) delete fake.on[k];
+    Object.assign(fake.on, prevOn);
+    useC2.setState((s) => ({ prefs: { ...s.prefs, folders: prevFolders }, folder: prevFolder }));
+  });
+  useDisk();
+  put("/tmp/rm-a/keep.txt", "still here");
+  const folderCalls: string[][] = [];
+  fake.on.set_folders = ({ folders }) => { folderCalls.push([...folders]); return null; };
+  useC2.setState((s) => ({
+    prefs: { ...s.prefs, folders: ["/tmp/rm-a", "/tmp/rm-b"] },
+    folder: "/tmp/rm-a",
+  }));
+  const now = Math.floor(Date.now() / 1000);
+  await list(conv("rm-conv-1", "旧目录的对话", { folder: "/tmp/rm-a", on_computer: true, updated_at: now }));
+  await expect.element(row("旧目录的对话")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "rm-a 的项目操作" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "从列表移除" }));
+
+  // 不弹确认框，直接移除
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.poll(() => folderCalls).toEqual([["/tmp/rm-b"]]);
+  expect(useC2.getState().prefs.folders).toEqual(["/tmp/rm-b"]);
+  expect(useC2.getState().folder).toBe("/tmp/rm-b");
+  expect(disk.has("/tmp/rm-a/keep.txt")).toBe(true);
+  await expect.element(row("旧目录的对话")).toBeVisible();
+
+  // 最后一个没有对话的工作区移除后，从侧栏消失且当前选中变空
+  await userEvent.click(page.getByRole("button", { name: "rm-b 的项目操作" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "从列表移除" }));
+  await expect.poll(() => folderCalls).toEqual([["/tmp/rm-b"], []]);
+  expect(useC2.getState().folder).toBe("");
+  await expect.element(page.getByRole("button", { name: "rm-b 的项目操作" })).not.toBeInTheDocument();
 });

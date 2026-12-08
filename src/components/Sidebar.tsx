@@ -1,6 +1,6 @@
 // 侧栏（照 DSH：顶部快捷入口、工作区视图下拉 + 日期切换铃铛 + 分组/排序/筛选菜单 + 添加工作区、按工作区/工作区树/单列表/按日期展示、跨平台指针拖拽排序、行尾相对时间与状态点）。
 // 树/排序纯逻辑在 src/sidebar/tree.ts，底栏在 SidebarFooter.tsx，窄轨在 SidebarRail.tsx，UI 偏好在 src/ui-prefs.ts。
-import { ArchiveIcon, CalendarIcon, ChevronDownIcon, ClockIcon, CopyIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderTreeIcon, HistoryIcon, KeyboardIcon, ListIcon, ManualSortIcon, MessageIcon, MessagePlusIcon, MoreIcon, PencilIcon, PlusIcon, ProjectIcon, RestoreIcon, SearchIcon, SlidersIcon, StarIcon, TrashIcon, ZapIcon } from "./icons";
+import { ArchiveIcon, CalendarIcon, ChevronDownIcon, ClockIcon, CloseIcon, CopyIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderTreeIcon, HistoryIcon, KeyboardIcon, ListIcon, ManualSortIcon, MessageIcon, MessagePlusIcon, MoreIcon, PencilIcon, PlusIcon, ProjectIcon, RestoreIcon, SearchIcon, SlidersIcon, StarIcon, TrashIcon, ZapIcon } from "./icons";
 import { UrdLogo, UrdMark } from "./Brand";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -79,7 +79,7 @@ export function Sidebar({
   })));
   const cloud = useC2(cloudOn);
   const curFolder = useC2(folderOf);
-  const { open, newChat, rename, archive, remove, pickWorkspace, openSearch, setShortcutsOpen } = useC2.getState();
+  const { open, newChat, rename, archive, remove, pickWorkspace, removeAllowedFolder, openSearch, setShortcutsOpen } = useC2.getState();
 
   const {
     sidebarGroup, sidebarDateView, sidebarSort, sidebarFilter, sidebarDensity, sidebarStatusSide,
@@ -881,6 +881,7 @@ export function Sidebar({
           const shown = folderDisplayName(path, alias);
           const all = inFolder(path);
           const live = all.filter((c) => !c.archived).length;
+          const inList = folders.some((f) => normKey(f) === normKey(path));
           return (
             <div role="menu" className="pop-body" onKeyDown={menuKeys}>
               <PopItem icon={<ProjectIcon />}
@@ -891,9 +892,13 @@ export function Sidebar({
                 onClick={() => { closePmenu(); void revealLocal(path); }}>在 {FILE_MANAGER} 中显示</PopItem>
               <PopItem icon={<CopyIcon />}
                 desc={path} onClick={() => { closePmenu(); copyLocalPath(path); }}>复制路径</PopItem>
+              {(inList || all.length > 0) && <div className="pop-sep" role="separator" />}
+              {inList && (
+                <PopItem icon={<CloseIcon />}
+                  onClick={() => { closePmenu(); void removeAllowedFolder(path); }}>从列表移除</PopItem>
+              )}
               {all.length > 0 && (
                 <>
-                  <div className="pop-sep" role="separator" />
                   {live > 0 ? (
                     <PopItem icon={<ArchiveIcon />}
                       onClick={() => archiveProject(path, true)}>归档全部对话（{live}）</PopItem>
