@@ -244,7 +244,8 @@ export function Tip({ text, below, children }: { text: string; below?: boolean; 
 // 替代系统的 confirm / prompt / alert：从中心长出来（scale 0.96，250ms），关闭 120ms 收回去。
 // 用法：if (await ask({ title, body, ok: "删除", danger: true })) …；const name = await askText({ title, value })。
 interface DialogReq {
-  title: string; body?: ReactNode; ok?: string; cancel?: string | false; danger?: boolean;
+  /** danger："ok" 只把确定标红，第三个按钮是安全的那条路 */
+  title: string; body?: ReactNode; ok?: string; cancel?: string | false; danger?: boolean | "ok";
   /** 第三个按钮（注意：放在取消和确定中间），点了得到 "extra" */
   extra?: string;
   input?: { value: string; placeholder?: string };
@@ -264,7 +265,7 @@ function open(req: Omit<DialogReq, "resolve">) {
 export const ask = (o: { title: string; body?: ReactNode; ok?: string; cancel?: string; danger?: boolean }) => open(o) as Promise<boolean>;
 export const tell = (o: { title: string; body?: ReactNode; ok?: string }) => open({ ...o, cancel: false }).then(() => undefined);
 /** 三选一：确定 → "ok"，第三个按钮 → "extra"，取消 / Esc / 点外面 → "cancel"。 */
-export const choose = (o: { title: string; body?: ReactNode; ok: string; extra: string; cancel?: string | false; danger?: boolean }) =>
+export const choose = (o: { title: string; body?: ReactNode; ok: string; extra: string; cancel?: string | false; danger?: boolean | "ok" }) =>
   open(o).then((v) => (v === "extra" ? "extra" : v === true ? "ok" : "cancel")) as Promise<"ok" | "extra" | "cancel">;
 export const askText = (o: { title: string; body?: ReactNode; value?: string; placeholder?: string; ok?: string }) =>
   open({ ...o, input: { value: o.value || "", placeholder: o.placeholder } }) as Promise<string | null>;
@@ -321,7 +322,7 @@ export function DialogHost() {
           }} />}
         <div className="dlg-actions">
           {shown.cancel !== false && <button type="button" className="ghost" onClick={cancel} data-autofocus={shown.danger || undefined}>{shown.cancel || "取消"}</button>}
-          {shown.extra && <button type="button" className={shown.danger ? "danger" : "ghost"} onClick={() => finish("extra")}>{shown.extra}</button>}
+          {shown.extra && <button type="button" className={shown.danger === true ? "danger" : "ghost"} onClick={() => finish("extra")}>{shown.extra}</button>}
           <button type="submit" className={shown.danger ? "danger solid" : "primary"} data-autofocus={!shown.danger || undefined}>{shown.ok || "确定"}</button>
         </div>
       </form>

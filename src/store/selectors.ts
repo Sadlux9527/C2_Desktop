@@ -17,11 +17,11 @@ export function liveQuota(usage: any, now = Date.now()): QuotaWindow[] {
 export const cloudOn = (s: Pick<C2State, "usage" | "accountInfo">) => !!(s.usage?.cloud || s.accountInfo?.cloud || isShell || isEmbedded);
 
 type PlaceS = Pick<C2State, "usage" | "accountInfo" | "current" | "sessions" | "newPlace">;
+export const sessionOnComputer = (s: Pick<PlaceS, "usage" | "accountInfo">, c?: Session) => cloudOn(s) && !!c?.on_computer;
 /** C2 Cloud：当前对话（新对话看底栏选的）在这台电脑上跑。 */
 export function onComputer(s: PlaceS): boolean {
-  if (!cloudOn(s)) return false;
-  if (!s.current) return s.newPlace !== "cloud";
-  return !!s.sessions.find((c) => c.id === s.current)?.on_computer;
+  if (!s.current) return cloudOn(s) && s.newPlace !== "cloud";
+  return sessionOnComputer(s, s.sessions.find((c) => c.id === s.current));
 }
 /** 当前对话在云端容器里跑：文件要上传，改动和输出从步骤里来。 */
 export const convCloud = (s: PlaceS) => cloudOn(s) && !onComputer(s);

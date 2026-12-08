@@ -551,20 +551,25 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             api.prevent_close();
             let _ = window.hide();
         }
-        tauri::WindowEvent::CloseRequested { .. }
-            if window.label() == "main"
-                && window
-                    .state::<Core>()
-                    .embedded
-                    .load(std::sync::atomic::Ordering::Relaxed) =>
-        {
-            for (label, child) in window.app_handle().webview_windows() {
-                if label.starts_with("pop-") {
-                    let _ = child.close();
-                }
+        tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+            let app = window.app_handle();
+            if crate::exit_guard::request_close(app) {
+                api.prevent_close();
+            } else {
+                close_popouts(app);
             }
         }
         _ => {}
+    }
+}
+
+pub(crate) fn close_popouts(app: &AppHandle) {
+    if app.state::<Core>().embedded.load(std::sync::atomic::Ordering::Relaxed) {
+        for (label, child) in app.webview_windows() {
+            if label.starts_with("pop-") {
+                let _ = child.close();
+            }
+        }
     }
 }
 #[tauri::command]
@@ -603,7 +608,7 @@ pub async fn core_proxy(app: AppHandle, proxy: String) -> Result<String, String>
 /// 不同意隐私条款时退出；留在后台时也靠它真正退出。
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
-    app.exit(0);
+    crate::exit_guard::quit(&app);
 }
 #[tauri::command]
 pub async fn probe_link(state: State<'_, Core>) -> Result<(), ()> {

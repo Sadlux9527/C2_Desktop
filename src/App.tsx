@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { usePresence } from "./motion";
 import { useShallow } from "zustand/react/shallow";
-import { isEmbedded, transport } from "./bridge";
+import { isEmbedded, isShell, transport } from "./bridge";
 import { useC2 } from "./store";
 import { useUiPrefs } from "./ui-prefs";
 import { useProject } from "./project/store";
@@ -16,6 +16,7 @@ import { AppUpdateBar } from "./components/AppUpdate";
 import { ConnBar } from "./components/ConnBar";
 import { CoreDialogs } from "./components/CoreDialogs";
 import { ownsCore } from "./core/conn";
+import { watchMainExit } from "./exit-guard";
 import { DialogHost, hasOpenPopovers, subscribePopovers } from "./components/ui";
 
 // 重型面板、设置页、分屏、搜索与弹窗按需拆包：首屏不解析未打开的功能代码
@@ -33,6 +34,7 @@ const DecisionDialog = lazy(() => import("./components/ProjectPage").then((m) =>
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
 
 export default function App() {
+  useEffect(() => isShell ? watchMainExit() : undefined, []);
   const s = useC2(useShallow((s) => ({
     current: s.current,
     error: s.error,

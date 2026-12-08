@@ -22,12 +22,12 @@ export const got = (t: string) => fake.sent.filter((m) => m.t === t);
 
 let root: Root | null = null;
 /** 画出来，等第一次提交完。外层和 App 一样占满窗口 */
-export async function show(ui: ReactNode) {
+export async function show(ui: ReactNode, withDialog = true) {
   const host = document.createElement("div");
   host.id = "root"; host.style.cssText = "display:flex;flex-direction:column;height:100vh;position:relative";
   document.body.append(host);
   root = createRoot(host);
-  root.render(<>{ui}<DialogHost /></>);
+  root.render(<>{ui}{withDialog && <DialogHost />}</>);
   await vi.waitFor(() => expect(host.childElementCount).toBeGreaterThan(0));
   return host;
 }

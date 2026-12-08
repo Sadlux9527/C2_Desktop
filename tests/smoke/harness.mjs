@@ -172,6 +172,7 @@ export async function open(home) {
 let logs = '';
 export const pid = () => child.pid;
 export const alive = () => child.exitCode === null && child.signalCode === null;
+export const exitCode = () => child.exitCode;
 export const output = () => child.out;
 export async function shut(signal = 'SIGTERM') { child.kill(signal); await child.gone; await until('页面断开', () => !page); }
 /** 临时 HOME 里每个文件都翻一遍 */

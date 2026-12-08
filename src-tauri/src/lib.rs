@@ -3,6 +3,7 @@
 
 mod c2;
 mod crash;
+mod exit_guard;
 mod kernel;
 mod native;
 
@@ -68,7 +69,14 @@ pub fn run() {
         crash::set_dir(d);
     }
     crash::install_panic_hook();
-    let built = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(exit_guard::menu).on_menu_event(|app, event| {
+        if event.id() == exit_guard::QUIT_MENU {
+            app.exit(0);
+        }
+    });
+    let built = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app)
         }))
@@ -89,6 +97,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(c2::Core::default())
+        .manage(exit_guard::ExitGuard::default())
+        .on_page_load(|webview, page| {
+            if webview.label() == "main" && page.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<exit_guard::ExitGuard>().reset();
+            }
+        })
         .setup(|app| {
             if let Ok(d) = app.path().app_log_dir() {
                 crash::set_dir(d);
@@ -102,6 +116,8 @@ pub fn run() {
             kernel_info,
             kernel_ctl,
             relaunch,
+            exit_guard::main_exit_guard_ready,
+            exit_guard::finish_main_exit,
             c2::core_prepare,
             c2::start,
             c2::stop,
@@ -189,6 +205,11 @@ pub fn run() {
         }
     };
     app.run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { code: Some(0), api, .. } => {
+                if exit_guard::request_quit(app) {
+                    api.prevent_exit();
+                }
+            }
             tauri::RunEvent::Exit => {
                 c2ly_core::browser::shutdown();
                 native::shutdown();

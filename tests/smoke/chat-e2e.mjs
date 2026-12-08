@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { box, boot, chats, click, dialog, js, online, open, q, run, sees, server, shut, until } from './harness.mjs';
+import { box, boot, chats, click, dialog, exitCode, js, noDialog, online, open, q, run, sees, server, shut, until } from './harness.mjs';
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -190,6 +190,25 @@ test('左右分屏：两个对话同时收消息，不串', async () => {
   assert.ok(!(await rows()).flat().some((t) => t.includes('右')), '右边的内容跑到了左边');
   assert.ok(!(await rows('.split-chat')).flat().some((t) => t.includes('左')), '左边的内容跑到了右边');
   assert.equal((await steps()).at(-1)[1], `结果 ${a.id}`); assert.equal((await steps('.split-chat')).at(-1)[1], `结果 ${b.id}`);
+});
+
+test('关主窗口时保护本机对话：取消后还能继续，确认后正常退出', async () => {
+  const { s, c, start } = await scene('exit-guard');
+  const v = c.add('00000000-0000-0000-0000-00000000000a', '本机对话', [], { running: true });
+  await start();
+  await pick('本机对话');
+  await until('本机对话运行中', () => js('return !!app.useC2.getState().sessions.find((x) => x.title === "本机对话" && x.running)'));
+  const close = () => js('void app.closeMain(); return true');
+  await close();
+  await dialog(/1 个本机对话还在运行/);
+  await click('取消'); await noDialog();
+  c.say(v, 'text', '仍在回答');
+  await shows('仍在回答');
+  assert.ok(s.live);
+  await close();
+  await dialog(/1 个本机对话还在运行/);
+  await js(`app.click('退出')`).catch((e) => { if (e.message !== '页面断开了') throw e; });
+  await until('程序正常退出', () => exitCode() === 0);
 });
 
 test('从一条消息重来：之后的文件改动按选择保留或撤回，原对话不动', async () => {
