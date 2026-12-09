@@ -1,0 +1,28 @@
+# 依赖的版本更新：每月一次，小版本和补丁合成一个 PR，大版本单独提。
+# 有漏洞的依赖不等这里，由仓库设置里的 Dependabot 安全更新随时提 PR。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: monthly
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+
+  # 工作流里的 Action 固定在提交哈希上，靠这里跟着新版本改哈希和后面的版本注释
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
