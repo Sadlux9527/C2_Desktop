@@ -1242,7 +1242,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 }
 
 .p-empty { padding: 28px 14px; text-align: center; font-size: var(--fs-m); color: var(--ink-3); }
-.rpanel-body > .p-empty, .rpanel-body > * > .p-empty, .p-output-list > .p-empty, .p-tree > .p-empty { margin: auto 0; padding: 12px 14px 20%; text-wrap: balance; }
+.rpanel-body > .p-empty, .rpanel-body > * > .p-empty, .p-files-split > .p-fileview > .p-empty, .p-output-list > .p-empty, .p-tree > .p-empty { margin: auto 0; padding: 12px 14px 20%; text-wrap: balance; }
 .p-muted { font-size: var(--fs-s); color: var(--ink-3); }
 .p-err { padding: 8px 10px; border-radius: var(--r-s); background: color-mix(in oklch, var(--bad) 10%, transparent); color: var(--bad); font-size: var(--fs-s); white-space: pre-wrap; word-break: break-word; }
 .p-stack { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
@@ -1311,6 +1311,31 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 .p-trow.is-dir { color: var(--ink); font-weight: 500; }
 .p-trow.is-touched .p-tname { color: var(--accent-ink); }
 .p-fico { color: var(--ink-3); }
+.p-trow[aria-current] { background: var(--hover); color: var(--ink); }
+/* 目录树和打开的文件放在一起（Panel.tsx FilesTab）：够宽（目录树约 220px + 文件约 380px）时并排；
+   不够宽时文件占满，目录树变成从左边拉出来的一层，后面一层浅遮罩 */
+.p-files-split { container: files / inline-size; position: relative; display: flex; flex: 1; min-height: 0; overflow: clip; }
+.p-files-split > .p-files, .p-files-split > .p-fileview { min-width: 0; }
+.p-files-split.is-viewing > .p-files { flex: none; width: 220px; margin-inline-end: 10px; padding-inline-end: 8px; border-inline-end: var(--hairline) solid var(--border-2); }
+.p-files-split > .p-files:focus { outline: none; }
+.p-btn.fv-tree-btn, .p-files-scrim { display: none; }
+/* 目录树窄（并排或拉出来）时：有「本机 | 云端」开关就把找文件的框放到第二行占满，按钮靠右留在第一行；没有开关时放不下也换行 */
+.p-files-split.is-viewing > .p-files > .p-toolbar { flex-wrap: wrap; row-gap: 4px; }
+.p-files-split.is-viewing .p-find { flex: 1 1 8em; }
+.p-files-split.is-viewing > .p-files > .p-toolbar:has(> .seg) > .seg { margin-inline-end: auto; }
+.p-files-split.is-viewing > .p-files > .p-toolbar:has(> .seg) > .p-find { order: 1; flex-basis: 100%; }
+@container files (width < 600px) {
+  .p-files-split.is-viewing > .p-files { position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 3; width: min(280px, 85%); margin: 0; padding-inline: 0 8px;
+    border-inline-end: var(--hairline) solid var(--border-2); background: var(--canvas); box-shadow: var(--shadow-pop); translate: -100% 0; visibility: hidden; }
+  .p-files-split.is-open > .p-files { translate: none; visibility: visible; }
+  .p-files-split.is-viewing .p-btn.fv-tree-btn { display: inline-flex; }
+  .p-files-scrim { display: block; position: absolute; inset: 0; z-index: 2; background: var(--scrim); opacity: 0; visibility: hidden; }
+  .p-files-split.is-open > .p-files-scrim { opacity: 1; visibility: visible; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .p-files-split > .p-files, .p-files-scrim { transition: translate var(--dsh-claude-duration-slide) var(--dsh-claude-ease-settle), opacity var(--dsh-claude-duration-slide) var(--dsh-claude-ease-settle), visibility 0s linear var(--dsh-claude-duration-slide); }
+  .p-files-split.is-open > .p-files, .p-files-split.is-open > .p-files-scrim { transition-delay: 0s; }
+}
 .p-find { flex: 1; min-width: 0; height: var(--h-m); padding: 0 10px; border: var(--hairline) solid var(--border-2); border-radius: var(--r-row); background: var(--card); color: var(--ink); font-size: var(--fs-s); outline: none; -webkit-appearance: none; appearance: none; }
 .p-find::placeholder { color: var(--ink-3); }
 .p-find:focus { border-color: var(--border-3); }
@@ -1353,7 +1378,7 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 .p-fileview > .p-toolbar { flex: none; }
 /* 文件页一排工具栏：路径占剩下的宽度，放不下时右边这组整个换到下一行，靠右 */
 .fv-bar { flex-wrap: wrap; row-gap: 4px; }
-.fv-bar .p-path { flex: 1 1 8em; min-width: 0; }
+.fv-bar .p-path { flex: 1 1 5em; min-width: 0; }
 .fv-tools { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .p-btn.icon { width: var(--h-s); padding: 0; color: var(--ink-3); }
 .fv-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; -webkit-user-select: text; user-select: text; outline: none; }

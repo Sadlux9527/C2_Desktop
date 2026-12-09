@@ -1,5 +1,6 @@
 // 右侧面板：改动（diff / 撤销 / 行内评论）、文件（目录树 / 高亮查看 / 编辑保存 / 右键菜单）、输出（命令记录 + 命令框）、预览（本机应用 iframe）、任务（子任务与后台命令）、详情（DSH 会话面板卡片）。
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { usePresence } from "../motion";
 import { useShallow } from "zustand/react/shallow";
 import { transport } from "../bridge";
@@ -7,7 +8,7 @@ import { PANEL_TABS, cloudOn, convCloud, folderOf, useC2, type PanelTab } from "
 import { cloudFiles } from "../store/selectors";
 import { crawl, forgetFiles, matchFiles } from "../cli";
 import { openDefault } from "../localpath";
-import { AgentIcon, Caret, CheckIcon, ChevronLeftIcon, CloseIcon, DiffIcon, ExternalIcon, FileKindIcon, FilesIcon, FolderOpenIcon, GlobeIcon, InfoIcon, NoteIcon, OutputIcon, PackageIcon, PlusIcon, RefreshIcon, TerminalIcon, type Icon } from "./icons";
+import { AgentIcon, Caret, CheckIcon, ChevronLeftIcon, CloseIcon, DiffIcon, ExternalIcon, FileKindIcon, FilesIcon, FolderOpenIcon, FolderTreeIcon, GlobeIcon, InfoIcon, NoteIcon, OutputIcon, PackageIcon, PlusIcon, RefreshIcon, TerminalIcon, type Icon } from "./icons";
 import { CloudChangesTab, CloudFilesTab, CloudOutputTab, useCloudRecords } from "./CloudPanel";
 import { isChangeRecord, type ActivityRecord } from "../activity";
 import { contextScale, dur, timeRows, tokenRows } from "../ctx-stats";
@@ -39,6 +40,10 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
   const [entries, setEntries] = useState<Record<string, [string, boolean][]>>({});
   const [dirErr, setDirErr] = useState<Record<string, string>>({});
   const [ctxMenu, setCtxMenu] = useState<{ rel: string; isDir: boolean; x: number; y: number; open: boolean } | null>(null);
+  /** 面板窄时，看文件的同时从左边拉出来的目录树开着没有（宽的时候目录树一直在左边，用不上它） */
+  const [drawer, setDrawer] = useState(false);
+  const findRef = useRef<HTMLInputElement>(null), treeBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!viewing) setDrawer(false); }, [viewing]);
 
   const loadDir = useCallback(async (rel: string) => {
     if (!root) return;
@@ -86,7 +91,9 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
     </div>
   );
 
-  if (viewing) return <FileView key={`${root}\n${viewing}`} root={root} rel={viewing} />;
+  /** 在目录树里点了文件：换过去，拉出来的那层收起 */
+  const pick = (rel: string) => { setDrawer(false); void openPanelFile(rel); };
+  const closeDrawer = () => { setDrawer(false); treeBtnRef.current?.focus({ preventScroll: true }); };
 
   const drafts = draftRels(root);
   const renderDir = (rel: string, depth: number): React.ReactNode => {
@@ -106,7 +113,8 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
             className={"p-trow" + (isDir ? " is-dir" : "") + (isTouched ? " is-touched" : "")}
             style={{ paddingLeft: 8 + depth * 14 }}
             title={full}
-            onClick={() => (isDir ? toggleDir(full) : openPanelFile(full))}
+            aria-current={!isDir && full === viewing ? "true" : undefined}
+            onClick={() => (isDir ? toggleDir(full) : pick(full))}
             onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ rel: full, isDir, x: e.clientX, y: e.clientY, open: true }); }}
           >
             <span className="p-caret">{isDir && <Caret open={expanded} />}</span>
@@ -121,11 +129,15 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
     });
   };
 
+  // 目录树一直挂着（展开到哪、找文件的字都留着）；看文件时文件在右边。宽窄由 CSS 容器查询决定，见 styles.css「.p-files-split」
   return (
-    <div className="p-files">
+    <div className={"p-files-split" + (viewing ? " is-viewing" : "") + (drawer ? " is-open" : "")}>
+    {/* tabIndex：拉出来时在里面点空白处焦点也留在这一层，Esc 才收得起来（WebKit 点按钮不给焦点） */}
+    <section className="p-files" id="p-files-side" aria-label="文件列表" tabIndex={viewing ? -1 : undefined}
+      onKeyDown={(e) => { if (e.key === "Escape" && drawer) { e.preventDefault(); e.stopPropagation(); closeDrawer(); } }}>
       <div className="p-toolbar">
         {head}
-        <input type="search" className="p-find" value={find} placeholder="按文件名找" aria-label="按文件名找" spellCheck={false}
+        <input ref={findRef} type="search" className="p-find" value={find} placeholder="按文件名找" aria-label="按文件名找" spellCheck={false}
           onFocus={() => { if (!find) forgetFiles(root); }}
           onChange={(e) => setFind(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Escape" && find) { e.preventDefault(); e.stopPropagation(); setFind(""); } }} />
@@ -137,7 +149,7 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
         {!find.trim() ? renderDir("", 0) : !found ? <div className="p-muted p-where">正在找…</div> : !found.length ? <div className="p-empty">没有名字带「{find.trim()}」的文件。</div> : found.map((p) => {
           const name = baseName(p);
           return (
-            <div key={p} className={"p-trow" + (touched.has(p) ? " is-touched" : "")} style={{ paddingLeft: 8 }} title={p} onClick={() => openPanelFile(p)}
+            <div key={p} className={"p-trow" + (touched.has(p) ? " is-touched" : "")} style={{ paddingLeft: 8 }} title={p} aria-current={p === viewing ? "true" : undefined} onClick={() => pick(p)}
               onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ rel: p, isDir: false, x: e.clientX, y: e.clientY, open: true }); }}>
               <FileKindIcon name={name} />
               <span className="p-tname">{name}</span>
@@ -158,6 +170,17 @@ function FilesTab({ root, touched, head }: { root: string; touched: Set<string>;
           </div>
         )}
       </Popover>
+    </section>
+    {viewing && <>
+      <div className="p-files-scrim" onClick={closeDrawer} />
+      <FileView key={`${root}\n${viewing}`} root={root} rel={viewing} lead={
+        <button ref={treeBtnRef} type="button" className="p-btn icon fv-tree-btn" title="打开文件列表" aria-label="打开文件列表"
+          aria-controls="p-files-side" aria-expanded={drawer}
+          onClick={() => { flushSync(() => setDrawer(true)); findRef.current?.focus({ preventScroll: true }); }}>
+          <FolderTreeIcon size={14} />
+        </button>
+      } />
+    </>}
     </div>
   );
 }

@@ -110,6 +110,10 @@ Object.assign(shots, {
   "file-md": file("说明.md", () => "# 用法\n\n先装依赖，再启动：\n\n```sh\npnpm install\npnpm dev\n```\n\n- 端口是 **5198**\n- 改完会自动刷新\n\n| 命令 | 做什么 |\n|---|---|\n| `pnpm test` | 跑测试 |\n| `pnpm verify` | 提交前全跑一遍 |\n"),
   "file-code": file("src/cart.ts", () => 'import { price } from "./price";\n\n// 满 200 减 20\nexport function total(items: Item[]) {\n  const sum = items.reduce((n, i) => n + price(i) * i.count, 0);\n  return sum >= 200 ? sum - 20 : sum;\n}\n'),
   "file-none": file("素材.zip", () => new Uint8Array(3_400_000)),
+  /** 面板够宽：目录树在左边，文件在右边 */
+  "file-side-wide": async () => { st().setPanelWidth(820); await shots["file-code"](); },
+  /** 面板窄：从左边拉出目录树 */
+  "file-side-drawer": async () => { await shots["file-code"](); await page.getByRole("button", { name: "打开文件列表" }).click(); },
 });
 
 /** 一轮改了哪些文件：假快照和假 git，对话 d 里一轮改了四个文件 */
@@ -298,6 +302,7 @@ test("拍图", { timeout: 300_000 }, async () => {
     for (const [name, go] of Object.entries(shots)) {
       if (!only.test(`${mode}-${name}`)) continue;
       await page.viewport(1280, 820);
+      st().setPanelWidth(400);
       fake.on.native = native;
       closeAllPopovers();
       document.querySelector<HTMLElement>(".dlg-host:not([data-leaving]) .dlg-actions .ghost")?.click();

@@ -26,7 +26,8 @@ export const EDITOR_NAME: Record<string, string> = { vscode: "VS Code", cursor: 
 /** 核心的 read_text 只读这么大的文本，编辑也到这里为止；更大的只显示开头这一段 */
 const TEXT_MAX = 512 * 1024;
 
-export function FileView({ root, rel }: { root: string; rel: string }) {
+/** lead：工具栏最左边多放的东西（文件页窄时拉出目录树的按钮） */
+export function FileView({ root, rel, lead }: { root: string; rel: string; lead?: React.ReactNode }) {
   const editor = useC2((s) => s.prefs.editor || "vscode");
   const line = useC2((s) => s.panelFileLine);
   const { closePanelFile, openInEditor, revealInFinder, insertDraft } = useC2.getState();
@@ -108,6 +109,7 @@ export function FileView({ root, rel }: { root: string; rel: string }) {
     <div className="p-fileview" data-rel={rel} onClick={onClick}>
       {/* 一排：返回、路径，右边是切换（文字）和打开方式（图标）；面板太窄时右边这组整个换到下一行 */}
       <div className="p-toolbar fv-bar">
+        {lead}
         <button type="button" className="p-btn" onClick={closePanelFile}><ChevronLeftIcon size={12} /> 返回</button>
         <span className="p-path" title={rel}>{rel}</span>
         <span className="fv-tools">
