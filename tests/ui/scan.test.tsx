@@ -154,6 +154,8 @@ test("点停止：不再识别后面的页", async () => {
   gate = new Promise((ok) => { open = ok; });
   await drop("/u/长.pdf", range(8).map(color));
   await userEvent.click(card("长"));
+  // 第 1 页真的开始识别了再点停止。不等的话，慢机器上页面还没画完就点了停止，一页都没识别
+  await expect.poll(() => ocrAt).toEqual([1]);
   await userEvent.click(page.getByRole("button", { name: "停止" }));
   open();
   await expect.element(page.getByRole("button", { name: /^识别文字/ })).toBeVisible();
