@@ -91,17 +91,25 @@ const CODE_FONTS: Record<CodeFont, string | null> = {
   system: `ui-monospace,'SF Mono',Menlo,Monaco,monospace`,
 };
 
-/** 这两项的默认值后来换过。以前存过主题设置、但里面没有这两项的，照当时的默认来 */
+/** 这两项的默认值后来换过。老用户（存过主题设置但里面没有这两项，或者从没存过）照当时的默认来 */
 const DEFAULT_WHEN_SAVED: Pick<Theme, "palette" | "proseFont"> = { palette: "claude", proseFont: "serif" };
+/** 0.4.2 及以前平时用着就会留下的记录。有这些、却没有主题记录的，是从没动过主题设置的老用户 */
+const OLD_TRACES = ["c2-refresh-sessions-v1", "c2-refresh-usage", "c2-refresh", "c2-refresh-side", "c2desk-login-day", "c2-refresh-attention"];
 
 export function loadTheme(): Theme {
   try {
-    const saved = localStorage.getItem(KEY);
-    const raw = JSON.parse(saved || "{}");
+    let saved = localStorage.getItem(KEY);
+    if (saved === null) {
+      // 第一次读主题：按新装还是老用户定下这两项并存下来。不存的话，新装的用过一阵也会留下上面那些记录，下次就被当成老用户
+      const old = OLD_TRACES.some((k) => localStorage.getItem(k) !== null);
+      saved = JSON.stringify(old ? DEFAULT_WHEN_SAVED : { palette: DEFAULT.palette, proseFont: DEFAULT.proseFont });
+      try { localStorage.setItem(KEY, saved); } catch { /* 存不下就只管这次 */ }
+    }
+    const raw = JSON.parse(saved);
     // 剔除已下架的壁纸大字段，避免旧配置中的 base64 data URL 反复序列化占用配额
     const { wallpaper: _w, wallpaperOpacity: _wo, wallpaperBlur: _wb, ...rest } = raw || {};
     if (rest.brandMode === "claude") rest.brandMode = "default";
-    return { ...DEFAULT, ...(saved ? DEFAULT_WHEN_SAVED : {}), ...rest, custom: { ...(rest.custom || {}) } };
+    return { ...DEFAULT, ...DEFAULT_WHEN_SAVED, ...rest, custom: { ...(rest.custom || {}) } };
   } catch {
     return { ...DEFAULT, custom: {} };
   }

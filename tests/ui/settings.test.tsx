@@ -80,9 +80,16 @@ afterEach(() => {
 });
 
 test("新装默认配色是 Urd、原默认改名 Claude，正文默认无衬线且衬线仍可选", async () => {
-  localStorage.removeItem("c2-refresh-theme");
+  // 新装：这台电脑上还没有任何东西
+  localStorage.clear();
   applyTheme(loadTheme(), false, false);
 
+  expect(document.documentElement.dataset.palette).toBe("urd");
+  expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("var(--font-ui)");
+
+  // 用过一阵、留下了对话缓存，再启动也还是新默认，不被当成老用户
+  localStorage.setItem("c2-refresh-sessions-v1", "{}");
+  applyTheme(loadTheme(), false, false);
   expect(document.documentElement.dataset.palette).toBe("urd");
   expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("var(--font-ui)");
 
@@ -111,6 +118,17 @@ test("存过主题设置、但那时还没有配色和正文字体这两项的�
   applyTheme(loadTheme(), false, false);
   expect(document.documentElement.dataset.palette).toBe("claude");
   expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("");
+});
+
+test("老版本用过、从没动过主题设置的，更新后照原来的 Claude 配色和衬线，并且存下来", () => {
+  localStorage.clear();
+  // 老版本平时会留下的东西（对话列表缓存），但没有主题记录
+  localStorage.setItem("c2-refresh-sessions-v1", "{}");
+  applyTheme(loadTheme(), false, false);
+  expect(document.documentElement.dataset.palette).toBe("claude");
+  expect(document.documentElement.style.getPropertyValue("--font-prose")).toBe("");
+  const kept = JSON.parse(localStorage.getItem("c2-refresh-theme") ?? "{}");
+  expect([kept.palette, kept.proseFont]).toEqual(["claude", "serif"]);
 });
 
 test("已经存过主题设置时，保留原来的 Claude 配色和衬线正文不变", async () => {
