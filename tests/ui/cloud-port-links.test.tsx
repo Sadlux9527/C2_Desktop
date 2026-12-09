@@ -27,6 +27,7 @@ afterEach(() => {
   state().setPanel(false);
   for (const { id } of previewSnapshot().tabs) closePreview(id);
   localStorage.removeItem("c2-refresh-preview");
+  localStorage.removeItem("c2-cloud-ports");
   fake.on = handlers;
 });
 

@@ -1,8 +1,29 @@
 import { transport } from "../bridge";
-import { openPreview, selectPreview } from "../preview";
+import { navigatePreview, openPreview, selectPreview, tabsOf } from "../preview";
 import { folderOf, useC2 } from "../store";
 
 export interface ForwardedPort { local: number; remote: number; connections: number; error: string }
+
+interface RememberedPort { account: string; remote: number; local: number }
+
+const STORAGE_KEY = "c2-cloud-ports";
+
+function remembered(): RememberedPort[] {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
+  catch { return []; }
+}
+
+function saveRemembered(ports: RememberedPort[]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(ports));
+}
+
+function rememberPort(account: string, remote: number, local: number) {
+  saveRemembered([...remembered().filter((p) => p.account !== account || p.remote !== remote), { account, remote, local }]);
+}
+
+export function forgetPort(account: string, remote: number) {
+  saveRemembered(remembered().filter((p) => p.account !== account || p.remote !== remote));
+}
 
 export const cloudPreviewFolder = (account: string) => `cloud:${account}`;
 export const portAddress = (local: number) => `http://127.0.0.1:${local}/`;
@@ -26,7 +47,47 @@ export async function forwardPreview(port: number, target?: string) {
   const local = await transport.invoke<number>("port_forward", { port });
   const state = useC2.getState();
   if (state.prefs.active !== account) return false;
+  rememberPort(account, port, local);
   const id = openPreview(cloudPreviewFolder(account), forwardedUrl(local, target), { cloudPort: port });
   if (id) selectPreview(folderOf(state), id);
   return !!id;
+}
+
+/** 每次上线都恢复，此时内核可能经过 halt()，也可能只是自动重连。 */
+export function watchCloudPortRestore() {
+  let revision = 0;
+  const restore = async (account: string, current: () => boolean) => {
+    for (const saved of remembered().filter((p) => p.account === account)) {
+      const { remote, local: previous } = saved;
+      const stillWanted = () => current() && remembered().some((p) => p.account === account && p.remote === remote);
+      if (!current()) return;
+      if (!stillWanted()) continue;
+      try {
+        let local: number;
+        try {
+          local = await transport.invoke<number>("port_forward", { port: remote, local: previous });
+        } catch (error) {
+          if (!stillWanted()) continue;
+          if (!/port \d+ is not free on this computer/.test(String(error))) throw error;
+          local = await transport.invoke<number>("port_forward", { port: remote });
+        }
+        if (!stillWanted()) continue;
+        if (local !== previous) rememberPort(account, remote, local);
+        for (const tab of tabsOf(cloudPreviewFolder(account))) {
+          if (tab.cloudPort === remote) navigatePreview(tab.id, forwardedUrl(local, tab.url));
+        }
+      } catch (error) {
+        if (stillWanted()) useC2.setState({ error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  };
+  const update = (state: ReturnType<typeof useC2.getState>, last?: ReturnType<typeof useC2.getState>) => {
+    const { status, prefs: { active } } = state;
+    if (status === last?.status && active === last.prefs.active) return;
+    const run = ++revision;
+    if (active && status === "online") void restore(active, () => revision === run);
+  };
+  const unsubscribe = useC2.subscribe(update);
+  update(useC2.getState());
+  return () => { revision++; unsubscribe(); };
 }

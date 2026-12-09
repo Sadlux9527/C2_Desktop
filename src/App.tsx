@@ -3,7 +3,7 @@ import { usePresence } from "./motion";
 import { useShallow } from "zustand/react/shallow";
 import { isCoreMode, isEmbedded, isShell, transport } from "./bridge";
 import { sessionInCloud, useC2 } from "./store";
-import { forwardPreview, portFromUrl } from "./cloud/ports";
+import { forwardPreview, portFromUrl, watchCloudPortRestore } from "./cloud/ports";
 import { useUiPrefs } from "./ui-prefs";
 import { useProject } from "./project/store";
 import { Sidebar, SidebarRail } from "./components/Sidebar";
@@ -43,6 +43,7 @@ const paneOf = (target: EventTarget | null): Pane | undefined =>
 
 export default function App() {
   useEffect(() => isShell ? watchMainExit() : undefined, []);
+  useEffect(() => ownsCore ? watchCloudPortRestore() : undefined, []);
   const s = useC2(useShallow((s) => ({
     current: s.current,
     account: s.prefs.active,

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hostNative, isCoreMode, transport } from "../bridge";
 import { extractLocalUrls, isSafeLocalUrl } from "../devflow";
 import type { ActivityRecord } from "../activity";
-import { cloudPreviewFolder, forwardPreview, portAddress, portFromUrl, type ForwardedPort } from "../cloud/ports";
+import { cloudPreviewFolder, forgetPort, forwardPreview, portAddress, portFromUrl, type ForwardedPort } from "../cloud/ports";
 import { useConn } from "../core/conn";
 import { baseName } from "../paths";
 import { useC2 } from "../store";
@@ -160,6 +160,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
   const stopPort = async ({ local, remote }: ForwardedPort) => {
     try {
       await transport.invoke("port_stop", { local });
+      forgetPort(account, remote);
       for (const tab of previewSnapshot().tabs) {
         if (tab.folder === cloudFolder && tab.cloudPort === remote) closePreview(tab.id);
       }
