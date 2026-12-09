@@ -64,7 +64,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [dev-dependencies]
 rcgen = "0.13"
 tokio-rustls = "0.25"
-tokio-tungstenite = "0.21"
+tokio-tungstenite = "0.30"
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
