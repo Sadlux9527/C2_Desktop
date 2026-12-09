@@ -16,7 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 c2ly-core = { git = "https://github.com/c2lycloud/c2-cloud-client.git", rev = "845892a67b8d7a386addfe80f830d609cd241d84" }
 c2ly-protocol = { git = "https://github.com/c2lycloud/c2-cloud-client.git", rev = "845892a67b8d7a386addfe80f830d609cd241d84" }
-keyring = "3"
+keyring = "4"
 tokio = { version = "1", features = ["sync", "time"] }
 zeroize = "1"
 sha2 = "0.10"
