@@ -5406,7 +5406,7 @@ name = "urd-desktop"
 version = "0.4.3"
 dependencies = [
  "arboard",
- "base64 0.22.1",
+ "base64 0.23.1",
  "block2",
  "c2ly-core",
  "c2ly-protocol",
