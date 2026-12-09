@@ -1757,8 +1757,15 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-3); }
 /* 右侧面板：应用预览 + 后台任务 + 定位高亮行 */
 .p-code-ln.is-focus { background: color-mix(in oklch, var(--accent) 18%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
 .p-preview { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
-.p-preview-bar { display: flex; align-items: center; gap: 6px; }
-.p-preview-url { flex: 1; min-width: 0; height: var(--h-m); padding: 0 9px; border-radius: var(--r-row); border: var(--hairline) solid var(--border-2); background: var(--canvas); font: var(--fs-s) var(--font-code); color: var(--ink); outline: none; }
+.p-preview-bar, .pv-port-form { display: flex; align-items: center; gap: 6px; }
+.p-preview-bar { flex-wrap: wrap; }
+.pv-port-form, .pv-ports { flex: none; }
+.pv-ports { display: grid; gap: 6px; font-size: var(--fs-s); }
+.pv-port-list { display: grid; gap: 4px; max-height: min(220px, 35vh); overflow: auto; margin: 0; padding: 0; list-style: none; }
+.pv-port-row { display: grid; gap: 6px; padding: 6px 8px; border-radius: var(--r-row); background: var(--hover); overflow-wrap: anywhere; }
+.pv-port-info, .pv-port-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.pv-port-error { color: var(--bad); }
+.p-preview-url { flex: 1 1 140px; min-width: 0; height: var(--h-m); padding: 0 9px; border-radius: var(--r-row); border: var(--hairline) solid var(--border-2); background: var(--canvas); font: var(--fs-s) var(--font-code); color: var(--ink); outline: none; }
 .p-preview-url:focus { border-color: var(--border-3); }
 .p-preview-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .p-preview-frame { flex: 1; width: 100%; min-height: 360px; border: var(--hairline) solid var(--border-2); border-radius: var(--r-s); background: #fff; }

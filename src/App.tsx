@@ -1,8 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { usePresence } from "./motion";
 import { useShallow } from "zustand/react/shallow";
-import { isEmbedded, isShell, transport } from "./bridge";
-import { useC2 } from "./store";
+import { isCoreMode, isEmbedded, isShell, transport } from "./bridge";
+import { sessionInCloud, useC2 } from "./store";
+import { forwardPreview, portErrorText, portFromUrl, watchCloudPortRestore } from "./cloud/ports";
 import { useUiPrefs } from "./ui-prefs";
 import { useProject } from "./project/store";
 import { Sidebar, SidebarRail } from "./components/Sidebar";
@@ -42,6 +43,7 @@ const paneOf = (target: EventTarget | null): Pane | undefined =>
 
 export default function App() {
   useEffect(() => isShell ? watchMainExit() : undefined, []);
+  useEffect(() => ownsCore ? watchCloudPortRestore() : undefined, []);
   const s = useC2(useShallow((s) => ({
     current: s.current,
     account: s.prefs.active,
@@ -222,11 +224,26 @@ export default function App() {
   useEffect(() => {
     if (!isEmbedded) return;
     const onClick = (ev: MouseEvent) => {
-      const a = (ev.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[href]");
+      const a = ev.target instanceof Element ? ev.target.closest<HTMLAnchorElement>("a[href]") : null;
       if (!a) return;
       const href = a.getAttribute("href") || "";
       if (/^https?:\/\//i.test(href)) {
         ev.preventDefault();
+        const port = isCoreMode ? portFromUrl(href) : undefined;
+        if (port != null) {
+          const state = useC2.getState();
+          const sessionId = a.closest(".split-chat") ? state.splitSession : a.closest(".chat") ? state.current : null;
+          const session = state.sessions.find((s) => s.id === sessionId);
+          if (session && sessionInCloud(state, session)) {
+            void forwardPreview(port, href).then((opened) => {
+              if (!opened) return;
+              const { setPanelTab, setPanel } = useC2.getState();
+              setPanelTab("preview");
+              setPanel(true);
+            }).catch((error) => useC2.setState({ error: portErrorText(error) }));
+            return;
+          }
+        }
         transport.invoke("open_url", { url: href }).catch(() => {});
       }
     };

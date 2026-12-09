@@ -20,6 +20,7 @@ pub(crate) fn chat_send(
         plan: None,
         place: None,
         ask: None,
+        agent: None,
         id: None,
     })
     .map_err(|e| e.to_string())

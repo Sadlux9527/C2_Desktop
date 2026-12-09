@@ -20,6 +20,14 @@ function ruleWhy(w: string) {
 }
 
 const RULES: Rule[] = [
+  [/nothing answers on port (\d+) in your cloud computer/, (m) => `云端电脑的 ${m[1]} 端口没有服务响应。`],
+  [/your cloud computer is not running/, () => "云端电脑没有运行：先开一个云端对话或终端，再转发端口。"],
+  [/too many connections are open through forwarded ports/, () => "通过端口转发同时打开的连接太多（上限 32 条），先关掉一些页面。"],
+  [/ports below 1024 are not forwarded/, () => "不能转发低于 1024 的云端端口。"],
+  [/forwarding ports is turned off on this server/, () => "这台服务器已关闭端口转发。"],
+  [/the server did not answer/, () => "服务器没有回应，请稍后再试。"],
+  [/the connection to the server was lost/, () => "与服务器的连接已断开。"],
+  [/port (\d+) is not free on this computer/, (m) => `本机的 ${m[1]} 端口已被占用。`],
   [/renewing on the website is not open yet/, () => "服务器还没开放网站续费。"], // 官方的表里没有这句
   [/^(\d+) conversations are already working/, (m) => `已有 ${m[1]} 个对话在运行（你的上限）；等一个结束或先停止它。`],
   [/^the server is busy \(memory\)/, () => "服务器繁忙（内存不足），请稍后再试。"],

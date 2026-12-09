@@ -3,13 +3,15 @@
 // - 只开本机和局域网地址；输入外部网址时交给系统浏览器。
 // - 弹出的预览窗口里不启动、不停止开发服务器（PTY 的输出只推给主窗口）。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { hostNative, transport } from "../bridge";
+import { hostNative, isCoreMode, transport } from "../bridge";
 import { extractLocalUrls, isSafeLocalUrl } from "../devflow";
 import type { ActivityRecord } from "../activity";
+import { cloudPreviewFolder, forgetPort, forwardPreview, portAddress, portErrorText, portFromUrl, type ForwardedPort } from "../cloud/ports";
+import { useConn } from "../core/conn";
 import { baseName } from "../paths";
 import { useC2 } from "../store";
 import {
-  activeTab, classifyUrl, closePreview, navigatePreview, openPreview, reloadPreview, selectPreview, tabLabel, usePreview,
+  activeTab, classifyUrl, closePreview, navigatePreview, openPreview, previewSnapshot, reloadPreview, selectPreview, tabLabel, usePreview,
   type PvTab,
 } from "../preview";
 import {
@@ -83,8 +85,20 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
   const folder = root || "";
   const proj = baseName(folder || "");
   const pv = usePreview();
-  const tabs = pv.tabs.filter((t) => t.folder === folder);
-  const cur = activeTab(folder);
+  const account = useC2((s) => s.prefs.active);
+  const cloudFolder = cloudPreviewFolder(account);
+  const tabs = useMemo(() => pv.tabs.filter((t) => t.folder === folder || t.folder === cloudFolder), [pv.tabs, folder, cloudFolder]);
+  const cur = tabs.find((t) => t.id === pv.active[folder]) ?? activeTab(cloudFolder) ?? activeTab(folder);
+  const online = useC2((s) => s.status === "online");
+  const official = useConn((s) => s.official);
+  const canForward = isCoreMode && !popout;
+  const [portForm, setPortForm] = useState(false);
+  const [portInput, setPortInput] = useState("");
+  const [ports, setPorts] = useState<ForwardedPort[]>([]);
+  const [portRevision, setPortRevision] = useState(0);
+  const [forwarding, setForwarding] = useState(false);
+  const unavailable = official ? "官方 C2 Cloud 正在连接，Urd 尚未连接服务器。" : "尚未连接服务器，连接后可转发云端端口。";
+
   const allServers = useDevServers();
   const servers = allServers.filter((s) => s.folder === folder);
   const sc = useSelfCheck();
@@ -105,6 +119,57 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
   const hoverRaf = useRef(0);
 
   useEffect(() => { if (!popout) void initDevServers(); }, [popout]);
+
+  useEffect(() => {
+    if (!shown || !canForward) return;
+    let visible = true;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await transport.invoke<ForwardedPort[]>("port_list");
+        if (visible) setPorts(result ?? []);
+      } catch {
+        // 下一次可见时或定期刷新时再取列表。
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => { visible = false; clearInterval(timer); };
+  }, [canForward, shown, portRevision, account, online]);
+
+  const openPort = async (port: number, target?: string) => {
+    setNotice(null);
+    setForwarding(true);
+    try {
+      if (await forwardPreview(port, target)) {
+        setAdding(false);
+        setPortForm(false);
+        setPortRevision((n) => n + 1);
+      }
+    } catch (error) {
+      setNotice({ k: "err", text: portErrorText(error) });
+    } finally {
+      setForwarding(false);
+    }
+  };
+
+  const stopPort = async ({ local, remote }: ForwardedPort) => {
+    try {
+      await transport.invoke("port_stop", { local });
+      forgetPort(account, remote);
+      for (const tab of previewSnapshot().tabs) {
+        if (tab.folder === cloudFolder && tab.cloudPort === remote) closePreview(tab.id);
+      }
+      setPorts((old) => old.filter((row) => row.local !== local));
+      setPortRevision((n) => n + 1);
+    } catch (error) {
+      setNotice({ k: "err", text: portErrorText(error) });
+    }
+  };
 
   // 监听原生导航拦截事件：页面内点外链 / 表单 / 302 跳外部网址时已在 WebKit 层取消，这里提示并按需用系统浏览器打开
   useEffect(() => {
@@ -160,13 +225,14 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
   useEffect(() => { setNotice(null); setAdding(false); setPicking(false); }, [folder]);
 
   const detected = useMemo(() => {
-    const out: string[] = [];
-    const seen = new Set(tabs.map((t) => { try { return new URL(t.url).origin; } catch { return t.url; } }));
+    const out: { url: string; port?: number }[] = [];
+    const seen = new Set(tabs.map((t) => t.cloudPort ?? new URL(t.url).origin));
     for (const a of outputs) {
       for (const u of extractLocalUrls(`${a.stdout || ""}\n${a.stderr || ""}`)) {
-        let o = u;
-        try { o = new URL(u).origin; } catch { /* */ }
-        if (!seen.has(o)) { seen.add(o); out.push(u); }
+        const port = "cloud" in a && a.cloud === true ? portFromUrl(u) : undefined;
+        if (!URL.canParse(u)) continue;
+        const key = port ?? new URL(u).origin;
+        if (!seen.has(key)) { seen.add(key); out.push({ url: u, port }); }
       }
     }
     return out.slice(0, 4);
@@ -228,11 +294,11 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
               const on = !adding && t.id === cur?.id;
               const label = tabLabel(t);
               const hostPart = (() => { try { return new URL(t.url).host; } catch { return ""; } })();
-              const subMeta = [t.title.trim() ? hostPart : "", proj].filter(Boolean).join(" · ");
+              const subMeta = t.cloudPort == null ? [t.title.trim() ? hostPart : "", proj].filter(Boolean).join(" · ") : "";
               return (
                 <div key={t.id} className="term-chip" data-on={on || undefined}>
-                  <button type="button" role="tab" aria-selected={on} className="term-chip-main" title={proj ? `${proj} · ${t.url}` : t.url}
-                    onClick={() => { setAdding(false); selectPreview(folder, t.id); }}
+                  <button type="button" role="tab" aria-selected={on} className="term-chip-main" title={proj && t.cloudPort == null ? `${proj} · ${t.url}` : t.url}
+                    onClick={() => { setAdding(false); selectPreview(folder, t.id); if (t.cloudPort != null) selectPreview(t.folder, t.id); }}
                     onAuxClick={(e) => { if (e.button === 1) closePreview(t.id); }}>
                     <span className="term-chip-label">{label}</span>
                     {subMeta && <span className="pv-chip-proj">{subMeta}</span>}
@@ -267,6 +333,8 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
             if (e.key === "Escape" && adding) { e.preventDefault(); setAdding(false); }
           }}
         />
+        {canForward && <button type="button" className="p-btn" disabled={!online} title={online ? undefined : unavailable}
+          aria-expanded={portForm && online} onClick={() => setPortForm((open) => !open)}>云端端口</button>}
         <button type="button" className={"p-btn" + (picking ? " primary" : "")} disabled={!cur || adding || popout || pickBusy}
           onClick={() => setPicking((v) => !v)} title="点选页面元素加到输入框（带源码行号与截图，Esc 退出）" aria-pressed={picking}>
           {picking ? "点选中…" : "点选"}
@@ -274,6 +342,36 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
         <button type="button" className="p-btn" disabled={!cur || adding} onClick={() => { if (cur) { resetPreviewBridge(cur.id); reloadPreview(cur.id); } }} title="刷新" aria-label="刷新"><RefreshIcon size={13} /></button>
         <button type="button" className="p-btn" disabled={!cur || adding} onClick={() => cur && openExternal(cur.url)} title="在系统浏览器打开" aria-label="在系统浏览器打开"><ExternalIcon size={13} /></button>
       </div>
+
+      {canForward && !online && <div className="p-muted">{unavailable}</div>}
+      {canForward && portForm && online && (
+        <form className="pv-port-form" onSubmit={(e) => { e.preventDefault(); void openPort(Number(portInput.trim())); }}>
+          <input className="p-preview-url" aria-label="云端端口号" placeholder="例如 3000" inputMode="numeric"
+            value={portInput} onChange={(e) => setPortInput(e.target.value)} autoFocus />
+          <button type="submit" className="p-btn" disabled={forwarding || !/^\d{1,5}$/.test(portInput.trim()) || Number(portInput) > 65535 || Number(portInput) < 1}>
+            转发并预览
+          </button>
+        </form>
+      )}
+      {canForward && ports.length > 0 && (
+        <section className="pv-ports" aria-label="已转发的云端端口">
+          <ul className="pv-port-list">
+            {ports.map((row) => (
+              <li className="pv-port-row" key={row.local}>
+                <div className="pv-port-info">
+                  <b>云端 {row.remote}</b><code>{portAddress(row.local)}</code><span className="p-muted">{row.connections} 个连接</span>
+                </div>
+                {row.error && <div className="pv-port-error">{portErrorText(row.error)}</div>}
+                <div className="pv-port-actions">
+                  <button type="button" className="p-btn" onClick={() => openExternal(portAddress(row.local))}>在浏览器打开</button>
+                  <button type="button" className="p-btn danger" onClick={() => void stopPort(row)}>停止</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="p-muted">停止会关闭预览标签。系统浏览器里已经打开的连接会保留到浏览器关闭连接。</div>
+        </section>
+      )}
 
       {(servers.length > 0 || idle.length > 0 || launch.error || (!popout && folder && checks.length > 0)) && (
         <div className="pv-srvs" aria-label="开发服务器与自检">
@@ -359,8 +457,9 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
       {detected.length > 0 && (
         <div className="p-preview-chips">
           <span className="p-muted">命令输出里的地址：</span>
-          {detected.map((u) => (
-            <button key={u} type="button" className="p-btn" onClick={() => openPreview(folder, u)}>{u.replace(/^https?:\/\//, "")}</button>
+          {detected.map(({ url, port }) => (
+            <button key={port ?? url} type="button" className="p-btn" disabled={port != null && (!online || forwarding)}
+              onClick={() => port == null ? openPreview(folder, url) : void openPort(port, url)}>{url.replace(/^https?:\/\//, "")}</button>
           ))}
         </div>
       )}
