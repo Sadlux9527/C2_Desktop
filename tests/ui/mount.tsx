@@ -2,6 +2,7 @@
 // 要写在第一个 import，理由和 fake-tauri 一样。
 import { chat, fake, push } from "../unit/fake-tauri";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, expect, vi } from "vitest";
 import { useC2 } from "../../src/store";
@@ -26,9 +27,10 @@ export async function show(ui: ReactNode, withDialog = true) {
   const host = document.createElement("div");
   host.id = "root"; host.style.cssText = "display:flex;flex-direction:column;height:100vh;position:relative";
   document.body.append(host);
-  root = createRoot(host);
-  root.render(<>{ui}{withDialog && <DialogHost />}</>);
-  await vi.waitFor(() => expect(host.childElementCount).toBeGreaterThan(0));
+  const r = root = createRoot(host);
+  // 当场提交第一棵树。交给调度器排队的话，机器忙时可能 1 秒都轮不到，测试还没开始就超时
+  flushSync(() => r.render(<>{ui}{withDialog && <DialogHost />}</>));
+  await expect.poll(() => host.childElementCount, { message: "show() 没有画出任何东西" }).toBeGreaterThan(0);
   return host;
 }
 beforeAll(async () => {

@@ -16,6 +16,8 @@ const disk: Record<string, Uint8Array> = {};
 let conf: (n: number) => number; // 第 n 页识别的把握，0 是一个字都没认出来
 let gate: Promise<void> | null; // 识别卡住，等放行
 let ocrAt: number[] = [];
+let headGate: Promise<void> | null; // 识别某页之前先读 8 字节文件头，卡在这里时这页已经开始、还没画
+let heads = 0; // 开始识别的页数（读文件头的次数）
 
 const colorAt = async (img: { media_type: string; data: string }) => {
   const bmp = await createImageBitmap(new Blob([native.b64ToBytes(img.data) as BlobPart], { type: img.media_type }));
@@ -36,11 +38,12 @@ const colorAt = async (img: { media_type: string; data: string }) => {
 
 beforeEach(async () => {
   for (const k of Object.keys(disk)) delete disk[k];
-  conf = () => 1; gate = null; ocrAt = [];
+  conf = () => 1; gate = null; ocrAt = []; headGate = null; heads = 0;
   fake.on.native = async ({ op, args, ...more }: any) => {
     const a = args ?? more;
     if (op === "hello") return { bundleId: "test", platform: "mac", dataDir: "/data", ops: [], limits: { readMax: 8 << 20 } };
     const b = disk[a.path];
+    if (op === "fs.read" && a.offset === 0 && a.length === 8) { heads++; await headGate; }
     if (op === "fs.stat") return { path: a.path, exists: !!b, type: "file", size: b?.length ?? 0, mtimeMs: b?.length ?? 0 };
     if (op === "fs.read" && b) { const part = b.subarray(a.offset ?? 0, (a.offset ?? 0) + (a.length > 0 ? a.length : b.length)); return { b64: native.bytesToB64(part), offset: a.offset ?? 0, length: part.length, size: b.length, eof: (a.offset ?? 0) + part.length >= b.length, mtimeMs: b.length }; }
     if (op === "ocr.image") {
@@ -59,8 +62,8 @@ beforeEach(async () => {
 });
 afterEach(() => { for (const k of Object.keys(fake.on)) delete fake.on[k]; useDrafts.setState({ buckets: {} }); });
 
-const drop = async (path: string, pages: Parameters<typeof scanPdf>[0]) => {
-  disk[path] = scanPdf(pages);
+const drop = async (path: string, pages: Parameters<typeof scanPdf>[0], scale = 1) => {
+  disk[path] = scanPdf(pages, scale);
   const { emit } = await import("@tauri-apps/api/event");
   await emit("tauri://drag-drop", { paths: [path] });
   await expect.element(page.getByText(path.split("/").pop()!.replace(".pdf", "")).first()).toBeVisible();
@@ -151,14 +154,17 @@ test("窗口最小化或被挡住时照样识别、照样画页面图", async ()
 
 test("点停止：不再识别后面的页", async () => {
   let open!: () => void;
-  gate = new Promise((ok) => { open = ok; });
-  await drop("/u/长.pdf", range(8).map(color));
+  headGate = new Promise((ok) => { open = ok; });
+  // 停在第 1 页刚开始、还没画页面图的时候点停止，同步点不受渲染快慢影响。页面缩小，放行后画得快
+  await drop("/u/长.pdf", range(8).map(color), 1 / 8);
   await userEvent.click(card("长"));
-  // 第 1 页真的开始识别了再点停止。不等的话，慢机器上页面还没画完就点了停止，一页都没识别
-  await expect.poll(() => ocrAt).toEqual([1]);
+  await expect.poll(() => heads).toBe(1);
   await userEvent.click(page.getByRole("button", { name: "停止" }));
   open();
-  await expect.element(page.getByRole("button", { name: /^识别文字/ })).toBeVisible();
+  // 在途的第 1 页照常识别完，剩下 7 页没动
+  await expect.element(page.getByRole("button", { name: "识别文字（7 页）" })).toBeVisible();
+  await expect.poll(() => useDrafts.getState().buckets["c1::a"]?.atts.find((x) => x.path === "/u/长.pdf")?.ocrBusy).toBe(false);
+  expect(heads).toBe(1);
   expect(ocrAt).toEqual([1]);
 });
 
