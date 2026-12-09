@@ -715,7 +715,7 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
         ) : s.tab !== "preview" ? <TabBody tab={s.tab} d={d} /> : null}
         {((pvSeen && pvOpen) || s.tab === "preview") && popped.preview == null && (
           <Suspense fallback={s.tab === "preview" ? <div className="p-empty">加载预览…</div> : null}>
-            <PreviewTab root={d.root} outputs={d.outputs} shown={s.tab === "preview"} />
+            <PreviewTab root={d.root} outputs={d.cloud ? d.cloudRecs : d.outputs} shown={open && s.tab === "preview"} />
           </Suspense>
         )}
       </div>

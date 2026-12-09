@@ -19,6 +19,7 @@ export interface PvTab {
   rev: number;
   /** 这个标签是哪个开发服务器开的（devserver 的 id） */
   server?: string;
+  cloudPort?: number;
 }
 
 interface State { tabs: PvTab[]; active: Record<string, string> }
@@ -31,7 +32,7 @@ function load(): State {
     const raw = JSON.parse(localStorage.getItem(LS) || "{}");
     const tabs: PvTab[] = Array.isArray(raw.tabs)
       ? raw.tabs.filter((t: PvTab) => t && typeof t.id === "string" && typeof t.url === "string" && isSafeLocalUrl(t.url))
-        .map((t: PvTab) => ({ id: t.id, folder: String(t.folder || ""), url: t.url, src: t.url, title: String(t.title || ""), rev: 0, server: t.server }))
+        .map((t: PvTab) => ({ id: t.id, folder: String(t.folder || ""), url: t.url, src: t.url, title: String(t.title || ""), rev: 0, server: t.server, cloudPort: t.cloudPort }))
       : [];
     const active = raw.active && typeof raw.active === "object" ? raw.active as Record<string, string> : {};
     return { tabs, active };
@@ -91,9 +92,9 @@ const sameOrigin = (a: string, b: string) => { try { return new URL(a).origin ==
  * 开一个预览标签。reuse：同项目里已有同源（同协议、主机、端口）的标签就切过去并换地址，不再新开——
  * 开发服务器重启、Claude 的命令又打印一次地址时不会越开越多。
  */
-export function openPreview(folder: string, url: string, o: { server?: string; reuse?: boolean; activate?: boolean } = {}): string | null {
+export function openPreview(folder: string, url: string, o: { server?: string; cloudPort?: number; reuse?: boolean; activate?: boolean } = {}): string | null {
   if (!isSafeLocalUrl(url)) return null;
-  const hit = o.reuse !== false ? tabsOf(folder).find((t) => sameOrigin(t.url, url)) : undefined;
+  const hit = o.reuse !== false ? tabsOf(folder).find((t) => o.cloudPort == null ? sameOrigin(t.url, url) : t.cloudPort === o.cloudPort) : undefined;
   let id: string;
   let tabs: PvTab[];
   if (hit) {
@@ -101,7 +102,7 @@ export function openPreview(folder: string, url: string, o: { server?: string; r
     tabs = st.tabs.map((t) => (t.id === id ? { ...t, url, src: url, rev: t.rev + 1, server: o.server ?? t.server } : t));
   } else {
     id = `p${Date.now().toString(36)}${++seq}`;
-    tabs = [...st.tabs, { id, folder, url, src: url, title: "", rev: 0, server: o.server }];
+    tabs = [...st.tabs, { id, folder, url, src: url, title: "", rev: 0, server: o.server, cloudPort: o.cloudPort }];
   }
   const active = o.activate === false && st.active[folder] ? st.active : { ...st.active, [folder]: id };
   set({ tabs, active });
@@ -127,9 +128,10 @@ export function closePreview(id: string) {
   if (!t) return;
   const tabs = st.tabs.filter((x) => x.id !== id);
   const active = { ...st.active };
-  if (active[t.folder] === id) {
-    const rest = tabs.filter((x) => x.folder === t.folder);
-    if (rest.length) active[t.folder] = rest[rest.length - 1].id; else delete active[t.folder];
+  for (const folder of Object.keys(active)) {
+    if (active[folder] !== id) continue;
+    const rest = tabs.filter((x) => x.folder === folder);
+    if (rest.length) active[folder] = rest[rest.length - 1].id; else delete active[folder];
   }
   set({ tabs, active });
 }
@@ -147,6 +149,7 @@ export function setPreviewInfo(id: string, info: { url?: string; title?: string 
 
 /** 标签上显示的名字：页面标题，没有就「主机:端口/路径」。 */
 export function tabLabel(t: PvTab): string {
+  if (t.cloudPort != null) return `云端 ${t.cloudPort}`;
   if (t.title.trim()) return t.title.trim();
   try {
     const u = new URL(t.url);
