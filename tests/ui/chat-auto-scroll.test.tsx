@@ -39,16 +39,23 @@ async function press(key: "Home" | "PageUp") {
   const el = box();
   el.focus({ preventScroll: true });
   const from = el.scrollTop;
-  let finished = false;
+  let finished = false, min = from;
   const onEnd = () => { finished = true; };
+  // 12-09 发版机上 Home 后停在 227：记下这次到过的最小位置，分清「没到过顶」还是「到顶后被拉走」
+  const onScroll = () => { min = Math.min(min, el.scrollTop); };
+  const why = () => `按 ${key}：从 ${from}，最小到过 ${min}，现在 ${el.scrollTop}，scrollHeight ${el.scrollHeight}，clientHeight ${el.clientHeight}，scrollend ${finished}`;
   el.addEventListener("scrollend", onEnd);
+  el.addEventListener("scroll", onScroll);
   try {
     await userEvent.keyboard(`{${key}}`);
     if (from > 0 && "onscrollend" in el) await expect.poll(() => finished).toBe(true);
     if (key === "Home") await expect.poll(() => el.scrollTop).toBeLessThan(2);
     else await expect.poll(() => el.scrollTop).toBeLessThan(from);
+  } catch (e) {
+    throw Object.assign(e as Error, { message: `${(e as Error).message}\n${why()}` });
   } finally {
     el.removeEventListener("scrollend", onEnd);
+    el.removeEventListener("scroll", onScroll);
   }
 }
 
