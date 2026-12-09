@@ -661,7 +661,8 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
   const drag = useRef<[number, number] | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const d = usePanelData();
-  const previewOutputs = useMemo(() => [...d.cloudRecs, ...d.outputs], [d.cloudRecs, d.outputs]);
+  // 都按从新到旧：cloudRecs 是从旧到新，outputs 已经倒过来了；预览页只取前 4 个地址
+  const previewOutputs = useMemo(() => [...[...d.cloudRecs].reverse(), ...d.outputs], [d.cloudRecs, d.outputs]);
   const popped = usePopouts();
   const [canPop, setCanPop] = useState(false);
   useEffect(() => { void popoutSupported().then(setCanPop); }, []);

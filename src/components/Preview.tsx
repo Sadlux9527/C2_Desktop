@@ -297,7 +297,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
               const subMeta = t.cloudPort == null ? [t.title.trim() ? hostPart : "", proj].filter(Boolean).join(" · ") : "";
               return (
                 <div key={t.id} className="term-chip" data-on={on || undefined}>
-                  <button type="button" role="tab" aria-selected={on} className="term-chip-main" title={proj ? `${proj} · ${t.url}` : t.url}
+                  <button type="button" role="tab" aria-selected={on} className="term-chip-main" title={proj && t.cloudPort == null ? `${proj} · ${t.url}` : t.url}
                     onClick={() => { setAdding(false); selectPreview(folder, t.id); if (t.cloudPort != null) selectPreview(t.folder, t.id); }}
                     onAuxClick={(e) => { if (e.button === 1) closePreview(t.id); }}>
                     <span className="term-chip-label">{label}</span>
@@ -345,10 +345,10 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
 
       {canForward && !online && <div className="p-muted">{unavailable}</div>}
       {canForward && portForm && online && (
-        <form className="pv-port-form" onSubmit={(e) => { e.preventDefault(); void openPort(Number(portInput)); }}>
+        <form className="pv-port-form" onSubmit={(e) => { e.preventDefault(); void openPort(Number(portInput.trim())); }}>
           <input className="p-preview-url" aria-label="云端端口号" placeholder="例如 3000" inputMode="numeric"
             value={portInput} onChange={(e) => setPortInput(e.target.value)} autoFocus />
-          <button type="submit" className="p-btn" disabled={forwarding || !/^\d{1,5}$/.test(portInput) || Number(portInput) > 65535 || Number(portInput) < 1}>
+          <button type="submit" className="p-btn" disabled={forwarding || !/^\d{1,5}$/.test(portInput.trim()) || Number(portInput) > 65535 || Number(portInput) < 1}>
             转发并预览
           </button>
         </form>

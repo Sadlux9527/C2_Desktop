@@ -48,7 +48,11 @@ export async function forwardPreview(port: number, target?: string) {
   if (status !== "online") throw new Error("尚未连接服务器，连接后可转发云端端口。");
   const local = await transport.invoke<number>("port_forward", { port });
   const state = useC2.getState();
-  if (state.prefs.active !== account) return false;
+  if (state.prefs.active !== account) {
+    // 等回复时切了账号：这个监听会把请求送进新账号的容器，关掉
+    await transport.invoke("port_stop", { local }).catch(() => {});
+    return false;
+  }
   rememberPort(account, port, local);
   const id = openPreview(cloudPreviewFolder(account), forwardedUrl(local, target), { cloudPort: port });
   if (id) selectPreview(folderOf(state), id);
@@ -59,22 +63,30 @@ export async function forwardPreview(port: number, target?: string) {
 export function watchCloudPortRestore() {
   let revision = 0;
   const restore = async (account: string, current: () => boolean) => {
+    // 自动重连不经过 halt()，监听还在：那些不重开，预览也不重新加载
+    const listening = new Map((await transport.invoke<ForwardedPort[]>("port_list").catch(() => null) ?? []).map((r) => [r.remote, r.local]));
     for (const saved of remembered().filter((p) => p.account === account)) {
       const { remote, local: previous } = saved;
       const stillWanted = () => current() && remembered().some((p) => p.account === account && p.remote === remote);
       if (!current()) return;
       if (!stillWanted()) continue;
       try {
-        let local: number;
-        try {
-          local = await transport.invoke<number>("port_forward", { port: remote, local: previous });
-        } catch (error) {
-          if (!stillWanted()) continue;
-          if (!/port \d+ is not free on this computer/.test(String(error))) throw error;
-          local = await transport.invoke<number>("port_forward", { port: remote });
+        let local = listening.get(remote);
+        if (local == null) {
+          try {
+            local = await transport.invoke<number>("port_forward", { port: remote, local: previous });
+          } catch (error) {
+            if (!stillWanted()) continue;
+            if (!/port \d+ is not free on this computer/.test(String(error))) throw error;
+            local = await transport.invoke<number>("port_forward", { port: remote });
+          }
+          if (useC2.getState().prefs.active !== account) {
+            await transport.invoke("port_stop", { local }).catch(() => {});
+            return;
+          }
         }
-        if (!stillWanted()) continue;
-        if (local !== previous) rememberPort(account, remote, local);
+        if (!stillWanted() || local === previous) continue;
+        rememberPort(account, remote, local);
         for (const tab of tabsOf(cloudPreviewFolder(account))) {
           if (tab.cloudPort === remote) navigatePreview(tab.id, forwardedUrl(local, tab.url));
         }

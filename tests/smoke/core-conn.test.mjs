@@ -259,11 +259,11 @@ test('定时任务的下次运行时间：和到点的规则一致', () => {
 
 for (const [said, chinese] of [
   ['nothing answers on port 3000 in your cloud computer', '云端电脑的 3000 端口没有服务响应。'],
-  ['your cloud computer is not running', '云端电脑尚未运行。'],
-  ['too many connections are open through forwarded ports', '通过转发端口打开的连接太多了。'],
+  ['your cloud computer is not running', '云端电脑没有运行：先开一个云端对话或终端，再转发端口。'],
+  ['too many connections are open through forwarded ports', '通过端口转发同时打开的连接太多（上限 32 条），先关掉一些页面。'],
   ['ports below 1024 are not forwarded', '不能转发低于 1024 的云端端口。'],
   ['forwarding ports is turned off on this server', '这台服务器已关闭端口转发。'],
-  ['the server did not answer', '服务器没有回应。'],
+  ['the server did not answer', '服务器没有回应，请稍后再试。'],
   ['the connection to the server was lost', '与服务器的连接已断开。'],
   ['port 3000 is not free on this computer (Address already in use)', '本机的 3000 端口已被占用。'],
 ]) {

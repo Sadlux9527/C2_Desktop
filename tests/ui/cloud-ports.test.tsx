@@ -172,3 +172,18 @@ test("命令输出保留本机地址，点云端地址时先转发", async () =>
   await expect.poll(() => opens).toEqual([{ port: 3000 }]);
   await expect.element(address).toHaveValue(loopback + "app");
 });
+
+test("云端命令输出里同一端口出现两次时，取最新的地址", async () => {
+  await list(conv("chip-order"));
+  state().open("chip-order");
+  await history("chip-order", seal([
+    user("跑两次开发服务器"),
+    step("old"),
+    stepDone("old", "Ready at http://localhost:3000/old"),
+    step("new"),
+    stepDone("new", "Ready at http://localhost:3000/new"),
+  ]));
+  await show(<RightPanel />);
+  await expect.element(area.getByRole("button", { name: "localhost:3000/new" })).toBeVisible();
+  await expect.element(area.getByRole("button", { name: "localhost:3000/old" })).not.toBeInTheDocument();
+});

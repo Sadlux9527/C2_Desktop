@@ -37,10 +37,14 @@ async fn unexpected_exit_clears_running_and_reports_failure() {
         let (exit, task, finished, run) = controlled_connection(generation, panics);
         core.lifecycle.lock().await.running = Some(run);
         assert!(core.is_running().await);
+        // 异常退出不经过 halt()；留着的监听会在下次连上（可能是另一个账号）时把请求送进那个容器。
+        let local = commands::ports::port_forward(3000, Some(0)).await.unwrap();
         exit.send(()).unwrap();
         let mut emitted = None;
         watch_connection(&core, generation, task, finished, |event| emitted = Some(event)).await;
         assert!(!core.is_running().await, "finished connection still reports running");
+        assert_eq!(commands::ports::port_list(), json!([]), "unexpected exit left a port forwarding listener");
+        drop(wait_for_port_release(local).await);
         let emitted = emitted.unwrap();
         assert_eq!(emitted.generation, generation);
         assert_eq!(emitted.name, "c2ly-status");
@@ -421,7 +425,11 @@ async fn port_loopback() {
         let error = format!("nothing answers on port {remote} in your cloud computer");
         send_port_event(&tx, "port_error", json!({"id": id, "error": error})).await;
         assert_eq!(rejected.read(&mut [0]).await.unwrap(), 0);
-        assert_eq!(port_list(), json!([{"remote": remote, "local": local, "connections": 1, "error": error}]));
+        // 核心先关本机连接，再在外层任务里记错误、减连接数：等它记完（外层 20 秒期限兔底）。
+        let expected = json!([{"remote": remote, "local": local, "connections": 1, "error": error}]);
+        while port_list() != expected {
+            tokio::task::yield_now().await;
+        }
 
         assert!(port_stop(local));
         assert_eq!(port_list(), json!([]));

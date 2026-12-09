@@ -270,6 +270,8 @@ pub async fn start(app: AppHandle, state: State<'_, Core>) -> Result<(), String>
         e.reset();
         e.generation
     };
+    // 上一条连接之后才到的 port_forward（前端异步还没回来时连接就停了）不能带进新连接。
+    commands::ports::port_stop_all();
     install_asker(app.clone(), generation, &consent);
     *state.consent.lock().unwrap() = Some(consent.clone());
     let Prepared { identity, conn } = life.prepared.take().unwrap();
@@ -405,7 +407,6 @@ pub async fn stop(state: State<'_, Core>) -> Result<(), String> {
 
 async fn halt(state: &Core, life: &mut Lifecycle) -> Result<(), String> {
     life.prepared = None;
-    commands::ports::port_stop_all();
     if let Some(run) = life.running.take() {
         run.ctl.stop();
         run.wake.notify_one();
@@ -419,7 +420,10 @@ async fn halt(state: &Core, life: &mut Lifecycle) -> Result<(), String> {
     Ok(())
 }
 
+/// 连接结束（halt 或异常退出）时调用。端口转发的监听也在这里停：留着的话，下次连上另一个账号时
+/// 浏览器的请求会被送进那个账号的容器，让给官方 App 时也会占着同号端口。
 fn clear_connection(state: &Core) {
+    commands::ports::port_stop_all();
     *state.consent.lock().unwrap() = None;
     keyring::set_default_credential_builder(keyring::default::default_credential_builder());
     c2ly_core::set_proxy(None);

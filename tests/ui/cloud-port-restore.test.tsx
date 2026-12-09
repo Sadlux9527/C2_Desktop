@@ -66,6 +66,41 @@ test("本机端口被占时重选地址，刷新已打开的预览并保存新�
   expect(JSON.parse(localStorage.getItem(savedPortsKey)!)).toEqual([{ ...alpha, local: 43123 }]);
 });
 
+test("自动重连时还在监听的端口不重开，预览也不重新加载", async () => {
+  save(alpha, { account: "c1", remote: 4000, local: 4000 });
+  localStorage.setItem(previewKey, JSON.stringify({
+    tabs: [{ id: "live", folder: "cloud:c1", cloudPort: 3000, url: "http://127.0.0.1:3000/a", title: "" }],
+    active: { "cloud:c1": "live" },
+  }));
+  dispatchEvent(new StorageEvent("storage", { key: previewKey }));
+  // 内核重连没有经过 halt()：3000 的监听还在，4000 的没有
+  fake.on.port_list = () => [{ remote: 3000, local: 3000, connections: 0, error: "" }];
+  await show(<App />, false);
+  await push("c2ly-status", "online");
+  await expect.poll(() => calls).toEqual([{ port: 4000, local: 4000 }]);
+  expect(previewSnapshot().tabs.find((t) => t.id === "live")?.rev).toBe(0);
+});
+
+test("转发还没回来就切了账号：关掉刚开的监听，不记到任何账号下", async () => {
+  const stopped: unknown[] = [];
+  let answer!: (local: number) => void;
+  fake.on.port_forward = (args) => { calls.push(args); return new Promise<number>((r) => { answer = r; }); };
+  fake.on.port_stop = (args) => { stopped.push(args); return true; };
+  state().setPanelTab("preview");
+  state().setPanel(true);
+  await show(<App />, false);
+  await push("c2ly-status", "online");
+  await page.getByRole("button", { name: "云端端口", exact: true }).click();
+  await page.getByRole("textbox", { name: "云端端口号" }).fill("3000");
+  await page.getByRole("button", { name: "转发并预览" }).click();
+  await expect.poll(() => calls).toEqual([{ port: 3000 }]);
+  await state().switchAccount("c2");
+  await expect.poll(() => state().prefs.active).toBe("c2");
+  answer(43123);
+  await expect.poll(() => stopped).toEqual([{ local: 43123 }]);
+  expect(JSON.parse(localStorage.getItem(savedPortsKey) || "[]")).toEqual([]);
+});
+
 test("切到乙账号后只恢复乙账号的转发", async () => {
   save(alpha, { account: "c2", remote: 4000, local: 44567 });
   await show(<App />, false);
