@@ -9,6 +9,7 @@ import { SplitPane } from "../../src/components/SplitPane";
 import { DecisionDialog } from "../../src/components/ProjectPage";
 import { useProject } from "../../src/project/store";
 import { useDrafts } from "../../src/drafts";
+import { quoteToComposer } from "../../src/quote";
 import { useC2 } from "../../src/store";
 import { mark, seal, stats, text, user } from "../unit/events";
 import { put, useDisk } from "./disk";
@@ -92,6 +93,18 @@ test("回答里选中一段，点「引用」：输入框上方多一张卡，�
   await vi.waitFor(() => expect(got("chat_send")).toHaveLength(1));
   const q = "第二段讲重试的次数";
   expect(got("chat_send")[0].text).toBe(`<c2-attachment name="引用" type="quote" range="回答里的 1 行" chars="${q.length}">\n${q}\n</c2-attachment>\n\n这里为什么是三次？`);
+});
+
+test("引一大段没有换行的字：卡上只放头一段，不把整行塞进去", async () => {
+  await show(<Composer />);
+  quoteToComposer({ text: "开头" + "很长".repeat(100_000) });
+  await expect.element(card(/^引用/)).toBeVisible();
+  const shown = card(/^引用/).element().textContent!;
+  expect(shown).toContain("开头很长很长");
+  // 卡片只显示一行，放进去的字也只有一行的量
+  expect(shown.length).toBeLessThan(1000);
+  // 发出去的还是整段
+  expect(useDrafts.getState().buckets[`${st().prefs.active || ""}::a`]?.carried[0]?.body.length).toBe(2 + 200_000);
 });
 
 test("工具条上的「记到项目」：草稿是选中的那段，代码块可以附上当样本", async () => {

@@ -42,8 +42,17 @@ export function AttTile({ name, badge, meta, hint, tone, busy, onOpen, onRemove,
 function sentMeta(s: SentAttachment): { meta: string; hint?: string } {
   const info = [s.range, fmtChars(s.chars)].filter(Boolean).join(" · ");
   if (s.type !== "quote") return { meta: info };
-  const first = s.body.split("\n").find((l) => l.trim())?.trim();
+  const first = headLine(s.body);
   return first ? { meta: first, hint: info } : { meta: info };
+}
+
+/** 卡片只显示一行：取头一个有字的行的前 200 字。引一大段不换行的字（压缩过的代码、长日志）时，整行放进去排版会卡好几秒 */
+function headLine(body: string): string {
+  // 第一个不是空白的字，就是头一个有字的行（去掉行首空白）的开头
+  const start = body.search(/\S/);
+  if (start < 0) return "";
+  const end = body.indexOf("\n", start);
+  return body.slice(start, Math.min(end < 0 ? body.length : end, start + 200)).trimEnd();
 }
 
 const badgeOf = (name: string, kind: string) => (kind === "quote" ? "“”" : (extOf(name) || kindLabel(kind)).slice(0, 4).toUpperCase());
