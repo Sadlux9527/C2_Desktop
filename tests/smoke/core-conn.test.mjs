@@ -226,6 +226,24 @@ test('文档里列出的对话和并发错误都有中文', () => {
   ]) assert.match(translateServerText(said), /[一-鿿]/, said);
 });
 
+// 原话抄自 c2-cloud-client 00a1c85 docs/limits-errors.md「使用规则」
+test('使用规则的每种原因都翻成各自的中文，不落到「公司禁用词」', () => {
+  for (const [why, zh] of [
+    ["asking to get around Claude's safety rules", '试图绕过安全规则'],
+    ['sexual content', '色情内容'],
+    ['model distillation or collecting training data', '模型蒸馏或采集训练数据'],
+    ['relaying or sharing the account', '中转或共享账号'],
+    ['conversations started in bulk by a script', '脚本批量开对话'],
+    ['a word the company does not allow', '公司禁用词'],
+  ]) {
+    const warned = translateServerText(`this message was blocked: it breaks the company's usage rules (${why}). Warning 1 of 3: at 3 your use is paused`);
+    assert.match(warned, new RegExp(`（${zh}）.*警告 1/3`), warned);
+    const paused = translateServerText(`your use is paused for breaking the company's usage rules (${why})`);
+    assert.match(paused, new RegExp(`（${zh}）`), paused);
+  }
+  assert.match(translateServerText('too many new conversations in an hour; wait before starting another'), /一小时内新开的对话太多/);
+});
+
 test('定时任务的下次运行时间：和到点的规则一致', () => {
   const s = { id: 's', n: 'x', v: '做事', at: '09:00', days: 'weekdays', on: true, last: '' };
   const at = (d, h, m = 0) => new Date(2026, 11, d, h, m); // 2026-12-03 是周四，12-05、12-06 是周末

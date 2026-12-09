@@ -1,4 +1,4 @@
-// 服务器的英文原话 → 中文。规则取自 c2lycloud/c2-cloud-client 162274b apps/desktop/ui/i18n.js 的 serverText（Apache-2.0，Copyright 2026 The C2 Cloud authors），
+// 服务器的英文原话 → 中文。规则取自 c2lycloud/c2-cloud-client 162274b apps/desktop/ui/i18n.js（使用规则的原因对到 845892a） 的 serverText（Apache-2.0，Copyright 2026 The C2 Cloud authors），
 // 只留中文；核心升版时对照那张表更新。纯函数，不引别的模块，单元测试直接加载。
 
 type Rule = [RegExp, (m: RegExpMatchArray) => string];
@@ -13,6 +13,9 @@ function utcClock(h: number, min: number, ampm: string) {
 function ruleWhy(w: string) {
   if (/safety rules/.test(w)) return "试图绕过安全规则";
   if (/sexual/.test(w)) return "色情内容";
+  if (/distillation/.test(w)) return "模型蒸馏或采集训练数据";
+  if (/relaying/.test(w)) return "中转或共享账号";
+  if (/in bulk/.test(w)) return "脚本批量开对话";
   return "公司禁用词";
 }
 
@@ -115,6 +118,7 @@ const RULES: Rule[] = [
       ? `这条消息已被拦截：违反公司使用规则（${why}）。警告 ${m[2]}/${m[3]}：第 ${m[3]} 次将暂停你的使用。`
       : `这条消息已被拦截：违反公司使用规则（${why}）。你的使用已暂停，请联系管理员。`;
   }],
+  [/too many new conversations in an hour/, () => "一小时内新开的对话太多，请稍后再开新对话。"],
   [/your weekly quota resets (.*) \(French time\); your account is paused/, (m) => `你的周额度 ${m[1]}（法国时间）重置，账号已暂停，需要管理员手动开启。`],
   [/your use is paused for breaking the company's usage rules \(([^)]*)\)/, (m) => `你因违反公司使用规则（${ruleWhy(m[1])}）已被暂停使用，请联系管理员。`],
   [/You've hit your (\d+)-hour limit · resets (\d{1,2})(?::(\d{2}))?\s*(am|pm) \(UTC\)/i, (m) => {
