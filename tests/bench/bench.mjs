@@ -194,9 +194,10 @@ test('内存', async () => {
   console.log(`  每轮之后：${used.map((x) => x.toFixed(0)).join('、')} MB（${pids.length} 个进程）`);
   // 原基准是在广播内存压力后量的，不能和自然占用比。
   note('来回切 10 轮之后的内存（不主动回收）', median(used.slice(-3)), { unit: 'MB' });
-  // 后 5 轮的涨幅：头尾各取两轮平均，单次起伏影响小
+  // 后 5 轮的涨幅只记数、不设线：不主动回收时这 30 秒里 WebKit 的缓存一直在攒，
+  // 0.4.2 和现在同样涨 11%～12%，量不出泄漏。泄漏交给长跑（pnpm soak）判，见决策记录「bench 的内存只记数」
   const late = used.slice(5), avg = (l) => l.reduce((a, b) => a + b) / l.length;
-  limit('后 5 轮内存涨了', (avg(late.slice(-2)) / avg(late.slice(0, 2)) - 1) * 100, 5, '%');
+  note('后 5 轮内存涨幅（不主动回收）', (avg(late.slice(-2)) / avg(late.slice(0, 2)) - 1) * 100, { unit: '%', base: false });
 });
 
 test('和基准比', async () => {
