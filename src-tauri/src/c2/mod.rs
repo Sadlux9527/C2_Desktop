@@ -405,6 +405,7 @@ pub async fn stop(state: State<'_, Core>) -> Result<(), String> {
 
 async fn halt(state: &Core, life: &mut Lifecycle) -> Result<(), String> {
     life.prepared = None;
+    commands::ports::port_stop_all();
     if let Some(run) = life.running.take() {
         run.ctl.stop();
         run.wake.notify_one();
