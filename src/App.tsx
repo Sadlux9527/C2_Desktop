@@ -3,7 +3,7 @@ import { usePresence } from "./motion";
 import { useShallow } from "zustand/react/shallow";
 import { isCoreMode, isEmbedded, isShell, transport } from "./bridge";
 import { sessionInCloud, useC2 } from "./store";
-import { forwardPreview, portFromUrl, watchCloudPortRestore } from "./cloud/ports";
+import { forwardPreview, portErrorText, portFromUrl, watchCloudPortRestore } from "./cloud/ports";
 import { useUiPrefs } from "./ui-prefs";
 import { useProject } from "./project/store";
 import { Sidebar, SidebarRail } from "./components/Sidebar";
@@ -240,7 +240,7 @@ export default function App() {
               const { setPanelTab, setPanel } = useC2.getState();
               setPanelTab("preview");
               setPanel(true);
-            }).catch((error) => useC2.setState({ error: error instanceof Error ? error.message : String(error) }));
+            }).catch((error) => useC2.setState({ error: portErrorText(error) }));
             return;
           }
         }

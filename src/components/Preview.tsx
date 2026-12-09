@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hostNative, isCoreMode, transport } from "../bridge";
 import { extractLocalUrls, isSafeLocalUrl } from "../devflow";
 import type { ActivityRecord } from "../activity";
-import { cloudPreviewFolder, forgetPort, forwardPreview, portAddress, portFromUrl, type ForwardedPort } from "../cloud/ports";
+import { cloudPreviewFolder, forgetPort, forwardPreview, portAddress, portErrorText, portFromUrl, type ForwardedPort } from "../cloud/ports";
 import { useConn } from "../core/conn";
 import { baseName } from "../paths";
 import { useC2 } from "../store";
@@ -151,7 +151,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
         setPortRevision((n) => n + 1);
       }
     } catch (error) {
-      setNotice({ k: "err", text: error instanceof Error ? error.message : String(error) });
+      setNotice({ k: "err", text: portErrorText(error) });
     } finally {
       setForwarding(false);
     }
@@ -167,7 +167,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
       setPorts((old) => old.filter((row) => row.local !== local));
       setPortRevision((n) => n + 1);
     } catch (error) {
-      setNotice({ k: "err", text: error instanceof Error ? error.message : String(error) });
+      setNotice({ k: "err", text: portErrorText(error) });
     }
   };
 
@@ -361,7 +361,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
                 <div className="pv-port-info">
                   <b>云端 {row.remote}</b><code>{portAddress(row.local)}</code><span className="p-muted">{row.connections} 个连接</span>
                 </div>
-                {row.error && <div className="pv-port-error">{row.error}</div>}
+                {row.error && <div className="pv-port-error">{portErrorText(row.error)}</div>}
                 <div className="pv-port-actions">
                   <button type="button" className="p-btn" onClick={() => openExternal(portAddress(row.local))}>在浏览器打开</button>
                   <button type="button" className="p-btn danger" onClick={() => void stopPort(row)}>停止</button>

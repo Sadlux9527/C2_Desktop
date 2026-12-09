@@ -1,6 +1,7 @@
 import { transport } from "../bridge";
 import { navigatePreview, openPreview, selectPreview, tabsOf } from "../preview";
 import { folderOf, useC2 } from "../store";
+import { translateServerText } from "./server-text";
 
 export interface ForwardedPort { local: number; remote: number; connections: number; error: string }
 
@@ -26,6 +27,7 @@ export function forgetPort(account: string, remote: number) {
 }
 
 export const cloudPreviewFolder = (account: string) => `cloud:${account}`;
+export const portErrorText = (error: unknown) => translateServerText(error instanceof Error ? error.message : String(error));
 export const portAddress = (local: number) => `http://127.0.0.1:${local}/`;
 
 export function portFromUrl(href: string): number | undefined {
@@ -77,7 +79,7 @@ export function watchCloudPortRestore() {
           if (tab.cloudPort === remote) navigatePreview(tab.id, forwardedUrl(local, tab.url));
         }
       } catch (error) {
-        if (stillWanted()) useC2.setState({ error: error instanceof Error ? error.message : String(error) });
+        if (stillWanted()) useC2.setState({ error: portErrorText(error) });
       }
     }
   };
