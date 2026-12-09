@@ -61,7 +61,9 @@ async function scrollTo(top: number) {
   try {
     el.scrollTop = top;
     await expect.poll(() => scrolled).toBe(true);
-    expect(Math.abs(el.scrollTop - top)).toBeLessThan(2);
+    // 12-09 发版机上偶发差 82px，本机复现不出来；挂了时把当时的样子带出来
+    const rows = [...el.querySelectorAll<HTMLElement>(".col > *")].map((r) => `${r.dataset.laidOut ? "L" : "-"}${r.getBoundingClientRect().height.toFixed(1)}`);
+    expect(Math.abs(el.scrollTop - top), `scrollTop ${el.scrollTop}，目标 ${top}，scrollHeight ${el.scrollHeight}，clientHeight ${el.clientHeight}，行 ${rows.join(" ")}`).toBeLessThan(2);
   } finally {
     el.removeEventListener(event, onScroll);
   }
