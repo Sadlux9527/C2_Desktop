@@ -38,9 +38,15 @@ export function SwapText({ text, sweep = false, dir = 1, shift = false }: { text
     return () => clearTimeout(t);
   }, [text]);
 
-  // 量新词的自然宽度，写到外框上，让宽度变化走 transition
+  // 量新词的自然宽度，写到外框上，让宽度变化走 transition；字号或字体变化时跟着更新，避免截断
   useLayoutEffect(() => {
-    if (curRef.current) setWidth(curRef.current.offsetWidth);
+    const el = curRef.current;
+    if (!el) return;
+    const sync = () => setWidth(el.offsetWidth);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [cur]);
 
   return (

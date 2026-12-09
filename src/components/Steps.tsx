@@ -249,13 +249,19 @@ const MergedFileRow = memo(function MergedFileRow({ entry, found, find }: {
   );
 });
 
-// 渐进思考窗口：内容超出 4 行后往上推，始终露最新几行；推的过程走 CSS transition（500ms glide）
+// 渐进思考窗口：内容超出 4 行后往上推，始终露最新几行；推的过程走 CSS transition（240ms）
 function ThinkWindow({ text, onOpen }: { text: string; onOpen: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLPreElement>(null);
   const [shift, setShift] = useState(0);
   useLayoutEffect(() => {
-    if (box.current && body.current) setShift(Math.max(0, body.current.scrollHeight - box.current.clientHeight));
+    const measure = () => { if (box.current && body.current) setShift(Math.max(0, body.current.scrollHeight - box.current.clientHeight)); };
+    measure();
+    // 界面字号变了，窗口高度和行高都跟着变：字没变也要重算，不然最新一行落在窗口外
+    const watch = new ResizeObserver(measure);
+    if (box.current) watch.observe(box.current);
+    if (body.current) watch.observe(body.current);
+    return () => watch.disconnect();
   }, [text]);
   return (
     <div className="think-window" ref={box} data-capped={shift > 0 ? "" : undefined} onClick={onOpen} title="点击展开全部思考内容">

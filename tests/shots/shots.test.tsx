@@ -251,6 +251,13 @@ for (const id of ["claude", "urd", "deepseek", "parchment", "forest", "dusk", "r
   shots[`pal-${id}-home`] = () => { updateTheme({ palette: id }); };
   shots[`pal-${id}-chat`] = async () => { updateTheme({ palette: id }); await talking(); };
 }
+for (const [tag, scale] of [["min", 0.9], ["max", 1.2]] as const) {
+  shots[`scale-${tag}-home`] = () => { updateTheme({ fontScale: scale }); };
+  shots[`scale-${tag}-chat`] = async () => { updateTheme({ fontScale: scale }); await talking(); };
+  shots[`scale-${tag}-set`] = () => { updateTheme({ fontScale: scale }); settings("general")(); };
+  shots[`scale-${tag}-search`] = () => { updateTheme({ fontScale: scale }); st().openSearch("all"); };
+  shots[`scale-${tag}-panel`] = async () => { updateTheme({ fontScale: scale }); await panel("files")(); };
+}
 
 const only = new RegExp(import.meta.env.SHOTS_ONLY || ".");
 
@@ -282,7 +289,7 @@ test("拍图", { timeout: 300_000 }, async () => {
       getSelection()?.removeAllRanges();
       useDrafts.setState({ buckets: {} });
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
-      updateTheme({ palette: "claude" }); saveHomePrefs({ layout: "studio" });
+      updateTheme({ palette: "claude", fontScale: 1 }); saveHomePrefs({ layout: "studio" });
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
       useAppUpdate.setState({ version: "", skipped: "", busy: "", got: 0, total: 0, note: "", bad: false });
       useUiPrefs.getState().setDiffWrap(false);
