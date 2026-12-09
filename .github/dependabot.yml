@@ -1,4 +1,4 @@
-# 依赖的版本更新：每月一次，小版本和补丁合成一个 PR，大版本单独提。
+# 依赖的版本更新：每月一次，只提小版本和补丁，合成一个 PR。大版本不提，要升时手动升。
 # 有漏洞的依赖不等这里，由仓库设置里的 Dependabot 安全更新随时提 PR。
 version: 2
 updates:
@@ -6,6 +6,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
@@ -14,6 +17,9 @@ updates:
     directory: /src-tauri
     schedule:
       interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
@@ -23,6 +29,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       actions:
-        patterns: ["*"]
+        update-types: [minor, patch]
