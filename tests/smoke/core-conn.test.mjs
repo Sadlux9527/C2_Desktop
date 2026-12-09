@@ -5,7 +5,7 @@ import { translateServerText } from '../../src/cloud/server-text.ts';
 import { HOME_SERVER, inviteWhy, isCardKey, movedInvite, parseInvite, parseKey, whyText } from '../../src/core/invite.ts';
 import { LOST_WHY, onEndpoint, onStatus, PROXY_WHY } from '../../src/core/conn-state.ts';
 import { importOfficial } from '../../src/core/official.ts';
-import { scheduleDue } from '../../src/core/schedule.ts';
+import { nextRun, scheduleDue } from '../../src/core/schedule.ts';
 
 const long = (v) => 'c2ly1.' + Buffer.from(JSON.stringify(v)).toString('base64url');
 const A = { u: 'wss://a.test:1', p: 'aa', c: 'CODE-A' }, B = { u: 'wss://b.test:2', p: 'bb', a: 'wss://b.test/link', c: 'CODE-B' };
@@ -224,4 +224,17 @@ test('文档里列出的对话和并发错误都有中文', () => {
     'device already has an active session',
     'signature verification failed (this server needs C2 Cloud 0.1.47 or later)',
   ]) assert.match(translateServerText(said), /[一-鿿]/, said);
+});
+
+test('定时任务的下次运行时间：和到点的规则一致', () => {
+  const s = { id: 's', n: 'x', v: '做事', at: '09:00', days: 'weekdays', on: true, last: '' };
+  const at = (d, h, m = 0) => new Date(2026, 11, d, h, m); // 2026-12-03 是周四，12-05、12-06 是周末
+  const when = (task, now) => nextRun(task, now)?.getTime() ?? null;
+  assert.equal(when(s, at(3, 8)), at(3, 9).getTime()); // 今天还没到点
+  assert.equal(when(s, at(3, 10)), at(3, 9).getTime()); // 错过两小时内，马上补跑的就是今天这次
+  assert.equal(when({ ...s, last: '2026-12-03' }, at(3, 8)), at(4, 9).getTime()); // 今天已经跑过（立即运行过）
+  assert.equal(when(s, at(3, 12)), at(4, 9).getTime()); // 今天错过太久
+  assert.equal(when(s, at(4, 12)), at(7, 9).getTime()); // 周五过了点，下一次是周一
+  assert.equal(when({ ...s, days: 'daily' }, at(4, 12)), at(5, 9).getTime());
+  for (const off of [{ on: false }, { v: ' ' }, { at: '' }]) assert.equal(when({ ...s, ...off }, at(3, 8)), null);
 });

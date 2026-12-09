@@ -78,6 +78,21 @@ const shots: Record<string, () => unknown> = {
   ...Object.fromEntries(["general", "appearance", "claude", "instructions", "mcp", "snippets", "schedules", "cloud", "plugins", "subscription", "account"].map((t) => [`set-${t}`, settings(t)])),
 };
 
+/** 定时任务：一条跑完能点开对话，一条出错 */
+const runs = async () => {
+  const at = Date.now() - 3600_000;
+  await writeCorePrefs({ schedules: [
+    { id: "s1", n: "日报", v: "汇总昨天的提交，列出风险", folder: F, at: "09:00", days: "weekdays", on: true, last: "", run: { at, session: "b", state: "done" } },
+    { id: "s2", n: "清理分支", v: "删掉已经合并的分支", at: "18:30", days: "daily", on: true, last: "", run: { at: at - 86_400_000, state: "error", note: "额度用完了，5 小时后恢复" } },
+  ] });
+  settings("schedules")();
+};
+Object.assign(shots, {
+  "set-schedules-run": runs,
+  "set-schedules-narrow": async () => { await page.viewport(720, 820); await runs(); },
+  "set-schedules-new": async () => { settings("schedules")(); await page.getByRole("button", { name: "新建定时任务" }).click(); },
+});
+
 /** 文件页里打开一个文件 */
 const file = (rel: string, data: () => string | Uint8Array | Promise<Uint8Array>) => async () => { put(`${F}/${rel}`, await data()); await talking(); await st().openPanelFile(rel); };
 Object.assign(shots, {
@@ -293,7 +308,7 @@ test("拍图", { timeout: 300_000 }, async () => {
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
       useAppUpdate.setState({ version: "", skipped: "", busy: "", got: 0, total: 0, note: "", bad: false });
       useUiPrefs.getState().setDiffWrap(false);
-      await writeCorePrefs({ active: "c1", connections: initConns, connected: true, folders: [F, G] });
+      await writeCorePrefs({ active: "c1", connections: initConns, connected: true, folders: [F, G], schedules: [] });
       useConn.setState({ running: true, why: "", busy: "", official: false });
       useC2.setState((s) => ({
         panelTabs: ["changes", "files"], consents: [], activities: [], status: "online", member: "甲",

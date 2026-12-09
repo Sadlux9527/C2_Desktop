@@ -7,7 +7,8 @@ import { draftBucketOf, useDrafts } from "../drafts";
 import { getAttentionPrefs } from "../attention";
 import { cloudOn, useC2 } from "../store";
 import { backup } from "./local-backup";
-import { dayKey, scheduleDue, type Schedule } from "./schedule";
+import { serverText } from "../cloud/settings";
+import { dayKey, scheduleDue, type Schedule, type ScheduleRun } from "./schedule";
 
 const st = () => useC2.getState();
 /** 当前对话的输入框里有没写完的东西（分桶见 Composer.tsx 的 draftScope） */
@@ -51,21 +52,60 @@ async function reconcileAll(there: Set<string>) {
 
 // ---- 定时任务 ----
 export const schedules = (): Schedule[] => readParentPrefs()?.schedules || [];
-export const saveSchedules = (list: Schedule[]) => writeParentPrefs({ schedules: list });
+const scheduleListeners = new Set<() => void>();
+/** 定时任务的设置改了（包括跑完记结果）：设置页用来重读 */
+export const onSchedules = (fn: () => void) => { scheduleListeners.add(fn); return () => { scheduleListeners.delete(fn); }; };
+export const saveSchedules = async (list: Schedule[]) => {
+  const ok = await writeParentPrefs({ schedules: list });
+  for (const fn of scheduleListeners) fn();
+  return ok;
+};
+
+/** 改最近一次运行的记录；中间又跑了新的一次就不动 */
+// 一条一条写：每次都读上一次写完的设置，不会拿旧的盖掉新的
+let runWrites: Promise<unknown> = Promise.resolve();
+const patchRun = (id: string, at: number, patch: Partial<ScheduleRun>) =>
+  (runWrites = runWrites.catch(() => {}).then(() =>
+    saveSchedules(schedules().map((x) => (x.id === id && x.run?.at === at ? { ...x, run: { ...x.run, ...patch } } : x)))));
+
+/** 定时任务开的对话：等它这一轮结束，记下结果。Urd 关了就不等了，记录停在「发出了」 */
+const watching = new Map<string, { id: string; at: number; ran: boolean }>();
+let listening = false;
+function watchRuns() {
+  if (listening) return;
+  listening = true;
+  transport.on("c2ly-chat", (v: any) => {
+    const w = v?.t === "event" && watching.get(v.session);
+    if (!w) return;
+    if (v.kind === "status" && v.text === "running") w.ran = true;
+    const end = v.kind === "error" ? (v.text === "stopped by the user" ? { state: "stopped" as const } : { state: "error" as const, note: serverText(String(v.text || "执行出错")).slice(0, 120) })
+      : v.kind === "status" && v.text === "idle" && w.ran ? { state: "done" as const } : null;
+    if (!end) return;
+    watching.delete(v.session);
+    void patchRun(w.id, w.at, end);
+  });
+}
 
 let starting = false;
 export async function runSchedule(task: Schedule) {
   if (starting) return;
   starting = true;
+  watchRuns();
+  const at = Date.now();
   try {
     // 先记下今天跑过再发：中途退出也不会再跑一次
-    await saveSchedules(schedules().map((x) => (x.id === task.id ? { ...x, last: dayKey(new Date()) } : x)));
+    await saveSchedules(schedules().map((x) => (x.id === task.id ? { ...x, last: dayKey(new Date(at)), run: { at, state: "sent" } } : x)));
     st().newChat();
     if (task.folder) st().setPick({ folder: task.folder });
     if (getAttentionPrefs().notifyEnabled && !document.hasFocus()) transport.invoke("notify", { title: "Urd", body: `定时任务“${task.n}”已开始`, sound: false }).catch(() => {});
-    await st().send(task.v, [], null);
+    await st().send(task.v, [], null, undefined, (session) => {
+      watching.set(session, { id: task.id, at, ran: false });
+      void patchRun(task.id, at, { session });
+    });
   } catch (e) {
-    st().localNote(`定时任务“${task.n}”没有发出：${e instanceof Error ? e.message : e}`, "err");
+    const why = e instanceof Error ? e.message : String(e);
+    st().localNote(`定时任务“${task.n}”没有发出：${why}`, "err");
+    await patchRun(task.id, at, { state: "failed", note: why }).catch(() => {});
   } finally { starting = false; }
 }
 function scheduleTick() {

@@ -1,11 +1,12 @@
 // 内置核心：设置里的每日备份（「云端与登录」页）和「定时任务」页。逻辑在 core/local-backup.ts、core/auto.ts。
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { invoke } from "@tauri-apps/api/core";
 import { writeParentPrefs } from "../bridge";
 import { useConn } from "../core/conn";
-import { runSchedule, saveSchedules, schedules } from "../core/auto";
+import { onSchedules, runSchedule, saveSchedules, schedules } from "../core/auto";
 import { backup, backupPrefs, backupWhen, listBackups, restore, useLocalBackup } from "../core/local-backup";
-import type { Schedule } from "../core/schedule";
+import { nextRun, type Schedule, type ScheduleRun } from "../core/schedule";
 import { useC2 } from "../store";
 import { SettingRow as Row } from "./settings/SettingRow";
 import { Segments, Switch, ask } from "./ui";
@@ -52,17 +53,71 @@ export function BackupSec() {
 }
 
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+const two = (n: number) => String(n).padStart(2, "0");
+const WEEK = "日一二三四五六";
+/** 今天 / 明天 / 12-14 周一，后面跟时间 */
+function whenText(t: Date, now = new Date()) {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((day(t) - day(now)) / 86_400_000);
+  const d = diff === 0 ? "今天" : diff === 1 ? "明天" : diff === -1 ? "昨天" : `${two(t.getMonth() + 1)}-${two(t.getDate())} 周${WEEK[t.getDay()]}`;
+  return `${d} ${two(t.getHours())}:${two(t.getMinutes())}`;
+}
+const RUN_TEXT: Record<ScheduleRun["state"], string> = { sent: "发出了", done: "跑完了", error: "出错", stopped: "被停下", failed: "没发出去" };
+
+/** 卡片底下一行：下次什么时候跑；上次跑的结果，能点开那次的对话 */
+function RunLine({ s }: { s: Schedule }) {
+  const { sessions, open, closeSettings } = useC2(useShallow((st) => ({ sessions: st.sessions, open: st.open, closeSettings: st.closeSettings })));
+  const next = nextRun(s, new Date()), run = s.run;
+  const conv = run?.session ? sessions.find((c) => c.id === run.session) : undefined;
+  const state = run && (run.state === "sent" && conv?.running ? "正在跑" : RUN_TEXT[run.state] + (run.note ? `：${run.note}` : ""));
+  if (!next && !run && !s.last) return null;
+  return (
+    <div className="core-run">
+      {next && <span>下次：{whenText(next)}</span>}
+      {run ? <span className={run.state === "error" || run.state === "failed" ? "is-bad" : undefined}>上次：{whenText(new Date(run.at))} · {state}</span> : s.last && <span>上次运行：{s.last}</span>}
+      {conv && <button type="button" className="p-btn" onClick={() => { closeSettings(); open(conv.id); }}>打开对话</button>}
+    </div>
+  );
+}
+
+/** 新建的那张：填好点「保存」才写进设置，保存时就开着 */
+function NewTask({ folders, onDone }: { folders: string[]; onDone: () => void }) {
+  const [t, setT] = useState<Schedule>(() => ({ id: "s" + Date.now(), n: "每日检查", v: "", folder: useC2.getState().folder || "", at: "09:00", days: "weekdays", on: true, last: "" }));
+  const set = (patch: Partial<Schedule>) => setT((x) => ({ ...x, ...patch }));
+  const ok = !!t.n.trim() && !!t.v.trim() && /^\d{1,2}:\d{2}$/.test(t.at);
+  return (
+    <fieldset className="core-task is-new">
+      <legend className="vh">新的定时任务</legend>
+      <div className="core-task-top">
+        <input className="set-input core-grow" aria-label="名称" value={t.n} onChange={(e) => set({ n: e.target.value })} />
+        <input type="time" className="set-input core-num" aria-label="时间" value={t.at} onChange={(e) => set({ at: e.target.value })} />
+        <Segments<Schedule["days"]> small label="哪几天" value={t.days} onChange={(days) => set({ days })} options={[{ value: "daily", label: "每天" }, { value: "weekdays", label: "工作日" }]} />
+      </div>
+      <textarea className="set-textarea" rows={3} aria-label="要发送的提示" placeholder="要发送的提示，例如：检查昨天的提交，列出风险" value={t.v} autoFocus onChange={(e) => set({ v: e.target.value })} />
+      <div className="core-task-top">
+        <select className="set-sel core-grow" aria-label="文件夹" value={t.folder || ""} onChange={(e) => set({ folder: e.target.value })}>
+          <option value="">当时选着的文件夹</option>
+          {[...new Set([t.folder, ...folders].filter(Boolean) as string[])].map((f) => <option key={f} value={f}>{base(f)}</option>)}
+        </select>
+        <button type="button" className="p-btn" onClick={onDone}>取消</button>
+        <button type="button" className="p-btn primary" disabled={!ok} onClick={() => void saveSchedules([...schedules(), { ...t, n: t.n.trim() }]).then(onDone)}>保存</button>
+      </div>
+    </fieldset>
+  );
+}
 
 export function SchedulesTab() {
   const [list, setList] = useState<Schedule[]>(schedules);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [adding, setAdding] = useState(false);
   const folders = useC2((s) => s.prefs.folders), online = useOnline();
-  const save = (fn: (all: Schedule[]) => Schedule[]) => void saveSchedules(fn(schedules())).then(() => setList(schedules()));
+  useEffect(() => onSchedules(() => setList(schedules())), []);
+  const save = (fn: (all: Schedule[]) => Schedule[]) => void saveSchedules(fn(schedules()));
   const edit = (id: string, patch: Partial<Schedule>) => save((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   return (
     <div className="set-pane">
       <p className="set-d">到点自动开一个新对话并发出提示，Urd 要开着。</p>
-      {!list.length && <p className="p-empty">还没有定时任务。</p>}
+      {!list.length && !adding && <p className="p-empty">还没有定时任务。</p>}
       {list.map((s) => (
         <fieldset key={s.id} className="core-task">
           <legend className="vh">定时任务 {s.n}</legend>
@@ -80,23 +135,26 @@ export function SchedulesTab() {
               <option value="">当时选着的文件夹</option>
               {[...new Set([s.folder, ...folders].filter(Boolean) as string[])].map((f) => <option key={f} value={f}>{base(f)}</option>)}
             </select>
-            {s.last && <small className="set-d">上次运行：{s.last}</small>}
             <button type="button" className="p-btn" disabled={!online || !(drafts[s.id] ?? s.v).trim()} onClick={async () => {
               const prompt = drafts[s.id] ?? s.v;
               const now = schedules().map((x) => x.id === s.id ? { ...x, v: prompt } : x);
-              if (drafts[s.id] !== undefined) { await saveSchedules(now); setList(now); setDrafts((all) => { const next = { ...all }; delete next[s.id]; return next; }); }
+              if (drafts[s.id] !== undefined) { await saveSchedules(now); setDrafts((all) => { const next = { ...all }; delete next[s.id]; return next; }); }
               useC2.getState().closeSettings();
               const task = now.find((x) => x.id === s.id);
               if (task) void runSchedule(task);
             }}>立即运行</button>
             <button type="button" className="p-btn danger" onClick={async () => { if (!s.v.trim() || await ask({ title: `删除定时任务「${s.n}」？`, ok: "删除", danger: true })) save((all) => all.filter((x) => x.id !== s.id)); }}>删除</button>
           </div>
+          <RunLine s={s} />
         </fieldset>
       ))}
+      {adding && <NewTask folders={folders} onDone={() => setAdding(false)} />}
       {list.length > 0 && <p className="set-d">当时有对话在运行或你正在输入，会等到空闲再开始（最多等两小时），使用正常额度。</p>}
-      <div className="set-actions">
-        <button type="button" className="p-btn" onClick={() => save((all) => [...all, { id: "s" + Date.now(), n: "每日检查", v: "", folder: useC2.getState().folder || "", at: "09:00", days: "weekdays", on: true, last: "" }])}>新建定时任务</button>
-      </div>
+      {!adding && (
+        <div className="set-actions">
+          <button type="button" className="p-btn" onClick={() => setAdding(true)}>新建定时任务</button>
+        </div>
+      )}
     </div>
   );
 }
