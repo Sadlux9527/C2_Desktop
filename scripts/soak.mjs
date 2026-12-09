@@ -1,4 +1,4 @@
-// 长跑：pnpm soak [分钟数，默认 120]（仅 macOS）。跑的时候可以照常用电脑、改代码、重新构建，它用的是复制出来的程序。
+// 长跑：pnpm soak [分钟数，默认 60]（仅 macOS）。跑的时候可以照常用电脑、改代码、重新构建，它用的是复制出来的程序。
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

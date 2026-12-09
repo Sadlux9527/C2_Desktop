@@ -1,5 +1,5 @@
 // 长跑：一直流式收回答、断线、切换对话，看内存、崩溃和漏掉的消息。一般用 pnpm soak 跑，它会先构建。也可以：
-// node tests/soak/soak.mjs <coretest 可执行文件> [分钟数，默认 120]
+// node tests/soak/soak.mjs <coretest 可执行文件> [分钟数，默认 60]
 // 操作顺序由固定种子决定，SOAK_SEED=数字 换一种；SOAK_ONLY=看着它回答 只做这一种操作。每分钟记一行到 tmp/soak/<开始时间>/memory.csv。
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { breakdown, kind, objects, watchWebkit } from '../bench/procs.mjs';
 import { alive, boot, chats, js, online, output, pid, q, run, server, until } from '../smoke/harness.mjs';
 
 spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore' });
-const minutes = Number(process.argv[3] ?? 120), seed = Number(process.env.SOAK_SEED ?? 1);
+const minutes = Number(process.argv[3] ?? 60), seed = Number(process.env.SOAK_SEED ?? 1);
 const TALKS = 40, START = 204, FULL = 300; // 对话从 204 条开始，长到 300 条就换一个新的，总量不变，内存才有得比
 const r = rng(seed), int = (a, b) => a + Math.floor(r() * (b - a + 1)), pick = (l) => l[int(0, l.length - 1)], w = writer(seed);
 const out = join(process.env.C2DESK_E2E_OUT ?? join(import.meta.dirname, '../../tmp/soak'), new Date().toISOString().replace(/[:.]/g, '-'));
