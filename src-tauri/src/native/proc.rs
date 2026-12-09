@@ -323,7 +323,10 @@ mod tests {
             std::io::stdout().write_all(b"background stdout\n").unwrap();
             std::io::stderr().write_all(b"background stderr\n").unwrap();
             stream.write_all(b"alive").unwrap();
-            // The test observes EOF when the OS closes this socket at process exit.
+            // Close our side ourselves and wait for the test to close its side. Left to process
+            // exit, Windows resets the connection and the test's read fails with 10054.
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let _ = stream.read(&mut [0]);
             std::process::exit(0);
         }
         println!("parent stdout");
@@ -374,6 +377,8 @@ mod tests {
         let release = holder.write_all(b"x").await;
         let mut late = Vec::new();
         timeout(guard, holder.read_to_end(&mut late)).await.unwrap().unwrap();
+        // Lets the background process exit (it waits for this side to close).
+        drop(holder);
         let result = match result {
             Ok(result) => result,
             Err(_) => request.await,
