@@ -156,16 +156,18 @@ test("点停止：不再识别后面的页", async () => {
   let open!: () => void;
   headGate = new Promise((ok) => { open = ok; });
   // 停在第 1 页刚开始、还没画页面图的时候点停止，同步点不受渲染快慢影响。页面缩小，放行后画得快
-  await drop("/u/长.pdf", range(8).map(color), 1 / 8);
-  await userEvent.click(card("长"));
-  await expect.poll(() => heads).toBe(1);
-  await userEvent.click(page.getByRole("button", { name: "停止" }));
-  open();
-  // 在途的第 1 页照常识别完，剩下 7 页没动
-  await expect.element(page.getByRole("button", { name: "识别文字（7 页）" })).toBeVisible();
-  await expect.poll(() => useDrafts.getState().buckets["c1::a"]?.atts.find((x) => x.path === "/u/长.pdf")?.ocrBusy).toBe(false);
-  expect(heads).toBe(1);
-  expect(ocrAt).toEqual([1]);
+  try {
+    await drop("/u/长.pdf", range(8).map(color), 1 / 8);
+    await userEvent.click(card("长"));
+    await expect.poll(() => heads).toBe(1);
+    await userEvent.click(page.getByRole("button", { name: "停止" }));
+    open();
+    // 在途的第 1 页照常识别完，剩下 7 页没动
+    await expect.element(page.getByRole("button", { name: "识别文字（7 页）" })).toBeVisible();
+    await expect.poll(() => useDrafts.getState().buckets["c1::a"]?.atts.find((x) => x.path === "/u/长.pdf")?.ocrBusy).toBe(false);
+    expect(heads).toBe(1);
+    expect(ocrAt).toEqual([1]);
+  } finally { open(); } // 中途挂了也放掉卡住的读请求，不留给下一条
 });
 
 test("附件太长：改成只给路径，让 Claude 自己打开", async () => {
