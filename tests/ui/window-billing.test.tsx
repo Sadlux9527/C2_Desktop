@@ -2,8 +2,20 @@ import { expect, onTestFinished, test } from "vitest";
 import { page } from "vitest/browser";
 import type { BillingWindow } from "./window-billing-fixture";
 
+// 和夹具里的 READY 一样。不从夹具导入：导入会在测试页里也跑一遍夹具
+const READY = "billing-window-ready";
+
 async function openBillingWindow(query = "") {
   const popup: { win?: BillingWindow | null } = {};
+  // 新窗口要加载整个应用，慢机器上超过 expect.poll 的一秒；它准备好了会发消息，等这条消息
+  const ready = new Promise<void>((resolve) => {
+    const on = (e: MessageEvent) => {
+      if (e.data !== READY || e.source !== popup.win) return;
+      window.removeEventListener("message", on);
+      resolve();
+    };
+    window.addEventListener("message", on);
+  });
   const button = document.body.appendChild(document.createElement("button"));
   button.textContent = "打开测试窗口";
   button.onclick = () => { popup.win = window.open(`/tests/ui/window-billing.html${query}`, "_blank"); };
@@ -18,7 +30,8 @@ async function openBillingWindow(query = "") {
     win.close();
     await expect.poll(() => win.closed).toBe(true);
   });
-  await expect.poll(() => win.billingTest?.ready()).toBe(true);
+  await ready;
+  expect(win.billingTest?.ready()).toBe(true);
   return { win, app: win.billingTest! };
 }
 
