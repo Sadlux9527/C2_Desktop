@@ -11,7 +11,7 @@ import { getDraft } from "../file-save";
 import { md } from "../markdown";
 import * as native from "../native";
 import { atPath, FILE_MANAGER, extOf, isAbs, joinPath, parentDir } from "../paths";
-import { ChevronLeftIcon } from "./icons";
+import { AtIcon, ChevronLeftIcon, CodeIcon, ExternalIcon, RevealIcon } from "./icons";
 import { useLocalLinks } from "./LocalLinks";
 import { Loaded, NoView, useLoaded, type ViewProps } from "./files/load";
 
@@ -106,19 +106,19 @@ export function FileView({ root, rel }: { root: string; rel: string }) {
   };
   return (
     <div className="p-fileview" data-rel={rel} onClick={onClick}>
-      <div className="p-toolbar">
+      {/* 一排：返回、路径，右边是切换（文字）和打开方式（图标）；面板太窄时右边这组整个换到下一行 */}
+      <div className="p-toolbar fv-bar">
         <button type="button" className="p-btn" onClick={closePanelFile}><ChevronLeftIcon size={12} /> 返回</button>
         <span className="p-path" title={rel}>{rel}</span>
-      </div>
-      <div className="p-toolbar">
-        {hasSource && <button type="button" className="p-btn" onClick={() => setSource(!source)}>{source ? "排版" : "源码"}</button>}
-        {kind === "image" && !asText && <button type="button" className="p-btn" onClick={() => setActual(!actual)}>{actual ? "适应宽度" : "原尺寸"}</button>}
-        {(asText || kind === "md") && canEdit && <button type="button" className="p-btn" onClick={edit}>编辑</button>}
-        <span className="grow" />
-        <button type="button" className="p-btn" onClick={() => insertDraft(`${atPath(root, rel)} `)} title="插入到输入框">@</button>
-        <button type="button" className="p-btn" onClick={() => revealInFinder(rel)} title={`在 ${FILE_MANAGER} 中显示`}>{FILE_MANAGER}</button>
-        <button type="button" className="p-btn" onClick={() => void openDefault(rel)} title="用默认应用打开">默认应用</button>
-        {editor !== "system" && <button type="button" className="p-btn" onClick={() => openInEditor(rel, 1)}>{EDITOR_NAME[editor] || editor}</button>}
+        <span className="fv-tools">
+          {hasSource && <button type="button" className="p-btn" onClick={() => setSource(!source)}>{source ? "排版" : "源码"}</button>}
+          {kind === "image" && !asText && <button type="button" className="p-btn" onClick={() => setActual(!actual)}>{actual ? "适应宽度" : "原尺寸"}</button>}
+          {(asText || kind === "md") && canEdit && <button type="button" className="p-btn" onClick={edit}>编辑</button>}
+          <button type="button" className="p-btn icon" onClick={() => insertDraft(`${atPath(root, rel)} `)} title="插入到输入框" aria-label="插入到输入框"><AtIcon size={14} /></button>
+          <button type="button" className="p-btn icon" onClick={() => revealInFinder(rel)} title={`在 ${FILE_MANAGER} 中显示`} aria-label={`在 ${FILE_MANAGER} 中显示`}><RevealIcon size={14} /></button>
+          <button type="button" className="p-btn icon" onClick={() => void openDefault(rel)} title="用默认应用打开" aria-label="用默认应用打开"><ExternalIcon size={14} /></button>
+          {editor !== "system" && <button type="button" className="p-btn icon" onClick={() => openInEditor(rel, 1)} title={`用 ${EDITOR_NAME[editor] || editor} 打开`} aria-label={`用 ${EDITOR_NAME[editor] || editor} 打开`}><CodeIcon size={14} /></button>}
+        </span>
       </div>
       {editErr && <div className="p-err">{editErr}</div>}
       <Suspense fallback={<div className="p-empty">读取中…</div>}>{view()}</Suspense>

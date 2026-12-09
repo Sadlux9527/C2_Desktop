@@ -192,11 +192,11 @@ test("打不开的：写出文件名和大小，可以用默认应用打开", as
   put("/work/数据.bin", new Uint8Array(2048)); put("/work/坏.pdf", "不是 PDF");
   await open("数据.bin");
   await expect.element(text(/2 KB/)).toBeVisible();
-  await userEvent.click(button("用默认应用打开"));
+  await userEvent.click(button("用默认应用打开").last()); // 正文里那颗；工具栏的图标按钮同名
   await expect.poll(() => opened).toEqual(["/work/数据.bin"]);
   await st().openPanelFile("坏.pdf");
   await expect.element(text(/不是 PDF 或打不开/)).toBeVisible();
-  await userEvent.click(button("用默认应用打开"));
+  await userEvent.click(button("用默认应用打开").last()); // 正文里那颗；工具栏的图标按钮同名
   await expect.poll(() => opened).toHaveLength(2);
 });
 
@@ -259,4 +259,27 @@ test("Markdown 文件里的未闭合强调符号按原文显示", async () => {
   put("/work/符号.md", "已完成 *后续说明");
   await open("符号.md");
   await expect.element(page.getByText("已完成 *后续说明", { exact: true })).toBeVisible();
+});
+
+test("工具栏只占一排：返回、路径、切换和打开方式在同一行；面板最窄时换行也不挤出去", async () => {
+  put("/work/src/说明.md", "# 用法\n");
+  const rowOf = (el: Element) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom]; };
+  const sameRow = (a: Element, b: Element) => { const [t1, b1] = rowOf(a), [t2, b2] = rowOf(b); return t1 < b2 && t2 < b1; };
+  await open("src/说明.md");
+  const back = button("返回"), src = button("源码"), reveal = page.getByRole("button", { name: /访达|资源管理器/ });
+  await expect.element(reveal).toBeVisible();
+  for (const b of [src, reveal, page.getByRole("button", { name: /^@$|插入到输入框/ }), page.getByRole("button", { name: /默认应用/ })])
+    expect(sameRow(back.element(), b.element())).toBe(true);
+
+  // 面板最窄的宽度：东西可以换到第二行，但每颗按钮都在面板里、字装得下
+  const panel = document.querySelector<HTMLElement>(".rpanel")!;
+  panel.style.width = getComputedStyle(panel).minWidth;
+  await expect.poll(() => panel.getBoundingClientRect().width).toBe(parseFloat(getComputedStyle(panel).minWidth));
+  const box = document.querySelector(".p-fileview")!.getBoundingClientRect();
+  for (const b of document.querySelectorAll<HTMLElement>(".p-fileview > .p-toolbar button")) {
+    const r = b.getBoundingClientRect();
+    expect(r.left, b.textContent || b.title).toBeGreaterThanOrEqual(box.left);
+    expect(r.right, b.textContent || b.title).toBeLessThanOrEqual(box.right);
+    expect(b.scrollWidth, b.textContent || b.title).toBeLessThanOrEqual(b.clientWidth);
+  }
 });

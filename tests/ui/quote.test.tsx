@@ -83,7 +83,9 @@ test("回答里选中一段，点「引用」：输入框上方多一张卡，�
   await userEvent.click(btn("引用"));
 
   await expect.element(bar).not.toBeInTheDocument();
-  await vi.waitFor(() => expect(JSON.stringify(card(/^引用/).element().textContent)).toContain("回答里的 1 行"));
+  // 卡上第二行是引文的头一行，出处和字数放在悬停提示里
+  await vi.waitFor(() => expect(card(/^引用/).element().textContent).toContain("第二段讲重试的次数"));
+  expect(card(/^引用/).element().getAttribute("title")).toBe("回答里的 1 行 · 9 字");
   await expect.element(box).toHaveFocus();
   await userEvent.fill(box, "这里为什么是三次？");
   await userEvent.keyboard("{Enter}");
@@ -181,7 +183,7 @@ test("从这里重来：发过的引用卡带回来；重来前后新引用的�
 
   select(answer(), "一句话");
   await userEvent.click(btn("引用"));
-  await vi.waitFor(() => expect(names()).toEqual([expect.stringContaining("3 字")]));
+  await vi.waitFor(() => expect(names()).toEqual([expect.stringContaining("一句话")]));
 
   const userMsg = document.querySelector(".chat .m.user")!;
   const at = Number(userMsg.getAttribute("data-turn"));
@@ -189,15 +191,15 @@ test("从这里重来：发过的引用卡带回来；重来前后新引用的�
   st().startRewind("a", item.mark ?? "m1", item.text, item.at * 1000);
   await expect.element(box).toHaveValue("照这个改");
   await vi.waitFor(() => expect(names()).toHaveLength(2));
-  expect(names().join("|")).toContain("4 字");
+  expect(names().join("|")).toContain("旧的引用");
 
-  select(answer(), "新的回答里有"); // 6 字，和带回来的那张（4 字）分得开
+  select(answer(), "新的回答里有");
   await userEvent.click(btn("引用"));
   await vi.waitFor(() => expect(names()).toHaveLength(3));
 
   await userEvent.click(page.getByRole("button", { name: "取消", exact: true }));
   await vi.waitFor(() => expect(names()).toHaveLength(2));
-  expect(names()).toEqual([expect.stringContaining("3 字"), expect.stringContaining("6 字")]);
+  expect(names()).toEqual([expect.stringContaining("一句话"), expect.stringContaining("新的回答里有")]);
 });
 
 test("文件页选中几行：卡片写着路径和行号，发出去是那几行原样", async () => {
@@ -213,7 +215,8 @@ test("文件页选中几行：卡片写着路径和行号，发出去是那几�
   await expect.element(btn("引用")).toBeVisible();
   expect(btn("记到项目").query()).toBeNull();
   await userEvent.click(btn("引用"));
-  await vi.waitFor(() => expect(card(/^src\/a ?\.ts:2-3/).element().textContent).toContain("第 2-3 行"));
+  await vi.waitFor(() => expect(card(/^src\/a ?\.ts:2-3/).element().textContent).toContain("const b = 2;"));
+  expect(card(/^src\/a ?\.ts:2-3/).element().getAttribute("title")).toMatch(/^第 2-3 行 · /);
   await userEvent.fill(box, "看看");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(got("chat_send")).toHaveLength(1));

@@ -28,6 +28,13 @@ interface PaletteItem {
   run: () => void;
 }
 
+/** 摘录里的命中词包一层 <mark>，不分大小写；显示的字还是摘录原样 */
+function markHits(text: string, kw: string): ReactNode {
+  if (!kw) return text;
+  const parts = text.split(new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "giu"));
+  return parts.length < 2 ? text : parts.map((p, i) => (i % 2 ? <mark key={i} className="spal-hit">{p}</mark> : p));
+}
+
 const relTime = (sec: number) => {
   const diff = Math.max(0, Math.floor(Date.now() / 1000 - sec));
   if (diff < 60) return "刚刚";
@@ -274,7 +281,7 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
                         <span className="spal-row-title">{it.title}</span>
                         {it.meta && <span className="spal-row-meta">{it.meta}</span>}
                       </span>
-                      {it.excerpt && <span className="spal-row-sub">{it.excerpt}</span>}
+                      {it.excerpt && <span className="spal-row-sub">{markHits(it.excerpt, s.hitsFor)}</span>}
                     </span>
                     {it.hint && <span className="spal-hint">{it.hint}</span>}
                     {it.kbd && <kbd className="spal-kbd">{keys(it.kbd)}</kbd>}

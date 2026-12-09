@@ -1351,6 +1351,11 @@ button.p-path:hover { color: var(--accent-ink); text-decoration: underline; }
 
 /* 文件页里的各种显示（FileView.tsx、files/） */
 .p-fileview > .p-toolbar { flex: none; }
+/* 文件页一排工具栏：路径占剩下的宽度，放不下时右边这组整个换到下一行，靠右 */
+.fv-bar { flex-wrap: wrap; row-gap: 4px; }
+.fv-bar .p-path { flex: 1 1 8em; min-width: 0; }
+.fv-tools { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.p-btn.icon { width: var(--h-s); padding: 0; color: var(--ink-3); }
 .fv-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; -webkit-user-select: text; user-select: text; outline: none; }
 .fv-scroll:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .fv-foot { flex: none; padding: 5px 2px 0; font-size: var(--fs-s); line-height: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
@@ -1685,6 +1690,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-3); }
 .spal-row-title { flex: 0 1 auto; min-width: 0; font-size: var(--fs-m); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spal-row-meta { flex: 0 10 auto; min-width: 0; font-size: var(--fs-s); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spal-row-sub { font-size: var(--fs-s); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spal-hit { background: none; color: var(--ink); font-weight: 600; }
 .spal-hint { flex: none; font-size: var(--fs-s); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .spal-kbd { flex: none; font: var(--fs-xs)/1.2 var(--font-ui); font-variant-numeric: tabular-nums; color: var(--ink-3); padding: 2px 6px; border-radius: var(--r-row); border: var(--hairline) solid var(--border-2); background: var(--canvas); }
 .spal-empty { padding: 36px 16px; text-align: center; font-size: var(--fs-m); color: var(--ink-3); }

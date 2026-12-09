@@ -2,7 +2,7 @@
 // 图标只是装饰，名字写在按钮的 aria-label 或文字上。缺哪个就在这里加一行，别处不直接画 <svg>。
 // 例外：Brand.tsx 的标识、天鹅、上下文圆环，和顶栏两个收起按钮（里面那条线自己会动）。
 import {
-  AppWindow, Archive, ArchiveRestore, ArrowUp, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, ClipboardList, Clock,
+  AppWindow, Archive, ArchiveRestore, ArrowUp, AtSign, CodeXml, FolderSearch, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, ClipboardList, Clock,
   Cloud, Copy, CornerDownLeft, CreditCard, Ellipsis, ExternalLink, Eye, EyeOff, File, FileArchive, FileCode, FileImage, FilePen, FileSpreadsheet, FileText, FileDiff, Files, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History, Info,
   Keyboard, Laptop, List, Loader, MessageCircle, MessageCirclePlus, MessageSquare, Monitor, NotebookText, Palette, PencilLine, Plug, Plus, RefreshCw, RotateCcw,
   Search, Settings, Shield, SlidersHorizontal, Sparkles, SquareTerminal, Star, Target, Terminal, TextQuote, Trash2, ArrowLeftRight, CircleUserRound, LifeBuoy, X, Zap, type LucideIcon,
@@ -18,6 +18,7 @@ export const AgentIcon = icon(Bot);
 export const AppWindowIcon = icon(AppWindow);
 export const ArchiveIcon = icon(Archive);
 export const ArrowUpIcon = icon(ArrowUp);
+export const AtIcon = icon(AtSign);
 export const BookmarkIcon = icon(Bookmark);
 export const QuoteIcon = icon(TextQuote);
 export const CalendarIcon = icon(Calendar);
@@ -30,6 +31,7 @@ export const ChevronUpIcon = icon(ChevronUp);
 export const ClockIcon = icon(Clock);
 export const CloseIcon = icon(X);
 export const CloudIcon = icon(Cloud);
+export const CodeIcon = icon(CodeXml);
 export const CopyIcon = icon(Copy);
 export const DiffIcon = icon(FileDiff);
 export const DotIcon = icon(Circle);
@@ -66,6 +68,7 @@ export const PlanIcon = icon(ClipboardList);
 export const PlusIcon = icon(Plus);
 export const ProjectIcon = icon(NotebookText);
 export const RefreshIcon = icon(RefreshCw);
+export const RevealIcon = icon(FolderSearch);
 export const RestoreIcon = icon(ArchiveRestore);
 export const RewindIcon = icon(RotateCcw);
 export const ScreenIcon = icon(Monitor);

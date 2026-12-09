@@ -20,13 +20,13 @@ function FileName({ name }: { name: string }) {
 }
 
 /** 一张附件卡的外壳：输入框里、历史里、重来时带回来的都用它。 */
-export function AttTile({ name, badge, meta, tone, busy, onOpen, onRemove, btnRef, expanded }: {
-  name: string; badge: string; meta: ReactNode; tone?: "warn" | "bad"; busy?: boolean;
+export function AttTile({ name, badge, meta, hint, tone, busy, onOpen, onRemove, btnRef, expanded }: {
+  name: string; badge: string; meta: ReactNode; hint?: string; tone?: "warn" | "bad"; busy?: boolean;
   onOpen?: () => void; onRemove?: () => void; btnRef?: RefObject<HTMLButtonElement | null>; expanded?: boolean;
 }) {
   return (
     <div className={"att-tile" + (tone ? " is-" + tone : "") + (busy ? " is-busy" : "")}>
-      <button ref={btnRef} type="button" className="att-open" onClick={onOpen} aria-haspopup={onOpen ? "dialog" : undefined} aria-expanded={expanded}>
+      <button ref={btnRef} type="button" className="att-open" title={hint} onClick={onOpen} aria-haspopup={onOpen ? "dialog" : undefined} aria-expanded={expanded}>
         <span className="att-badge" aria-hidden="true">{badge}</span>
         <span className="att-col">
           <FileName name={name} />
@@ -36,6 +36,14 @@ export function AttTile({ name, badge, meta, tone, busy, onOpen, onRemove, btnRe
       {onRemove && <button type="button" className="att-x" onClick={onRemove} aria-label={`移除 ${name}`} title="移除"><CloseIcon size={12} /></button>}
     </div>
   );
+}
+
+/** 发过的附件卡第二行：引用写引文的头一行，出处和字数放悬停提示；别的写范围和字数 */
+function sentMeta(s: SentAttachment): { meta: string; hint?: string } {
+  const info = [s.range, fmtChars(s.chars)].filter(Boolean).join(" · ");
+  if (s.type !== "quote") return { meta: info };
+  const first = s.body.split("\n").find((l) => l.trim())?.trim();
+  return first ? { meta: first, hint: info } : { meta: info };
 }
 
 const badgeOf = (name: string, kind: string) => (kind === "quote" ? "“”" : (extOf(name) || kindLabel(kind)).slice(0, 4).toUpperCase());
@@ -303,7 +311,7 @@ export function SentAttachments({ list, onRemove, note }: { list: SentAttachment
       <div className="att-tray">
         {list.map((s, i) => (
           <AttTile key={i} name={s.name} badge={badgeOf(s.name, s.type)} expanded={openAt === i}
-            meta={[s.range, fmtChars(s.chars)].filter(Boolean).join(" · ")}
+            {...sentMeta(s)}
             onOpen={() => setOpenAt(openAt === i ? null : i)} onRemove={onRemove && (() => { setOpenAt(null); onRemove(i); })} />
         ))}
       </div>

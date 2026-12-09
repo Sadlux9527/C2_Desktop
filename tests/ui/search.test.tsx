@@ -42,6 +42,15 @@ test("一条结果一行：标题、项目名、时间；只有全文命中才�
   await expect.element(page.getByRole("option", { name: /整理发票/ })).not.toBeInTheDocument();
 });
 
+test("摘录里标出命中的词，不分大小写，出现几次标几次", async () => {
+  await userEvent.fill(page.getByPlaceholder("搜索", { exact: true }), "readme");
+  await expect.poll(() => useC2.getState().filter).toBe("readme");
+  await chat({ t: "chat_search_hits", q: "readme", hits: [{ session: "b", snippet: "…先改 README，再把 Readme 里的端口…" }] });
+  const sub = page.getByRole("option", { name: /周报草稿/ }).element().querySelector(".spal-row-sub");
+  await expect.poll(() => [...(sub?.querySelectorAll("mark") ?? [])].map((m) => m.textContent)).toEqual(["README", "Readme"]);
+  expect(sub!.textContent).toBe("…先改 README，再把 Readme 里的端口…");
+});
+
 test("Tab 换到下一个分类，Shift+Tab 换回来，焦点留在输入框；底下写着怎么换", async () => {
   const input = page.getByPlaceholder("搜索", { exact: true });
   await expect.element(input).toHaveFocus();
