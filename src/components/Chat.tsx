@@ -590,6 +590,7 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
   const lastTop = useRef(0);
   const userScrolling = useRef(false);
   const scrollIdle = useRef(0);
+  const idleFrame = useRef(0);
   const gestureMoved = useRef(false);
   const wantsUp = useRef(false);
   const touchY = useRef<number | undefined>(undefined);
@@ -641,6 +642,7 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
     const el = box.current!, c = col.current!;
     return () => {
       cancelAnimationFrame(turnAnchorFrame.current);
+      cancelAnimationFrame(idleFrame.current);
       clearTimeout(scrollIdle.current);
       if (!current || pendingReading.current || !shown.current.length) return;
       const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -838,6 +840,7 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
   const local = useLocalLinks();
   const finishScroll = () => {
     if (!userScrolling.current) return;
+    cancelAnimationFrame(idleFrame.current);
     clearTimeout(scrollIdle.current);
     userScrolling.current = wantsUp.current = false;
     // 手势期间有图片改变了行高的话，现在补齐，免得打断原生滚动。
@@ -851,9 +854,14 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
   const startScroll = (el: HTMLElement, up: boolean) => {
     stopGlide(el);
     gestureMoved.current = false;
-    markScrollActive();
+    userScrolling.current = true;
     wantsUp.current = up;
     anchorTurnId.current = null;
+    // 停手的计时从下一帧算起：滚动事件在这一帧的 rAF 之前派发，机器忙、第一下滚动来得晚，
+    // 也不会在它来之前就当成停手、把「往上读」清掉
+    clearTimeout(scrollIdle.current);
+    cancelAnimationFrame(idleFrame.current);
+    idleFrame.current = requestAnimationFrame(markScrollActive);
   };
   const onClick = (e: React.MouseEvent) => {
     if (local.onClick(e)) return;

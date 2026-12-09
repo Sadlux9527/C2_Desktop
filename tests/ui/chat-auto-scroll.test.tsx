@@ -111,6 +111,17 @@ test("主对话向上读时只请求一页，旧页插入和晚到的图片都�
   }
 });
 
+test("机器忙、按 Home 之后画面晚了才开始滚，到顶照样自动加载更早的一页", async () => {
+  const id = "auto-busy";
+  await start(id);
+  // 发版机上见过：按键之后主线程被占了一阵，第一下滚动事件来得晚。这里在按键之后把主线程占 300 毫秒
+  const busy = () => { const t = performance.now(); while (performance.now() - t < 300) { /* 模拟机器忙 */ } };
+  window.addEventListener("keydown", busy, { once: true });
+  await press("Home");
+  await expect.poll(older).toMatchObject([{ session: id, before: cut + 1 }]);
+  await reply(id, full.slice(0, cut), false, cut + 1);
+});
+
 test("自动翻页失败后不自动重发，按钮仍能加载", async () => {
   const id = "auto-error";
   let fail = true;
