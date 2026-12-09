@@ -204,6 +204,9 @@ export function Composer({ home }: { home?: boolean }) {
   // 准备得久（存快照、送回云端）就放出来，不然像是字没了
   const [launching, setLaunching] = useState(false);
   const [pop, setPop] = useState<Pop | null>(null);
+  const popBox = useRef<HTMLDivElement>(null);
+  // 方向键、Ctrl+R 换了选中项：列表跟着滚，选中的那项留在眼前
+  useEffect(() => { popBox.current?.querySelector(".opt.cur")?.scrollIntoView({ block: "nearest" }); }, [pop?.idx, pop?.items]);
   const [restoreFiles, setRestoreFiles] = useState(false);
   /** 从这里重来时从那条消息里带回来的卡；取消时只去掉它们 */
   const rwCarried = useRef<Set<SentAttachment>>(new Set());
@@ -1018,7 +1021,7 @@ export function Composer({ home }: { home?: boolean }) {
             </div>
           )}
           {pop && (
-            <div className={"popup" + (pop.kind === "hist" ? " histpop" : "")} id={listId} role="listbox" aria-label={pop.kind === "hist" ? "历史消息" : "补全"}>
+            <div ref={popBox} className={"popup" + (pop.kind === "hist" ? " histpop" : "")} id={listId} role="listbox" aria-label={pop.kind === "hist" ? "历史消息" : "补全"}>
               {pop.kind === "hist" && <div className="pophead">历史搜索：继续输入可筛选，↑↓ 选择，Enter 选用，Esc 关闭</div>}
               {pop.kind === "hist" && !pop.items.length && <div className="pophead">没有匹配的历史消息</div>}
               {pop.items.map((it, i) => (

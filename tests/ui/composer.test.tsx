@@ -84,6 +84,25 @@ test("斜杠菜单：打字筛选，方向键和 Enter 选中，Esc 关掉，都
   expect(sent()).toEqual([]);
 });
 
+test("斜杠菜单：方向键选到看不见的项，列表跟着滚过去", async () => {
+  const menu = page.getByRole("listbox", { name: "补全" });
+  const inView = () => {
+    const m = menu.element().getBoundingClientRect(), o = menu.getByRole("option", { selected: true }).element().getBoundingClientRect();
+    return o.top >= m.top && o.bottom <= m.bottom;
+  };
+  await userEvent.fill(box, "");
+  await userEvent.keyboard("/");
+  await expect.element(menu).toBeVisible();
+  expect(menu.element().scrollHeight, "命令多到要滚").toBeGreaterThan(menu.element().clientHeight);
+  // 从第一项往上，绕到最后一项
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(menu.getByRole("option").last()).toHaveAttribute("aria-selected", "true");
+  await expect.poll(inView).toBe(true);
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(menu.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  await expect.poll(inView).toBe(true);
+});
+
 test("命令不用打全：字母按顺序出现就找得到，从头匹配的排前面", async () => {
   const opts = () => [...document.querySelectorAll(".popup [role=option]")].map((x) => x.textContent!.split(/[^/\w-]/)[0]);
   await userEvent.fill(box, "/c");
