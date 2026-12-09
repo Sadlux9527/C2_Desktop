@@ -661,6 +661,7 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
   const drag = useRef<[number, number] | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const d = usePanelData();
+  const previewOutputs = useMemo(() => [...d.cloudRecs, ...d.outputs], [d.cloudRecs, d.outputs]);
   const popped = usePopouts();
   const [canPop, setCanPop] = useState(false);
   useEffect(() => { void popoutSupported().then(setCanPop); }, []);
@@ -715,7 +716,7 @@ function RightPanelInner({ open, anim, closing }: { open: boolean; anim: boolean
         ) : s.tab !== "preview" ? <TabBody tab={s.tab} d={d} /> : null}
         {((pvSeen && pvOpen) || s.tab === "preview") && popped.preview == null && (
           <Suspense fallback={s.tab === "preview" ? <div className="p-empty">加载预览…</div> : null}>
-            <PreviewTab root={d.root} outputs={d.cloud ? d.cloudRecs : d.outputs} shown={open && s.tab === "preview"} />
+            <PreviewTab root={d.root} outputs={previewOutputs} shown={open && s.tab === "preview"} />
           </Suspense>
         )}
       </div>

@@ -149,15 +149,23 @@ test("弹出的预览只显示标签，不显示转发区或发 port_list", asyn
   expect(pollCount).toBe(count);
 });
 
-test("点云端命令输出里的地址会先转发", async () => {
-  await list(conv("chip-cloud"));
+test("命令输出保留本机地址，点云端地址时先转发", async () => {
+  const folder = "/port-chip-work";
+  await list(conv("chip-cloud", "云端对话", { folder }));
   state().open("chip-cloud");
   await history("chip-cloud", seal([
     user("跑开发服务器"),
     step("dev"),
     stepDone("dev", "Ready at http://localhost:3000/app"),
   ]));
+  await push("c2ly-activity", { tool: "exec", command: "pnpm dev", ok: true, root: folder, stdout: "Ready at http://localhost:5173/local" });
   await show(<RightPanel />);
+  const local = area.getByRole("button", { name: "localhost:5173/local" });
+  await expect.element(local).toBeVisible();
+  await local.click();
+  await expect.element(address).toHaveValue("http://localhost:5173/local");
+  expect(opens).toEqual([]);
+
   const chip = area.getByRole("button", { name: "localhost:3000/app" });
   await expect.element(chip).toBeVisible();
   await chip.click();
