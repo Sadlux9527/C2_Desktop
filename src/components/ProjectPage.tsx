@@ -34,7 +34,8 @@ export function ProjectPage() {
   useEffect(() => {
     if (!page) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || P.useProject.getState().draft) return; // 草稿弹窗开着时先关它
+      // 草稿弹窗开着时先关它；上层对话框已经处理过这次 Esc（preventDefault）也不关
+      if (e.key !== "Escape" || e.defaultPrevented || P.useProject.getState().draft || document.querySelector(".dlg-host:not([data-leaving])")) return;
       e.preventDefault(); P.useProject.getState().closePage();
     };
     window.addEventListener("keydown", onKey);

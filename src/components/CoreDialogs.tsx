@@ -17,6 +17,8 @@ function Modal({ title, onClose, wide, children }: { title: string; onClose?: ()
   return (
     <dialog ref={ref} className={"dlg core-dlg" + (wide ? " wide" : "")} aria-labelledby={id}
       onCancel={(e) => { e.preventDefault(); onClose?.(); }}
+      // 在 keydown 里就认领 Esc：下层的设置页、项目页看到 defaultPrevented 就不跟着关（它们先 preventDefault 的话 cancel 也不会来）
+      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose?.(); } }}
       onClick={(e) => { if (e.target === e.currentTarget && (e.nativeEvent as PointerEvent).detail) {
         const r = e.currentTarget.getBoundingClientRect();
         if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) onClose?.();
