@@ -275,8 +275,8 @@ for (const [said, chinese] of [
 // 其他助手（官方 c2-cloud-client f858fc3 docs/chat.md 第 8 节）：名字照原样，不从前一句里吞字
 test('其他助手的报错：名字照原样翻，前面别的句子不算进名字', () => {
   assert.equal(translateServerText('ChatGPT (Codex) is not offered on this server'), '这台服务器没有开放 ChatGPT (Codex)。');
-  assert.equal(translateServerText('Gemini is not signed in: open the app to sign in'), 'Gemini 还没有登录。目前要在官方 C2 Cloud App 的设置 → 账号 →「其他助手」里登录。');
-  assert.equal(translateServerText('chat_send: ChatGPT (Codex) is not signed in: x'), 'ChatGPT (Codex) 还没有登录。目前要在官方 C2 Cloud App 的设置 → 账号 →「其他助手」里登录。');
+  assert.equal(translateServerText('Gemini is not signed in: open the app to sign in'), 'Gemini 还没有登录：到设置 → 云端与登录里登录。');
+  assert.equal(translateServerText('chat_send: ChatGPT (Codex) is not signed in: x'), 'ChatGPT (Codex) 还没有登录：到设置 → 云端与登录里登录。');
   assert.equal(translateServerText('this is only available in a conversation with Claude'), '这个操作只有 Claude 的对话能用。');
   const other = 'Failed. Foo is not signed in';
   assert.equal(translateServerText(other), other);

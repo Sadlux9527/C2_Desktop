@@ -1,4 +1,4 @@
-// 服务器的英文原话 → 中文。规则取自 c2lycloud/c2-cloud-client 162274b apps/desktop/ui/i18n.js（使用规则的原因对到 845892a） 的 serverText（Apache-2.0，Copyright 2026 The C2 Cloud authors），
+// 服务器的英文原话 → 中文。规则取自 c2lycloud/c2-cloud-client 162274b apps/desktop/ui/i18n.js（使用规则的原因对到 845892a，对照到 f858fc3 没有变化） 的 serverText（Apache-2.0，Copyright 2026 The C2 Cloud authors），
 // 只留中文；核心升版时对照那张表更新。纯函数，不引别的模块，单元测试直接加载。
 
 type Rule = [RegExp, (m: RegExpMatchArray) => string];
@@ -55,7 +55,7 @@ const RULES: Rule[] = [
   [/^no Claude Code sign-in for this device/, () => "还没登录你的 Claude 账号：设置 → 账号 → 登录我的 Claude 账号，登录后点“重试”。"],
   // 其他助手（ChatGPT / Codex、Gemini）：官方 docs/chat.md 第 8 节。名字照原样，例如 ChatGPT (Codex)
   [/(?:^|: )([A-Z][\w ()-]*?) is not offered on this server/, (m) => `这台服务器没有开放 ${m[1]}。`],
-  [/(?:^|: )([A-Z][\w ()-]*?) is not signed in/, (m) => `${m[1]} 还没有登录。目前要在官方 C2 Cloud App 的设置 → 账号 →「其他助手」里登录。`],
+  [/(?:^|: )([A-Z][\w ()-]*?) is not signed in/, (m) => `${m[1]} 还没有登录：到设置 → 云端与登录里登录。`],
   [/this is only available in a conversation with Claude/, () => "这个操作只有 Claude 的对话能用。"],
   [/Not logged in/, () => "还没登录你的 Claude 账号：设置 → 账号 → 登录我的 Claude 账号，登录后点“重试”。"],
   // 官方的表里这句排在后面，会先被下一条接走

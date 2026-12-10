@@ -4,6 +4,7 @@ import { adoptFormer } from "../cloud/convs";
 import { setOnline } from "../cloud/files";
 import { PROXY_BAD, onProxyStatus, watchNetworkBack } from "../cloud/net";
 import { expiryReminder, fetchResets } from "../cloud/resets";
+import { fetchAgents } from "../cloud/agents";
 import { ask } from "../components/ui";
 import { lostRewinds, resendUnacked, type Waiting } from "../cloud/send";
 import type { SetC2, GetC2 } from "./types";
@@ -82,7 +83,8 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
       control({ t: "chat_list" }).catch(() => {});
       get().fetchCCSettings();
-      if (cloudOn(get())) { resetsAsked = true; fetchResets(); }
+      // 其他助手的状态也在这时问：不等 account 回复，Urd 一天只在第一次上线时发 account_get
+      if (cloudOn(get())) { resetsAsked = true; fetchResets(); fetchAgents(); }
       loadPrefsFromC2();
       const refreshing = refreshHistory();
       if (prev !== "online") resendUnacked(isCoreMode ? readParentPrefs()?.active : get().prefs.active, refreshing);
@@ -92,7 +94,7 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
   on("c2ly-usage", (p: any) => {
     const me = account();
     set({ usage: p }); saveUsageCache(get().prefs.active, p);
-    if (p?.cloud && !resetsAsked && get().status === "online") { resetsAsked = true; fetchResets(); }
+    if (p?.cloud && !resetsAsked && get().status === "online") { resetsAsked = true; fetchResets(); fetchAgents(); }
     const soon = expiryReminder(p);
     if (soon) {
       if (!document.hasFocus()) invoke("notify", { title: "Urd", body: soon, sound: false }).catch(() => {});

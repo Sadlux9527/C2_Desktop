@@ -261,6 +261,13 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 .dlg-input:focus-visible, .qother:focus-visible, .fb textarea:focus-visible, .p-find:focus-visible, .p-preview-url:focus-visible,
 .zoom-field:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.agent-login-body { display: flex; flex-direction: column; gap: 10px; }
+.agent-login-body p { margin: 0; }
+.agent-login-row, .agent-login .dlg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-login-row { align-items: center; }
+.agent-login-row code { font: 600 calc(var(--fs-title) * 1.25)/1.4 var(--font-code); color: var(--ink); padding: 4px 8px; border-radius: var(--r-s); background: var(--surface); }
+.agent-login-link { color: var(--accent-ink); text-decoration: underline; }
+.agent-login .dlg-input { min-width: 0; }
 
 /* ---------- 侧栏样式见 styles/sidebar.css ---------- */
 
@@ -960,6 +967,14 @@ select.dlg-input.att-input { padding-right: 6px; }
 .placechip.fixed { cursor: help; }
 /* 其他助手的对话（cloud/agents.ts）：在模型选择的位置只显示用的是哪个助手 */
 .agentchip.fixed { cursor: help; }
+.agentchip.other { color: var(--accent-ink); }
+.home-place:has(.agentchip), .bar-left:has(.agentchip) { flex-wrap: wrap; }
+.bar-left:has(.agentchip) { flex: 0 1 auto; }
+.bar.inline-bar:has(.agentchip:not(.fixed), .agent-choice-chip) { height: auto; min-height: var(--h-m); flex-wrap: wrap; }
+.bar-right:has(.agent-choice-chip) { flex-wrap: wrap; justify-content: flex-end; }
+.agent-choice-chip { min-width: 0; }
+.agent-pop { width: min(300px, calc(100vw - 16px)); }
+.agent-pop :is(.pop-text, .pop-desc) { white-space: normal; overflow-wrap: anywhere; }
 .placechip[data-place="cloud"] { color: var(--accent-ink); }
 .place-tag { margin-left: 6px; padding: 0 5px; border-radius: var(--r-xs); background: var(--surface); color: var(--ink-3); font-size: var(--fs-xs); line-height: 16px; font-weight: 500; }
 /* 发到云端的文件：输入框上方一排小条，名字过长省略（title 里是全名），传的时候带进度条 */

@@ -377,5 +377,9 @@ export const frameTransport: C2Transport = createFrameTransport();
 export const transport: C2Transport = isPopout ? popoutTransport : isFrame ? frameTransport : isCoreMode ? createCoreTransport() : relayTransport;
 /** 能不能让 C2 做本机动作（open_url 等）：内嵌或弹出窗口里都行。 */
 export const hostNative = isEmbedded || isPopout;
+export function openLink(url: string) {
+  if (hostNative) transport.invoke("open_url", { url }).catch(() => {});
+  else window.open(url, "_blank", "noopener");
+}
 /** 发给 C2 后端的 control 消息（chat_send / chat_list / chat_history …）。 */
 export const control = (msg: Record<string, unknown>) => transport.invoke("control", { msg });

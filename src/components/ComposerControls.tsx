@@ -7,6 +7,7 @@ import { SwapText } from "./Motion";
 import { contextScale, fixedTokens, timeRows, tok, tokenRows, type StatRow } from "../ctx-stats";
 import { createEffortSlider, effortTint } from "../effort";
 import { baseName, folderLabels, keys } from "../paths";
+import { agentName, agentPick, agentsOn, fetchAgents, pickNewAgent, setAgentPick, signIn, useAgents } from "../cloud/agents";
 
 export const MODELS: { id: string; name: string; short: string; desc: string }[] = [
   { id: "", name: "默认模型", short: "默认模型", desc: "跟随服务器当前默认配置" },
@@ -226,8 +227,94 @@ export function PlaceChip() {
           <div className="pop-label">在哪里运行</div>
           {PLACES.map((p) => (
             <PopItem key={p.v} tick={p === cur} desc={p.desc} icon={<p.Icon />}
-              onClick={() => { setOpen(false); useC2.setState({ newPlace: p.v }); }}>
+              onClick={() => {
+                setOpen(false);
+                if (p.v === "computer") pickNewAgent("claude");
+                useC2.setState({ newPlace: p.v });
+              }}>
               {p.name}<span className="place-tag">{p.tag}</span>
+            </PopItem>
+          ))}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/** 新对话的助手选择和登录入口。 */
+export function AgentChip() {
+  const state = useAgents((s) => s.state);
+  const selected = useAgents((s) => s.newAgent);
+  const btn = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  if (!agentsOn(state) && selected === "claude") return null;
+
+  const name = agentName(selected);
+  return (
+    <>
+      <button ref={btn} type="button"
+        className={"chip agentchip" + (open ? " open" : "") + (selected !== "claude" ? " other" : "")}
+        aria-haspopup="menu" aria-expanded={open} title={`新对话用 ${name}。点一下换助手。`}
+        onClick={() => { if (!open) fetchAgents(); setOpen(!open); }}>
+        <span className="chip-trunc">{name}</span>
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above-left" className="perm-pop agent-pop" label="用哪个助手">
+        <div role="menu" className="pop-body" onKeyDown={menuKeys}>
+          <div className="pop-label">用哪个助手</div>
+          <PopItem tick={selected === "claude"} desc="Claude Code，本机和云端都能用，功能最全。"
+            onClick={() => { setOpen(false); pickNewAgent("claude"); }}>
+            Claude<span className="place-tag">默认</span>
+          </PopItem>
+          {state?.agents.map((a) => {
+            const name = agentName(a.id);
+            return (
+              <PopItem key={a.id} tick={selected === a.id} desc={a.signed_in
+                ? `用你自己的 ${name} 账号，在你的云端容器里工作，和 Claude 用同一个工作文件夹。`
+                : `点一下用你自己的 ${name} 账号登录。登录在浏览器里完成，账号密码不经过我们。`}
+                onClick={() => {
+                  setOpen(false);
+                  if (a.signed_in) {
+                    pickNewAgent(a.id);
+                    useC2.setState({ newPlace: "cloud" });
+                  } else signIn(a.id);
+                }}>
+                {name}<span className="place-tag">{a.signed_in ? "只在云端" : "未登录"}</span>
+              </PopItem>
+            );
+          })}
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+export function AgentChoicePicker({ id, kind }: { id: string; kind: "model" | "effort" }) {
+  const choice = useAgents((s) => s.state?.agents.find((a) => a.id === id)?.[kind === "model" ? "models" : "efforts"]);
+  const value = useAgents(() => agentPick(kind, id)) ?? "";
+  const btn = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  if (!choice?.options.length) return null;
+
+  const title = kind === "model" ? "这个助手用的模型" : "这个助手的思考强度";
+  const heading = kind === "model" ? "模型" : "思考强度";
+  const current = choice.options.find((o) => o.value === choice.current)?.name;
+  const defaultLabel = (kind === "model" ? "默认模型" : "默认强度") + (current ? `（${current}）` : "");
+  const options = [{ value: "", name: defaultLabel, description: undefined }, ...choice.options];
+  const selected = options.find((o) => o.value === value);
+
+  return (
+    <>
+      <button ref={btn} type="button" className={"chip agent-choice-chip" + (open ? " open" : "")}
+        aria-haspopup="menu" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
+        <span className="chip-trunc">{selected?.name || value}</span>
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={btn} side="above" className="model-pop agent-pop" label={title}>
+        <div role="menu" className="pop-body" onKeyDown={menuKeys}>
+          <div className="pop-label">{heading}</div>
+          {options.map((o) => (
+            <PopItem key={o.value} tick={o.value === value} desc={o.description}
+              onClick={() => { setAgentPick(kind, id, o.value); setOpen(false); }}>
+              {o.name || o.value}
             </PopItem>
           ))}
         </div>

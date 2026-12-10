@@ -19,6 +19,7 @@ import { CoreDialogs } from "./components/CoreDialogs";
 import { ownsCore } from "./core/conn";
 import { watchMainExit } from "./exit-guard";
 import { DialogHost, hasOpenPopovers, subscribePopovers } from "./components/ui";
+import { AgentLoginDialog } from "./components/AgentLogin";
 import type { FindRequest } from "./chat-find";
 
 // 重型面板、设置页、分屏、搜索与弹窗按需拆包：首屏不解析未打开的功能代码
@@ -330,6 +331,7 @@ export default function App() {
       {s.crossOpen && <Suspense fallback={null}><CrossSessionModal /></Suspense>}
       {projPageOpen && <Suspense fallback={null}><ProjectPage /></Suspense>}
       {projDraftOpen && <Suspense fallback={null}><DecisionDialog /></Suspense>}
+      <AgentLoginDialog />
       <DialogHost />
       {ownsCore && <CoreDialogs />}
     </div>

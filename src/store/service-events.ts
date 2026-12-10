@@ -6,6 +6,7 @@ import { isTermEvent, onTermEvent, resetCloudTerms } from "../cloud/term";
 import { resetCloudSet } from "../cloud/settings";
 import { isBilling, onBilling, resetBilling } from "../cloud/billing";
 import { resetHandoff } from "../cloud/handoff";
+import { resetAgents } from "../cloud/agents";
 import { isShare, onShare, resetShare } from "../cloud/share";
 import { isBackup, onBackup, resetBackup } from "../cloud/backup";
 import { isLocalBackup, onLocalBackup, resetLocalBackup } from "../core/local-backup";
@@ -54,4 +55,5 @@ export function resetAccountServices() {
   resetLocalBackup();
   resetNet();
   resetResets();
+  resetAgents();
 }

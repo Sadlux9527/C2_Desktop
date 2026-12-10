@@ -344,6 +344,15 @@ async fn loopback() {
             .await
             .unwrap();
         assert_eq!(chat_rx.recv().await.unwrap()["t"], "sessions");
+        // 其他助手的状态（agents_get 的回复和登录结束时的推送）要转到窗口：0.1.53 的核心把它丢了
+        tx.send_json(
+            PLANE_CONTROL,
+            &ServerMsg::Agents { state: json!({"on": true, "agents": [{"id": "codex", "signed_in": false}]}) },
+        )
+        .await
+        .unwrap();
+        let agents = chat_rx.recv().await.unwrap();
+        assert_eq!((agents["t"].as_str(), agents["state"]["agents"][0]["id"].as_str()), (Some("agents"), Some("codex")));
         if first {
             tx.send_json(PLANE_DEVICE,&RpcRequest{id:1,method:"tools/call".into(),params:json!({"name":"fs_write","arguments":{"path":"first.txt","text":"test"}})}).await.unwrap();
             let question = questions.recv().await.unwrap();

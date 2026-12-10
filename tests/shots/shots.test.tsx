@@ -17,6 +17,7 @@ import { useUiPrefs } from "../../src/ui-prefs";
 import { applyTheme, loadTheme, updateTheme } from "../../src/theme";
 import { projectSnapId } from "../../src/rewind";
 import { useDrafts } from "../../src/drafts";
+import { fetchAgents, pickNewAgent, resetAgents, signIn } from "../../src/cloud/agents";
 
 const now = Math.floor(Date.now() / 1000);
 const F = "/Users/me/work/shop", G = "/Users/me/work/site";
@@ -104,6 +105,28 @@ const otherAgent = async () => {
   await history("gx", talk);
   st().openSplit("a"); await history("a", talk);
 };
+/** 其他助手第二阶段：新对话选 ChatGPT（模型和强度换成它的）、设置页的登录、ChatGPT 一次性码、Gemini 粘贴授权码 */
+const agentsNow = (codexIn: boolean, login?: object) => chat({ t: "agents", state: { on: true, agents: [
+  { id: "codex", signed_in: codexIn, ...(login ? { login } : {}),
+    models: { current: "gpt-6.2", options: [{ value: "gpt-6.2", name: "GPT-6.2" }, { value: "gpt-6.2-sol", name: "GPT-6.2 Sol（很长的模型名字看看会不会挤）", description: "适合跨文件的大改动" }] },
+    efforts: { current: "medium", options: [{ value: "medium", name: "中等" }, { value: "high", name: "深入" }] } },
+  { id: "gemini", signed_in: false },
+] } });
+const agentsCloud = async () => { resetAgents(); await push("c2ly-usage", { me: "me-a", cloud: true }); fetchAgents(); };
+const agentNew = async () => { await agentsCloud(); await agentsNow(true); pickNewAgent("codex"); useC2.setState({ newPlace: "cloud" }); };
+const agentLogin = (id: string, login: object) => async () => {
+  await agentsCloud(); settings("cloud")(); await agentsNow(false);
+  signIn(id); await agentsNow(false, id === "codex" ? login : undefined);
+  if (id === "gemini") await chat({ t: "agents", state: { on: true, agents: [{ id: "codex", signed_in: false }, { id: "gemini", signed_in: false, login }] } });
+};
+Object.assign(shots, {
+  "agent-new": agentNew,
+  "agent-new-narrow": async () => { await page.viewport(720, 820); await agentNew(); },
+  "agent-new-menu": async () => { await agentNew(); await page.getByTitle("新对话用 ChatGPT。点一下换助手。").click(); },
+  "agent-settings": async () => { await agentsCloud(); settings("cloud")(); await agentsNow(true); },
+  "agent-login-codex": agentLogin("codex", { url: "https://auth.openai.com/codex/device", code: "K7QX-29MD", expires_at: now + 900 }),
+  "agent-login-gemini": agentLogin("gemini", { url: "https://accounts.google.com/o/oauth2/auth?client_id=antigravity&scope=cloud-platform&redirect_uri=https%3A%2F%2Fcodeassist.google.com%2Fauthcode", paste: true, code: "", expires_at: now + 300 }),
+});
 Object.assign(shots, {
   "agent-chat": otherAgent,
   "agent-chat-narrow": async () => { await page.viewport(820, 820); await otherAgent(); },
