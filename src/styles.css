@@ -1223,7 +1223,7 @@ select.dlg-input.att-input { padding-right: 6px; }
 .ptabs { display: flex; flex: 1; min-width: 0; align-items: center; gap: 2px; }
 .ptabs .term-tabs { flex: 0 1 auto; }
 .ptabs .term-chip-main { gap: 0; padding-left: 10px; font-size: var(--fs-m); }
-.ptabs .term-add:has(.p-tab-n) { width: auto; padding: 0 6px; }
+.ptabs .ghost.icon.term-add:has(.p-tab-n) { width: auto; padding: 0 6px; }
 .p-empty-acts { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
 .p-start { display: grid; gap: 8px; margin: auto 0; padding: 12px 4px 20%; }
 .p-start button { display: grid; grid-template-columns: 20px 1fr; align-items: center; column-gap: 10px; padding: 10px 14px; border-radius: var(--r-pop); border: var(--hairline) solid var(--border-2); text-align: left; color: var(--ink-3); transition: background-color var(--dur-feedback); }

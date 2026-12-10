@@ -6,10 +6,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hostNative, isCoreMode, transport } from "../bridge";
 import { extractLocalUrls, isSafeLocalUrl } from "../devflow";
 import type { ActivityRecord } from "../activity";
-import { cloudPreviewFolder, forgetPort, forwardPreview, portAddress, portErrorText, portFromUrl, type ForwardedPort } from "../cloud/ports";
+import { cloudPreviewFolder, findCloudPorts, forgetPort, forwardPreview, portAddress, portErrorText, portFromUrl, type ForwardedPort } from "../cloud/ports";
 import { useConn } from "../core/conn";
 import { baseName } from "../paths";
-import { useC2 } from "../store";
+import { convCloud, useC2 } from "../store";
 import {
   activeTab, classifyUrl, closePreview, navigatePreview, openPreview, previewSnapshot, reloadPreview, selectPreview, tabLabel, usePreview,
   type PvTab,
@@ -97,6 +97,14 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
   const [ports, setPorts] = useState<ForwardedPort[]>([]);
   const [portRevision, setPortRevision] = useState(0);
   const [forwarding, setForwarding] = useState(false);
+  const inCloud = useC2(convCloud) && canForward;
+  const running = useC2((s) => !!s.sessions.find((c) => c.id === s.current)?.running);
+  // 云端在跑的网页服务。found 是 null：还没查出结果
+  const [web, setWeb] = useState<{ account: string; found: number[] } | null>(null);
+  const webPorts = inCloud && web?.account === account ? web.found : null;
+  const webRef = useRef(webPorts);
+  webRef.current = webPorts;
+  const [webScan, setWebScan] = useState(0);
   const unavailable = official ? "官方 C2 Cloud 正在连接，Urd 尚未连接服务器。" : "尚未连接服务器，连接后可转发云端端口。";
 
   const allServers = useDevServers();
@@ -140,6 +148,20 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
     const timer = setInterval(refresh, 2000);
     return () => { visible = false; clearInterval(timer); };
   }, [canForward, shown, portRevision, account, online]);
+
+  // 打开预览、对话里每跑完一步、一轮结束时查一次；后台启动的服务要过几秒才开始监听，所以隔 5 秒再查一次。不定时轮询
+  useEffect(() => {
+    if (!shown || !inCloud || !online) return;
+    const scan = async () => {
+      const found = await findCloudPorts(webRef.current ?? []);
+      if (found && useC2.getState().prefs.active === account) setWeb({ account, found });
+    };
+    const timers = [200, 5000].map((ms) => setTimeout(() => void scan(), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [shown, inCloud, online, account, outputs, running, webScan]);
+  useEffect(() => {
+    if (portForm && webPorts?.length) setPortInput((v) => v || String(webPorts[0]));
+  }, [portForm, web]);
 
   const openPort = async (port: number, target?: string) => {
     setNotice(null);
@@ -238,6 +260,15 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
     return out.slice(0, 4);
   }, [outputs, tabs]);
 
+  // 查到在跑的端口和命令输出里的地址是同一个：只出一个按钮，地址用输出里的（带路径）
+  const live = (webPorts ?? []).filter((p) => !tabs.some((t) => t.cloudPort === p))
+    .map((port) => ({ port, url: detected.find((d) => d.port === port)?.url ?? `http://localhost:${port}` }));
+  const mentioned = detected.filter((d) => d.port == null || !webPorts?.includes(d.port));
+  const chips = (list: { url: string; port?: number }[]) => list.map(({ url, port }) => (
+    <button key={port ?? url} type="button" className="p-btn" disabled={port != null && (!online || forwarding)}
+      onClick={() => port == null ? openPreview(folder, url) : void openPort(port, url)}>{url.replace(/^https?:\/\//, "")}</button>
+  ));
+
   const go = (raw: string) => {
     const c = classifyUrl(raw);
     if ("bad" in c) { setNotice({ k: "err", text: "这不是能打开的网址。预览只开 http / https 的本机或局域网地址。" }); return; }
@@ -334,7 +365,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
           }}
         />
         {canForward && <button type="button" className="p-btn" disabled={!online} title={online ? undefined : unavailable}
-          aria-expanded={portForm && online} onClick={() => setPortForm((open) => !open)}>云端端口</button>}
+          aria-expanded={portForm && online} onClick={() => { setPortForm((open) => !open); setWebScan((n) => n + 1); }}>云端端口</button>}
         <button type="button" className={"p-btn" + (picking ? " primary" : "")} disabled={!cur || adding || popout || pickBusy}
           onClick={() => setPicking((v) => !v)} title="点选页面元素加到输入框（带源码行号与截图，Esc 退出）" aria-pressed={picking}>
           {picking ? "点选中…" : "点选"}
@@ -344,6 +375,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
       </div>
 
       {canForward && !online && <div className="p-muted">{unavailable}</div>}
+      {live.length > 0 && <div className="p-preview-chips"><span className="p-muted">云端在跑的网页：</span>{chips(live)}</div>}
       {canForward && portForm && online && (
         <form className="pv-port-form" onSubmit={(e) => { e.preventDefault(); void openPort(Number(portInput.trim())); }}>
           <input className="p-preview-url" aria-label="云端端口号" placeholder="例如 3000" inputMode="numeric"
@@ -454,15 +486,7 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
         </div>
       )}
 
-      {detected.length > 0 && (
-        <div className="p-preview-chips">
-          <span className="p-muted">命令输出里的地址：</span>
-          {detected.map(({ url, port }) => (
-            <button key={port ?? url} type="button" className="p-btn" disabled={port != null && (!online || forwarding)}
-              onClick={() => port == null ? openPreview(folder, url) : void openPort(port, url)}>{url.replace(/^https?:\/\//, "")}</button>
-          ))}
-        </div>
-      )}
+      {mentioned.length > 0 && <div className="p-preview-chips"><span className="p-muted">命令输出里的地址：</span>{chips(mentioned)}</div>}
 
       <div className="pv-frames">
         {tabs.map((t) => <Frame key={t.id} t={t} on={!adding && t.id === cur?.id} />)}
@@ -528,9 +552,11 @@ export function PreviewTab({ root, outputs, shown = true, popout = false }: {
         {(!tabs.length || adding) && (
           <div className="p-empty pv-empty">
             {adding ? "在上面输入地址，回车打开。"
+              : live.length ? "云端有网页在跑，点上面的地址打开。"
+              : webPorts ? "云端还没有网页服务在跑。让 Claude 启动一个，地址会自动出现在这里。"
               : idle.length && !popout ? "还没有预览。点上面的「启动」跑开发服务器，认出地址后会自动在这里打开；也可以直接输入地址。"
               : "还没有预览。在上面输入本机或局域网地址，回车打开。"}
-            {!launch.configs.length && !launch.error && folder && !popout && (
+            {!launch.configs.length && !launch.error && folder && !popout && !webPorts && (
               <div className="p-muted pv-empty-sub">这个项目没有找到启动配置（.claude/launch.json，或 package.json 里的 dev / start 脚本）。</div>
             )}
           </div>

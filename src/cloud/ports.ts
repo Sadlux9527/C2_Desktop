@@ -1,7 +1,9 @@
 import { transport } from "../bridge";
 import { navigatePreview, openPreview, selectPreview, tabsOf } from "../preview";
 import { folderOf, useC2 } from "../store";
+import { parsePortScan, portScan } from "./port-scan";
 import { translateServerText } from "./server-text";
+import { cloudProbe } from "./shell";
 
 export interface ForwardedPort { local: number; remote: number; connections: number; error: string }
 
@@ -41,6 +43,12 @@ export function forwardedUrl(local: number, target?: string) {
   url.hostname = "127.0.0.1";
   url.port = String(local);
   return url.href;
+}
+
+/** 容器里在跑的网页服务的端口；没查成是 null */
+export async function findCloudPorts(known: number[]): Promise<number[] | null> {
+  const a = await cloudProbe(portScan(known));
+  return a.error ? null : parsePortScan(a.out || "");
 }
 
 export async function forwardPreview(port: number, target?: string) {

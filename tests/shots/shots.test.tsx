@@ -78,6 +78,25 @@ const shots: Record<string, () => unknown> = {
   ...Object.fromEntries(["general", "appearance", "claude", "instructions", "mcp", "snippets", "schedules", "cloud", "plugins", "subscription", "account"].map((t) => [`set-${t}`, settings(t)])),
 };
 
+/** 云端对话的预览页：认出两个在跑的端口 */
+const cloudPorts = async () => {
+  const asked = () => fake.sent.filter((m) => m.t === "shell_run"), before = asked().length;
+  await chat({ t: "sessions", sessions: [...sessions, conv("cl", "云端网页", 30, "", { on_computer: false })] });
+  st().open("cl");
+  await history("cl", talk);
+  st().setPanel(true);
+  useC2.setState({ panelTabs: ["preview"], unseen: { changes: 120, output: 0 } });
+  st().setPanelTab("preview");
+  await expect.poll(() => asked().length).toBeGreaterThan(before);
+  const { id } = asked().at(-1)!;
+  await chat({ t: "event", session: "", kind: "shell_done", text: JSON.stringify({ id, code: 0, out: "3000 200 0\n8123 200 0\n" }) });
+  await page.getByRole("button", { name: "云端端口", exact: true }).click();
+};
+Object.assign(shots, {
+  "preview-cloud": cloudPorts,
+  "preview-cloud-narrow": async () => { await page.viewport(820, 820); await cloudPorts(); st().setPanelWidth(300); },
+});
+
 /** 定时任务：一条跑完能点开对话，一条出错 */
 const runs = async () => {
   const at = Date.now() - 3600_000;

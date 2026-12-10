@@ -20,15 +20,32 @@ export function resetCloudShell() {
   for (const end of waits.values()) end({ error: "已切换账号" });
 }
 
-export function cloudShell(command: string): Promise<ShellAnswer> {
+function run(command: string, wait: number): Promise<ShellAnswer> {
   const id = newId("s");
   return new Promise((resolve) => {
     const end = (a: ShellAnswer) => { clearTimeout(timer); waits.delete(id); resolve(a); };
-    const timer = setTimeout(() => end({ error: "服务器没有回应。" }), SHELL_WAIT);
+    const timer = setTimeout(() => end({ error: "服务器没有回应。" }), wait);
     waits.set(id, end);
     transport.invoke("control", { msg: { t: "shell_run", id, command } })
       .catch((e) => end({ error: e instanceof Error ? e.message : String(e) }));
   });
+}
+
+// 服务器一次只跑一条。自动查东西的小命令（cloudProbe）给用户的让路：用户的在跑就不查；查的在跑，用户的等它回来再发
+let probing: Promise<unknown> = Promise.resolve();
+let mine = 0;
+export async function cloudShell(command: string): Promise<ShellAnswer> {
+  mine++;
+  try {
+    await probing;
+    return await run(command, SHELL_WAIT);
+  } finally { mine--; }
+}
+export function cloudProbe(command: string): Promise<ShellAnswer> {
+  if (mine) return Promise.resolve({ error: "正在跑别的命令" });
+  const answer = run(command, 10_000);
+  probing = answer;
+  return answer;
 }
 
 /** 单引号包起来给 sh 用 */
