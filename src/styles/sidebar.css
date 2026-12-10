@@ -56,6 +56,8 @@
 .conv.cur { background: var(--hover); color: var(--ink); font-weight: 500; }
 .conv.is-arc .t { opacity: 0.72; }
 .conv .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 其他助手的对话（cloud/agents.ts）：标题后面跟助手名，悬停时也留着 */
+.conv-agent { flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); line-height: 16px; padding: 0 5px; border-radius: var(--r-xs); color: var(--ink-2); background: var(--surface-2); }
 .conv-tail { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
 .conv-time { font-size: var(--fs-xs); line-height: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .conv-ws { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); line-height: 16px; color: var(--ink-3); }

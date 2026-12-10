@@ -19,6 +19,7 @@ import { splitMessage } from "../attach/format";
 import { SentAttachments } from "./Attach";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
 import { displayTitle } from "../title";
+import { agentName, isOtherAgent } from "../cloud/agents";
 import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToSplit } from "../quote";
 import { keepRow, pinRow } from "../chat-scroll";
@@ -150,6 +151,7 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
           onClick={() => setPickOpen(!pickOpen)}
         >
           <span className="split-title">{displayTitle(session?.title)}</span>
+          {isOtherAgent(session) && <span className="meta agent-tag">{agentName(session!.agent!)}</span>}
           {running && <span className="run" aria-label="运行中" />}
           <ChevronDownIcon size={12} className="caret-svg" />
         </button>
@@ -160,7 +162,7 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
               <PopItem
                 key={c.id}
                 tick={c.id === s.id}
-                desc={c.folder ? baseName(c.folder) : undefined}
+                desc={[isOtherAgent(c) && agentName(c.agent!), c.folder && baseName(c.folder)].filter(Boolean).join(" · ") || undefined}
                 onClick={() => { setPickOpen(false); openSplit(c.id); }}
               >
                 {displayTitle(c.title)}

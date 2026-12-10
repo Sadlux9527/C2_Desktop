@@ -9,6 +9,7 @@ import { cloudOn, useC2 } from "../store";
 import { backup } from "./local-backup";
 import { serverText } from "../cloud/settings";
 import { dayKey, scheduleDue, type Schedule, type ScheduleRun } from "./schedule";
+import { isOtherAgent } from "../cloud/agents";
 
 const st = () => useC2.getState();
 /** 当前对话的输入框里有没写完的东西（分桶见 Composer.tsx 的 draftScope） */
@@ -19,11 +20,12 @@ const typing = () => {
 
 // ---- 移到这台电脑 ----
 const failed = new Set<string>();
-async function moveTick() {
+export async function moveTick() {
   const s = st(), p = readParentPrefs() || {}, minutes = Number(s.usage?.move_min) || 0;
   if (!minutes || p.autoMove === false || !isOnline() || s.convMove || !cloudOn(s) || !s.prefs.me) return;
   const before = Date.now() / 1000 - minutes * 60, pinned: string[] = p.pinned || [];
-  const next = s.sessions.filter((c) => !c.local && !c.project_id && !c.running && c.updated_at < before && !pinned.includes(c.id) && !failed.has(c.id)
+  // 其他助手的对话只能在云端（cloud/agents.ts），服务器不让搬
+  const next = s.sessions.filter((c) => !c.local && !c.project_id && !c.running && !isOtherAgent(c) && c.updated_at < before && !pinned.includes(c.id) && !failed.has(c.id)
     && !((c.id === s.current || c.id === s.splitSession) && (typing() || s.handoff))).sort((a, b) => a.updated_at - b.updated_at)[0];
   if (!next) return;
   // 确认已送到服务器时，下一份列表还在途中。磁盘上已经有完整包就留给对账。

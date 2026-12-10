@@ -29,6 +29,7 @@ import { answerPick, quoteToComposer, type Picked } from "../quote";
 import { captureReading, keepRow, readingPositions, restoreReading, type ReadingRow } from "../chat-scroll";
 import { centerFindHit, type FindHostProps, type FindStep } from "../chat-find";
 import { ChatFind } from "./ChatFind";
+import { isOtherAgent } from "../cloud/agents";
 
 const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
 // 旧 WKWebView 没有 scrollend；停顿后不再把后续滚动算作同一手势。
@@ -101,11 +102,14 @@ const UserMsg = memo(function UserMsg({
   landed,
   session,
   busy,
+  rewindable,
 }: {
   item: Extract<Item, { k: "user" }>;
   landed: boolean;
   session: string | null;
   busy: boolean;
+  /** 能从这里重来：其他助手的对话没有 chat_rewind */
+  rewindable: boolean;
 }) {
   // 附件块显示成卡片，气泡里只放打的字；编辑时也只改打的字，附件原样带上
   const parts = useMemo(() => splitMessage(item.text), [item.text]);
@@ -118,7 +122,7 @@ const UserMsg = memo(function UserMsg({
   const [saving, setSaving] = useState(false);
   const edRef = useRef<HTMLTextAreaElement>(null);
   const on = useC2((s) => !!s.rewind && s.rewind.session === session && s.rewind.at === item.mark && s.rewind.text === item.text);
-  const canRewind = !!session && item.mark !== undefined;
+  const canRewind = rewindable && !!session && item.mark !== undefined;
   const bubble = useRef<HTMLDivElement>(null);
   // 自己刚发的：对得上输入框记下的那份就从输入框飞过来，对不上照旧放大入场
   useLayoutEffect(() => { if (item.fresh && bubble.current) fly(bubble.current, shown); }, []);
@@ -238,14 +242,17 @@ const AiMsg = memo(function AiMsg({
   span,
   session,
   busy,
+  rewindable,
 }: {
   item: Extract<Item, { k: "ai" }>;
   turnUser?: Extract<Item, { k: "user" }>;
   span?: TurnSpan;
   session: string | null;
   busy: boolean;
+  /** 能重跑这一轮（也走 chat_rewind） */
+  rewindable: boolean;
 }) {
-  const canRerun = !!session && !!turnUser && turnUser.mark !== undefined && !item.streaming;
+  const canRerun = rewindable && !!session && !!turnUser && turnUser.mark !== undefined && !item.streaming;
   const prose = useRef<HTMLDivElement>(null);
   const tailRef = useRef<HTMLDivElement>(null);
   const parts = useMemo(() => (item.streaming ? mdStreamParts(item.text) : null), [item.streaming, item.text]);
@@ -447,6 +454,7 @@ const RowWrap = memo(function RowWrap({
   arrive,
   session,
   busy,
+  rewindable,
   findStep,
 }: {
   item: Item;
@@ -457,6 +465,7 @@ const RowWrap = memo(function RowWrap({
   arrive: boolean;
   session: string | null;
   busy: boolean;
+  rewindable: boolean;
   findStep?: FindStep;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -471,8 +480,8 @@ const RowWrap = memo(function RowWrap({
 
   const inner = (() => {
     switch (item.k) {
-      case "user": return <UserMsg item={item} landed={landed} session={session} busy={busy} />;
-      case "ai": return <AiMsg item={item} turnUser={turnUser} span={span} session={session} busy={busy} />;
+      case "user": return <UserMsg item={item} landed={landed} session={session} busy={busy} rewindable={rewindable} />;
+      case "ai": return <AiMsg item={item} turnUser={turnUser} span={span} session={session} busy={busy} rewindable={rewindable} />;
       case "steps": return <Steps item={item} find={findStep} />;
       case "card": return <CardView item={item} />;
       case "note": return <NoteRow item={item} session={session} />;
@@ -561,16 +570,20 @@ export function Chat(props: FindHostProps = {}) {
 }
 
 function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: string }) {
-  const { items, hasMore, loading, historyError, loadOlder, reloadHistory, current, running } = useC2(useShallow((s) => ({
-    items: s.items,
-    hasMore: s.hasMore,
-    loading: s.loading,
-    historyError: s.historyError,
-    loadOlder: s.loadOlder,
-    reloadHistory: s.reloadHistory,
-    current: s.current,
-    running: !!s.sessions.find((c) => c.id === s.current)?.running,
-  })));
+  const { items, hasMore, loading, historyError, loadOlder, reloadHistory, current, running, rewindable } = useC2(useShallow((s) => {
+    const cur = s.sessions.find((c) => c.id === s.current);
+    return {
+      items: s.items,
+      hasMore: s.hasMore,
+      loading: s.loading,
+      historyError: s.historyError,
+      loadOlder: s.loadOlder,
+      reloadHistory: s.reloadHistory,
+      current: s.current,
+      running: !!cur?.running,
+      rewindable: !isOtherAgent(cur),
+    };
+  }));
   const { showTurnNav, viewMode, chatAnchor } = useUiPrefs(useShallow((s) => ({
     showTurnNav: s.showTurnNav,
     viewMode: s.viewMode,
@@ -947,6 +960,7 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
               arrive={arrived.has(it.id)}
               session={current}
               busy={running}
+              rewindable={rewindable}
               findStep={findRequest && findStep?.item.id === it.id ? findStep : undefined}
             />
           ))}

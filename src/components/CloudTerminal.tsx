@@ -9,6 +9,7 @@ import {
 import { CloseIcon, PlusIcon } from "./icons";
 import { ask } from "./ui";
 import { displayTitle } from "../title";
+import { isOtherAgent } from "../cloud/agents";
 
 function Screen({ view }: { view: CloudTermView }) {
   const box = useRef<HTMLDivElement>(null);
@@ -33,11 +34,15 @@ function Screen({ view }: { view: CloudTermView }) {
 
 export function CloudTerminalTab() {
   const s = useCloudTerms();
-  const { conv, running, titles } = useC2(useShallow((st) => ({
-    conv: st.current || "",
-    running: !!st.sessions.find((c) => c.id === st.current)?.running,
-    titles: st.sessions.map((c) => `${c.id}\u0001${displayTitle(c.title, "")}`).join("\u0002"),
-  })));
+  const { conv, running, titles } = useC2(useShallow((st) => {
+    const c = st.sessions.find((x) => x.id === st.current);
+    return {
+      // 其他助手的对话没法在终端里接着（终端跑的是 Claude Code），当没开对话处理：只开新的
+      conv: st.current && !isOtherAgent(c) ? st.current : "",
+      running: !!c?.running,
+      titles: st.sessions.map((x) => `${x.id}\u0001${displayTitle(x.title, "")}`).join("\u0002"),
+    };
+  }));
   const titleOf = (session: string) => {
     if (!session) return "新的终端";
     const hit = titles.split("\u0002").find((x) => x.startsWith(session + "\u0001"));
@@ -69,7 +74,7 @@ export function CloudTerminalTab() {
             </div>
           ))}
         </div>
-        <button type="button" className="ghost icon term-add" title={mine ? "新的 Claude Code" : "在终端里接着这个对话"} aria-label="打开终端"
+        <button type="button" className="ghost icon term-add" title={mine || !conv ? "新的 Claude Code" : "在终端里接着这个对话"} aria-label="打开终端"
           onClick={() => (mine ? openCloudTerm("", false) : start())}><PlusIcon size={14} /></button>
       </div>
       {cur ? <Screen key={cur.key} view={cur} /> : (

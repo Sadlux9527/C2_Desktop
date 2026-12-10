@@ -97,6 +97,19 @@ Object.assign(shots, {
   "preview-cloud-narrow": async () => { await page.viewport(820, 820); await cloudPorts(); st().setPanelWidth(300); },
 });
 
+/** 官方「其他助手」的对话：侧栏、顶栏、分屏标题带助手名，输入框里不给 Claude 的模型和强度 */
+const otherAgent = async () => {
+  await chat({ t: "sessions", sessions: [...sessions, conv("gx", "把结算页的金额对齐改成按小数点对齐，顺便看看移动端", 20, "", { on_computer: false, agent: "codex" })] });
+  st().open("gx");
+  await history("gx", talk);
+  st().openSplit("a"); await history("a", talk);
+};
+Object.assign(shots, {
+  "agent-chat": otherAgent,
+  "agent-chat-narrow": async () => { await page.viewport(820, 820); await otherAgent(); },
+  "agent-split": async () => { await otherAgent(); st().closeSplit(); await talking(); st().openSplit("gx"); await history("gx", talk); },
+});
+
 /** 定时任务：一条跑完能点开对话，一条出错 */
 const runs = async () => {
   const at = Date.now() - 3600_000;

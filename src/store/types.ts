@@ -18,6 +18,8 @@ export interface Session {
   local?: boolean; size?: number;
   /** C2 Cloud：这个对话在这台电脑上跑（没有就是在云端容器里跑）；开始时定下，之后不变 */
   on_computer?: boolean;
+  /** C2 Cloud：用的助手不是 Claude 时才有（`codex`、`gemini`）；开始时定下，之后不变。见 cloud/agents.ts */
+  agent?: string;
 }
 /** C2 Cloud 的容器状态（cloud_get 的回答）：磁盘用量和单个文件上限 */
 export interface CloudState { running?: boolean; folder?: string; files?: { used?: number; quota?: number; file_max?: number } }

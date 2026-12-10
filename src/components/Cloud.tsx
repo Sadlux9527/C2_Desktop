@@ -14,6 +14,7 @@ import { cloudDownloadable, stepDiff, sz } from "../cloud/steps";
 import { useArrive } from "./Motion";
 import { keys } from "../paths";
 import { displayTitle } from "../title";
+import { isOtherAgent } from "../cloud/agents";
 
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
@@ -137,12 +138,12 @@ export function LocalNote({ id }: { id: string | null }) {
   );
 }
 
-/** 侧栏和顶栏菜单里的一项：送回云端 / 移到这台电脑。不是 Cloud、共享项目里的、正在运行的没有。 */
+/** 侧栏和顶栏菜单里的一项：送回云端 / 移到这台电脑。不是 Cloud、共享项目里的、正在运行的、其他助手的（只能在云端）没有。 */
 export function MoveItem({ c, onDone }: { c: Session; onDone: () => void }) {
   const on = useC2(cloudOn), busy = useC2((s) => !!s.convMove);
   const { sendConvBack, moveConvHere } = useC2.getState();
   if (c.local) return <PopItem disabled={busy} onClick={() => { onDone(); void sendConvBack(c.id); }}>送回云端</PopItem>;
-  if (!on || c.project_id || c.running) return null;
+  if (!on || c.project_id || c.running || isOtherAgent(c)) return null;
   const pinned: string[] = (isCoreMode && readParentPrefs()?.pinned) || [], kept = pinned.includes(c.id);
   return <>
     <PopItem disabled={busy} onClick={() => { onDone(); void moveConvHere(c.id); }}>移到这台电脑</PopItem>

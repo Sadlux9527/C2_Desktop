@@ -31,6 +31,7 @@ import {
 } from "../sidebar/tree";
 import { useSidebarDrag } from "../sidebar/drag";
 import { displayTitle } from "../title";
+import { agentName, isOtherAgent } from "../cloud/agents";
 
 export { SidebarRail } from "./SidebarRail";
 
@@ -421,6 +422,7 @@ export function Sidebar({
       >
         {sidebarStatusSide === "left" && statusMark && <span className="conv-lead">{statusMark}</span>}
         <span className="t">{fullTitle}</span>
+        {isOtherAgent(c) && <span className="conv-agent">{agentName(c.agent!)}</span>}
         <span className="conv-tail">
           {moving === c.id ? <span className="run-ring" aria-label="正在搬运" /> : null}
           {sidebarStatusSide === "right" && statusMark}

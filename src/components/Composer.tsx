@@ -16,7 +16,7 @@ import { CheckIcon, CloseIcon, EnterIcon, FileIcon, TargetIcon } from "./icons";
 import { Mascot, useAttentionPrefs } from "./Mascot";
 import { useCorePrompt } from "./CoreConn";
 import { Outbox } from "./Outbox";
-import { ask, choose } from "./ui";
+import { ask, choose, tell } from "./ui";
 import { armFlight, disarmFlight } from "../send-flight";
 import { attachCaret } from "../caret";
 import { contextScale } from "../ctx-stats";
@@ -33,6 +33,7 @@ import type { RestoreJournal, SnapshotRecord } from "../rewind";
 import { hasRichMarkdown, md } from "../markdown";
 import { fuzzy } from "../fuzzy";
 import { useEscStop } from "../esc-stop";
+import { agentFixedTip, agentName, isOtherAgent } from "../cloud/agents";
 
 let rewindModP: Promise<typeof import("../rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("../rewind"));
@@ -84,8 +85,13 @@ const SLASH: [string, string][] = [
 ];
 /** 只有 C2 Cloud 才有的命令 */
 const CLOUD_SLASH: [string, string][] = [["/handoff", "接力：写一份交接摘要，带着它开新对话"]];
-const slashFor = (cloud: boolean) => (cloud ? [...CLOUD_SLASH, ...SLASH] : SLASH);
-const helpFor = (cloud: boolean) => slashFor(cloud).map(([c, d]) => `${c}  ${d}`).join("\n") +
+/** Claude Code 自己的命令：其他助手的对话里没有（cloud/agents.ts） */
+const CLAUDE_SLASH = new Set(["/compact", "/goal"]);
+const slashFor = (cloud: boolean, agent = "") => {
+  const all = cloud ? [...CLOUD_SLASH, ...SLASH] : SLASH;
+  return agent ? all.filter(([c]) => !CLAUDE_SLASH.has(c)) : all;
+};
+const helpFor = (cloud: boolean, agent = "") => slashFor(cloud, agent).map(([c, d]) => `${c}  ${d}`).join("\n") +
   "\n\n! 开头：在项目文件夹里跑命令，输出附在下一条消息里\n@ 文件名：提到项目里的文件\n; 片段名：插入 C2 设置里的片段\n↑↓ 翻历史 · Ctrl+R 搜历史 · Shift+Tab 计划模式 · 连按两次 Esc 停止";
 
 type Opt = { v: string | null; n: string; d: string };
@@ -138,12 +144,15 @@ function TodoBar({ session, todos, running }: { session: string; todos: { conten
 }
 
 export function Composer({ home }: { home?: boolean }) {
-  const s = useC2(useShallow((s) => ({
-    current: s.current, model: s.model, effort: s.effort, folder: s.folder, prefs: s.prefs, planBy: s.planBy, conn: s.conn,
-    running: !!s.sessions.find((c) => c.id === s.current)?.running, todos: s.todos, consents: s.consents.length,
-    rewind: s.rewind, shell: s.shell, context: s.context, compactedFrom: s.compactedFrom, stats: s.stats, where: folderOf(s),
-    draftInsert: s.draftInsert,
-  })));
+  const s = useC2(useShallow((s) => {
+    const cur = s.sessions.find((c) => c.id === s.current);
+    return {
+      current: s.current, model: s.model, effort: s.effort, folder: s.folder, prefs: s.prefs, planBy: s.planBy, conn: s.conn,
+      running: !!cur?.running, todos: s.todos, consents: s.consents.length,
+      rewind: s.rewind, shell: s.shell, context: s.context, compactedFrom: s.compactedFrom, stats: s.stats, where: folderOf(s),
+      draftInsert: s.draftInsert, agent: isOtherAgent(cur) ? cur!.agent! : "",
+    };
+  }));
   const { composerMarkdown, composerMdFolded } = useUiPrefs(useShallow((st) => ({
     composerMarkdown: st.composerMarkdown,
     composerMdFolded: st.composerMdFolded,
@@ -514,7 +523,7 @@ export function Composer({ home }: { home?: boolean }) {
       const own = await customCommands(s.where);
       if (seq !== popSeq.current) return;
       items = fuzzy(pw.w.slice(1), [
-        ...slashFor(cloudAcct).map(([c, d]) => ({ v: c + " ", n: c, d })),
+        ...slashFor(cloudAcct, s.agent).map(([c, d]) => ({ v: c + " ", n: c, d })),
         ...own.map((c) => ({ v: "/" + c.name + " ", n: "/" + c.name, d: (c.kind === "skill" ? "技能" : "项目命令") + (c.desc ? " · " + c.desc : "") })),
       ], (x) => x.n.slice(1));
     } else if (pw.kind === "snip") {
@@ -581,7 +590,9 @@ export function Composer({ home }: { home?: boolean }) {
     const done = () => { remember(t); put(""); };
     if (cmd === "/clear" || cmd === "/new") { useC2.getState().newChat(); done(); return; }
     if (cmd === "/plan" && !rest.length) { togglePlan(); done(); return; }
-    if (cmd === "/help") { localNote(helpFor(cloudAcct)); done(); return; }
+    if (cmd === "/help") { localNote(helpFor(cloudAcct, s.agent)); done(); return; }
+    if (s.agent && CLAUDE_SLASH.has(cmd)) { localNote(`${cmd} 只有 Claude 的对话能用。`); done(); return; }
+    if (s.agent && cmd === "/model") { localNote(agentFixedTip(s.agent)); done(); return; }
     if (cmd === "/context") { localNote(ctxNote(s.context, s.compactedFrom)); done(); return; }
     if (cmd === "/mcp") { useC2.getState().openSettings("mcp"); done(); return; }
     if (cmd === "/memory") { useC2.getState().openSettings("instructions"); done(); return; }
@@ -1141,12 +1152,20 @@ export function Composer({ home }: { home?: boolean }) {
             )}
           </div>
           <div className="bar-right">
-            <ModelPicker value={s.model} onChange={(v) => setPick({ model: v })} />
-            <EffortPicker value={s.effort} onChange={(v) => setPick({ effort: v })} />
+            {s.agent ? (
+              // 其他助手：模型和强度在对话开始时定了，Claude 的那套对它没有意义
+              <button type="button" className="chip agentchip fixed" title={agentFixedTip(s.agent)}
+                onClick={() => void tell({ title: "这个对话的助手", body: agentFixedTip(s.agent) })}>{agentName(s.agent)}</button>
+            ) : (
+              <>
+                <ModelPicker value={s.model} onChange={(v) => setPick({ model: v })} />
+                <EffortPicker value={s.effort} onChange={(v) => setPick({ effort: v })} />
+              </>
+            )}
             <ContextRing
               context={s.context}
               compactedFrom={s.compactedFrom}
-              canCompact={!!s.current && !s.running && s.conn === "ready"}
+              canCompact={!s.agent && !!s.current && !s.running && s.conn === "ready"}
               onCompact={() => { send("/compact", []).catch(() => {}); }}
               onHandoff={cloudAcct && s.current && !s.running && s.conn === "ready" ? () => void useC2.getState().startHandoff() : undefined}
             />

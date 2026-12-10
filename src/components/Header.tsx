@@ -12,6 +12,7 @@ import { CheckIcon, ChevronDownIcon, CloseIcon, DotIcon, FolderIcon, LaptopIcon,
 import { PopItem, Popover, ask, menuKeys, tell } from "./ui";
 import { MoveItem, ShareItem, askRemove } from "./Cloud";
 import { displayTitle } from "../title";
+import { agentFixedTip, agentName, isOtherAgent } from "../cloud/agents";
 
 const VIEW_TABS: { value: ViewMode; label: string; title: string }[] = [
   { value: "chat", label: "对话", title: "精简阅读视图（Ctrl+O）" },
@@ -269,8 +270,9 @@ export function Header({
               <div className="pop-label">导出对话{s.exporting ? "（正在导出…）" : ""}</div>
               <PopItem disabled={s.exporting} desc="适合阅读与归档的 .md 文件" onClick={() => { setMenuOpen(false); exportChat("md"); }}>导出 Markdown (.md)</PopItem>
               <PopItem disabled={s.exporting} desc="自带样式的独立网页文件" onClick={() => { setMenuOpen(false); exportChat("html"); }}>导出 HTML (.html)</PopItem>
-              {!s.session?.local && <PopItem disabled={s.exporting} desc="含思考与完整工具输入输出" onClick={() => { setMenuOpen(false); exportChat("full"); }}>导出完整记录 (.md)</PopItem>}
-              {!s.session?.local && <PopItem disabled={s.exporting} desc="Claude Code 原始记录" onClick={() => { setMenuOpen(false); exportChat("raw"); }}>导出原始 JSONL</PopItem>}
+              {/* 完整记录和原始 JSONL 走 chat_transcript，是 Claude Code 自己的记录，其他助手没有 */}
+              {!s.session?.local && !isOtherAgent(s.session) && <PopItem disabled={s.exporting} desc="含思考与完整工具输入输出" onClick={() => { setMenuOpen(false); exportChat("full"); }}>导出完整记录 (.md)</PopItem>}
+              {!s.session?.local && !isOtherAgent(s.session) && <PopItem disabled={s.exporting} desc="Claude Code 原始记录" onClick={() => { setMenuOpen(false); exportChat("raw"); }}>导出原始 JSONL</PopItem>}
               <PopItem disabled={s.exporting} onClick={() => { setMenuOpen(false); exportChat("copy"); }}>复制 Markdown</PopItem>
               {s.session && <PopItem onClick={() => { setMenuOpen(false); void navigator.clipboard.writeText(s.session!.id).catch(() => {}); }}>复制对话 ID</PopItem>}
               {!s.session?.project_id && (
@@ -286,6 +288,7 @@ export function Header({
               )}
             </div>
           </Popover>
+          {isOtherAgent(s.session) && <span className="meta agent-tag" title={agentFixedTip(s.session!.agent!)}>{agentName(s.session!.agent!)}</span>}
           {s.session?.local && <span className="meta folder-tag" title="保存在这台电脑上，发消息时会自动送回云端"><LaptopIcon size={12} />本机</span>}
           {folder && <span className="meta folder-tag" title={folder}><FolderIcon size={12} />{baseName(folder)}</span>}
           {folder && <PrBadge key={folder} folder={folder} />}

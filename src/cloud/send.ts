@@ -189,7 +189,7 @@ export function onIdle(account: string, session: string) {
 }
 
 // 服务器收下以后又说不办的原话（官方仓 docs/limits-errors.md「对话」）。别的错误是这一轮里出的，消息已经在对话里了。
-const REFUSED = /^(the message is too long|at most \d+ images|images must be|an image is larger|unknown model|\d+ conversations are already working|the model or effort can change|this conversation is working on another|no such conversation|this device has used its|the service is locked|paused:|the server is busy|too many messages are waiting|no Claude Code sign-in|the administrator has paused)/;
+const REFUSED = /^(the message is too long|at most \d+ images|images must be|an image is larger|unknown model|\d+ conversations are already working|the model or effort can change|this conversation is working on another|no such conversation|this device has used its|the service is locked|paused:|the server is busy|too many messages are waiting|no Claude Code sign-in|the administrator has paused|[A-Z][\w ()-]*? is not (?:offered on this server|signed in)|this is only available in a conversation with Claude)/;
 /** 服务器不办这条：返回它，把字还给人 */
 export function onRefused(account: string, session: string, text: string): Waiting | undefined {
   if (!REFUSED.test(text)) return;

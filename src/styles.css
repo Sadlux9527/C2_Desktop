@@ -950,11 +950,16 @@ select.dlg-input.att-input { padding-right: 6px; }
 .folder-ico { flex: none; opacity: 0.8; }
 .chip.folder .folder-ico { margin-right: 1px; }
 .meta.folder-tag { display: inline-flex; align-items: center; gap: 4px; }
+/* 其他助手的对话（cloud/agents.ts）：顶栏、分屏标题后的助手名 */
+.meta.agent-tag { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.split-title-btn .agent-tag { font-size: var(--fs-xs); line-height: 16px; padding: 0 5px; border-radius: var(--r-xs); background: var(--surface-2); font-weight: 400; }
 .p-path.folder-tag .folder-ico { margin-right: 5px; vertical-align: -2px; }
 .pluschip { width: var(--h-m); padding: 0; justify-content: center; }
 /* C2 Cloud：运行位置（对话开始后固定，点了只说明）、菜单里每项右边的小标签 */
 .placechip svg { flex: none; opacity: 0.8; }
 .placechip.fixed { cursor: help; }
+/* 其他助手的对话（cloud/agents.ts）：在模型选择的位置只显示用的是哪个助手 */
+.agentchip.fixed { cursor: help; }
 .placechip[data-place="cloud"] { color: var(--accent-ink); }
 .place-tag { margin-left: 6px; padding: 0 5px; border-radius: var(--r-xs); background: var(--surface); color: var(--ink-3); font-size: var(--fs-xs); line-height: 16px; font-weight: 500; }
 /* 发到云端的文件：输入框上方一排小条，名字过长省略（title 里是全名），传的时候带进度条 */
