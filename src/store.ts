@@ -16,10 +16,10 @@ import type { CloudRecord } from "./cloud/panel";
 import { setUploadNote, useUploads } from "./cloud/upload";
 import { cloudShell } from "./cloud/shell";
 import { onSettingsError, onSettingsMsg, serverText, watchClipboardCode } from "./cloud/settings";
-import { agentErr, agentForNew, agentName, agentPick, onAgents, resetNewAgent } from "./cloud/agents";
+import { agentErr, agentForNew, agentName, agentPick, agentsOn, askAgentPick, canPick, isOtherAgent, onAgents, pickNewAgent, resetNewAgent } from "./cloud/agents";
 import {
-  CTX_ADVICE_AT, HANDOFF_PROMPT, HANDOFF_READY, checkIdleAdvice, ctxAdvice, dropHandoff, keepSummary,
-  noteIdleSession, onHandoffEvent, onHandoffHistory, takeSummary, touchIdleSession, watchHandoff,
+  CTX_ADVICE_AT, HANDOFF_PROMPT, checkIdleAdvice, ctxAdvice, dropHandoff, handoffReady, keepSummary,
+  noteIdleSession, onHandoffEvent, onHandoffHistory, takePick, takeSummary, touchIdleSession, wantPick, watchHandoff,
   withIntro,
 } from "./cloud/handoff";
 import { asDraftImg, draftBucketOf, useDrafts } from "./drafts";
@@ -652,17 +652,23 @@ export const useC2 = create<C2State>((set, get, api) => {
   };
 
   // ---- C2 Cloud：接力 ----
-  /** 带着摘要开新对话：文件夹、运行位置跟原对话一样，摘要放进输入框由用户看过再发。 */
+  /**
+   * 带着摘要开新对话：文件夹、运行位置、助手跟原对话一样，摘要放进输入框由用户看过再发。
+   * 原对话的助手已经不是登录状态时用 Claude。从「换个助手接着做」来的，再打开助手按钮让用户选。
+   */
   const carryOver = (session: string, summary: string) => {
     const s = get(), from = s.sessions.find((c) => c.id === session);
     if (from?.on_computer && from.folder) { set({ folder: from.folder }); save({ folder: from.folder }); }
     s.newChat();
-    if (from) set({ newPlace: from.on_computer ? "computer" : "cloud" });
-    set({ draftInsert: { text: withIntro(summary), seq: ++draftSeq, note: HANDOFF_READY } });
+    const other = isOtherAgent(from) && canPick(from!.agent!) ? from!.agent! : "";
+    if (other) pickNewAgent(other);
+    if (from) set({ newPlace: from.on_computer && !other ? "computer" : "cloud" });
+    set({ draftInsert: { text: withIntro(summary), seq: ++draftSeq, note: handoffReady(agentsOn(), !!from?.on_computer) } });
+    if (takePick(session) && agentsOn()) askAgentPick();
   };
   const endHandoff = ({ session, summary }: { session: string; summary: string | null }) => {
     if (get().handoff === session) set({ handoff: null });
-    if (!summary) { get().localNoteFor(session, "没有写出交接摘要，没有开新对话。", "warn"); return; }
+    if (!summary) { takePick(session); get().localNoteFor(session, "没有写出交接摘要，没有开新对话。", "warn"); return; }
     // 还停在原对话、输入框也空着才直接换过去；不然留着，用户点了再开
     const typing = !!document.querySelector<HTMLTextAreaElement>(".composer-wrap textarea")?.value.trim();
     if (get().current === session && !typing) { carryOver(session, summary); return; }
@@ -700,13 +706,15 @@ export const useC2 = create<C2State>((set, get, api) => {
     turnSaving: {},
     turnRev: 0,
     ...createPanelSlice(set, get, appendActivity),
-    async startHandoff(id) {
+    async startHandoff(id, opts) {
       const s = get(), session = id || s.current;
       if (!session) { set({ error: "先打开一个对话。" }); return; }
+      if (opts?.pick) wantPick(session);
       const ready = takeSummary(session);
       if (ready) { carryOver(session, ready); return; }
       if (s.handoff) { s.localNoteFor(session, s.handoff === session ? "正在写交接摘要，写好后会带进新对话。" : "正在给另一个对话写交接摘要，等它写完再试。", "warn"); return; }
       if (s.sessions.find((c) => c.id === session)?.running) { s.localNoteFor(session, "这个对话还在运行，等它停下再试。", "warn"); return; }
+      if (!opts?.pick) takePick(session); // 上次想换助手但没写成，这次是普通的接力
       set({ handoff: session });
       try {
         await ensureOnServer(session);

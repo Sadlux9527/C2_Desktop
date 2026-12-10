@@ -36,11 +36,13 @@ interface AgentsStore {
   newAgent: string;
   /** 登录弹窗：id 是哪个助手；login 没到时显示「正在准备登录…」；sent 是授权码已交上去、在等结果 */
   dialog: { id: string; login: AgentLogin | null; sent?: boolean } | null;
+  /** 「换个助手接着做」：摘要带进新对话后，助手按钮自己打开（按钮开了就清掉） */
+  pickNow: boolean;
   /** 在等哪个助手的登录或退出（官方的 agentWait）；它没完时来的无会话出错算它的 */
   wait: string;
 }
 
-const initial = (): AgentsStore => ({ state: null, asking: false, newAgent: "claude", dialog: null, wait: "" });
+const initial = (): AgentsStore => ({ state: null, asking: false, newAgent: "claude", dialog: null, pickNow: false, wait: "" });
 export const useAgents = create<AgentsStore>(initial);
 const set = useAgents.setState;
 const get = useAgents.getState;
@@ -137,6 +139,10 @@ export function closeAgentDialog() { set({ dialog: null }); }
 
 /** 选下一个新对话的助手（界面调；运行位置由调用方一起改） */
 export function pickNewAgent(id: string) { set({ newAgent: canPick(id) ? id : "claude" }); }
+
+/** 让新对话的助手按钮打开，等用户选 */
+export function askAgentPick() { set({ pickNow: true }); }
+export function pickAsked() { set({ pickNow: false }); }
 
 const say = (body: string) => { void tell({ title: "其他助手", body }); };
 

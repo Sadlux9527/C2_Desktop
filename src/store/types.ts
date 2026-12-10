@@ -101,8 +101,8 @@ export interface C2State {
   draftInsert: { text: string; seq: number; /** 没送到的消息还回来，这里写原因（已经说过就空着）：输入框空着才放，否则写成提示 */ lost?: string; images?: { media_type: string; data: string }[]; /** 在输入框上方说一句，改完或发出就没了 */ note?: string; /** 替换整框草稿（空白页模板） */ replace?: boolean; /** 替换后选中的字符范围（如【…】） */ select?: [number, number] } | null;
   /** C2 Cloud 接力：正在哪个对话里写交接摘要（一次一个） */
   handoff: string | null;
-  /** 让 Claude 写交接摘要，再带着它开新对话；不给就是当前对话。摘要已经写好的直接带走。 */
-  startHandoff(session?: string): Promise<void>;
+  /** 让原对话写交接摘要，再带着它开新对话；不给就是当前对话。摘要已经写好的直接带走。pick：开好后打开助手按钮让用户换助手 */
+  startHandoff(session?: string, opts?: { pick?: boolean }): Promise<void>;
   // 能力 D：旁路提问 /btw、跨会话引用与发消息
   /** 正在搬的对话：back 送回云端，here 移到这台电脑（一次一个）。done / size 是搬了多少字节，刚开始还不知道 */
   convMove: { id: string; to: "back" | "here"; done?: number; size?: number } | null;

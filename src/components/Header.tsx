@@ -12,7 +12,7 @@ import { CheckIcon, ChevronDownIcon, CloseIcon, DotIcon, FolderIcon, LaptopIcon,
 import { PopItem, Popover, ask, menuKeys, tell } from "./ui";
 import { MoveItem, ShareItem, askRemove } from "./Cloud";
 import { displayTitle } from "../title";
-import { agentFixedTip, agentName, isOtherAgent } from "../cloud/agents";
+import { agentFixedTip, agentName, agentsOn, isOtherAgent, useAgents } from "../cloud/agents";
 
 const VIEW_TABS: { value: ViewMode; label: string; title: string }[] = [
   { value: "chat", label: "对话", title: "精简阅读视图（Ctrl+O）" },
@@ -167,13 +167,14 @@ export function Header({
     exporting: st.exporting,
     splitOpen: !!st.splitSession,
   })));
+  const others = useAgents((st) => agentsOn(st.state));
   const ui = useUiPrefs(useShallow((u) => ({
     viewMode: u.viewMode,
     showTurnNav: u.showTurnNav,
     turnNavPosition: u.turnNavPosition,
   })));
   const { setViewMode, setShowTurnNav, setTurnNavPosition } = useUiPrefs.getState();
-  const { rename, archive, remove, exportChat, togglePanel, openSplit, closeSplit } = useC2.getState();
+  const { rename, archive, remove, exportChat, togglePanel, openSplit, closeSplit, startHandoff } = useC2.getState();
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -266,6 +267,9 @@ export function Header({
             <div role="menu" className="pop-body" onKeyDown={menuKeys}>
               {!s.session?.project_id && !s.session?.local && (
                 <PopItem onClick={() => { setMenuOpen(false); startRename(); }}>重命名对话</PopItem>
+              )}
+              {s.session && others && (
+                <PopItem desc="先写交接摘要，再开新对话选助手" onClick={() => { setMenuOpen(false); void startHandoff(s.session!.id, { pick: true }); }}>换个助手接着做</PopItem>
               )}
               <div className="pop-label">导出对话{s.exporting ? "（正在导出…）" : ""}</div>
               <PopItem disabled={s.exporting} desc="适合阅读与归档的 .md 文件" onClick={() => { setMenuOpen(false); exportChat("md"); }}>导出 Markdown (.md)</PopItem>

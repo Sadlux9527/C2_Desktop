@@ -18,6 +18,7 @@ import { applyTheme, loadTheme, updateTheme } from "../../src/theme";
 import { projectSnapId } from "../../src/rewind";
 import { useDrafts } from "../../src/drafts";
 import { fetchAgents, pickNewAgent, resetAgents, signIn } from "../../src/cloud/agents";
+import { HANDOFF_PROMPT } from "../../src/cloud/handoff";
 
 const now = Math.floor(Date.now() / 1000);
 const F = "/Users/me/work/shop", G = "/Users/me/work/site";
@@ -126,6 +127,21 @@ Object.assign(shots, {
   "agent-settings": async () => { await agentsCloud(); settings("cloud")(); await agentsNow(true); },
   "agent-login-codex": agentLogin("codex", { url: "https://auth.openai.com/codex/device", code: "K7QX-29MD", expires_at: now + 900 }),
   "agent-login-gemini": agentLogin("gemini", { url: "https://accounts.google.com/o/oauth2/auth?client_id=antigravity&scope=cloud-platform&redirect_uri=https%3A%2F%2Fcodeassist.google.com%2Fauthcode", paste: true, code: "", expires_at: now + 300 }),
+});
+/** 其他助手第三阶段：本机的 Claude 对话「换个助手接着做」，摘要写好后首页带着摘要、助手菜单已经打开 */
+const agentHandoff = async () => {
+  await agentsCloud(); await agentsNow(true);
+  st().open("d"); await history("d", talk);
+  await st().startHandoff("d", { pick: true });
+  const say = (kind: string, text: string) => chat({ t: "event", session: "d", kind, text });
+  await say("user", HANDOFF_PROMPT);
+  await say("text", "1) 目标：订单导出支持按月份筛选，导出 xlsx。\n2) 已完成：后端接口 `GET /orders/export?month=` 已加，前端按钮还没接。\n3) 文件：src/pages/Orders.tsx、server/routes/orders.ts。\n4) 下一步：接按钮，补一条导出 12 月数据的测试。\n5) 约束：不引入新的 xlsx 依赖。");
+  await say("status", "idle");
+  await expect.element(page.getByRole("menuitemradio", { name: /^Gemini/ })).toBeVisible();
+};
+Object.assign(shots, {
+  "agent-handoff": agentHandoff,
+  "agent-handoff-narrow": async () => { await page.viewport(720, 820); await agentHandoff(); },
 });
 Object.assign(shots, {
   "agent-chat": otherAgent,

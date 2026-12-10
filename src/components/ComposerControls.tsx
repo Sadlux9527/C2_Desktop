@@ -1,5 +1,5 @@
 // 输入框底栏的 DSH 风格弹层控件：权限单选卡、模型选择卡、推理等级滑块、上下文占用圆环、+ 快捷菜单。
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { onComputer, useC2, type ConsentMode } from "../store";
 import { CloudIcon, FolderIcon, LaptopIcon, PlusIcon, ShieldIcon } from "./icons";
 import { PopItem, Popover, menuKeys, tell, useHoverPopover } from "./ui";
@@ -7,7 +7,7 @@ import { SwapText } from "./Motion";
 import { contextScale, fixedTokens, timeRows, tok, tokenRows, type StatRow } from "../ctx-stats";
 import { createEffortSlider, effortTint } from "../effort";
 import { baseName, folderLabels, keys } from "../paths";
-import { agentName, agentPick, agentsOn, fetchAgents, pickNewAgent, setAgentPick, signIn, useAgents } from "../cloud/agents";
+import { agentName, agentPick, agentsOn, fetchAgents, pickAsked, pickNewAgent, setAgentPick, signIn, useAgents } from "../cloud/agents";
 
 export const MODELS: { id: string; name: string; short: string; desc: string }[] = [
   { id: "", name: "默认模型", short: "默认模型", desc: "跟随服务器当前默认配置" },
@@ -245,9 +245,18 @@ export function PlaceChip() {
 export function AgentChip() {
   const state = useAgents((s) => s.state);
   const selected = useAgents((s) => s.newAgent);
+  const pickNow = useAgents((s) => s.pickNow);
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  if (!agentsOn(state) && selected === "claude") return null;
+  const shown = agentsOn(state) || selected !== "claude";
+  // 「换个助手接着做」带着摘要开了新对话：直接打开菜单让用户选
+  useEffect(() => {
+    if (!pickNow || !shown) return;
+    pickAsked();
+    fetchAgents();
+    setOpen(true);
+  }, [pickNow, shown]);
+  if (!shown) return null;
 
   const name = agentName(selected);
   return (
