@@ -136,6 +136,13 @@ export async function ensureBareRepo(dataDir: string, pid: string): Promise<stri
       throw new Error(`初始化快照仓库失败：${init.stderr.trim() || `exit ${init.code}`}`);
     }
   }
+  // 按字节存取，不管项目的 .gitattributes 怎么写：换行、LFS、$Id$ 这些转换会让恢复出来的和原来不一样。
+  // 没有这个文件的是旧仓库，它的索引里是转换过的内容，删掉重建
+  const attrsRel = `${REPO_REL(pid)}/info/attributes`;
+  if (!(await native.stat(`${dataDir}/${attrsRel}`).catch(() => null))?.exists) {
+    await native.call("fs.remove", { path: `${REPO_REL(pid)}/c2-index` }).catch(() => {});
+    await native.writeData(attrsRel, "* -text -filter -ident -working-tree-encoding\n");
+  }
   // 清理上次异常强杀残留的 index 锁（在项目串行锁内安全）
   const lockRel = `${REPO_REL(pid)}/c2-index.lock`;
   const lockSt = await native.stat(`${dataDir}/${lockRel}`).catch(() => null);
@@ -168,6 +175,7 @@ async function findLargeNonIgnored(
   prevLarge: string[],
   ignoredSet: Set<string>,
   maxFileBytes: number,
+  otherRes: native.ProcResult,
   checkDeadline?: () => void,
 ): Promise<SkippedLargeFile[]> {
   if (!hasIndex) {
@@ -175,14 +183,9 @@ async function findLargeNonIgnored(
     return list.filter((x) => !ignoredSet.has(x.path));
   }
 
-  // 增量：比较索引与工作区，并枚举未跟踪文件；不让 unborn HEAD 把所有索引项变成候选
-  const [diffRes, otherRes] = await Promise.all([
-    native.runGit(["diff-files", "--name-only", "-z"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
-    native.runGit(["ls-files", "--others", "--exclude-standard", "-z"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
-  ]);
-  if (diffRes.code !== 0 || otherRes.code !== 0) {
-    requireCompleteGitCandidates(diffRes.code !== 0 ? diffRes : otherRes, "读取增量大文件候选失败");
-  }
+  // 增量：比较索引与工作区，加上未跟踪文件（otherRes）；不让 unborn HEAD 把所有索引项变成候选
+  const diffRes = await native.runGit(["diff-files", "--name-only", "-z"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 });
+  if (diffRes.code !== 0) requireCompleteGitCandidates(diffRes, "读取增量大文件候选失败");
   if (needsFullCandidateScan(diffRes, otherRes)) {
     const { files } = await native.call<{ files: SkippedLargeFile[] }>("fs.large", { path: workTree, minBytes: maxFileBytes });
     return files.filter((file) => !ignoredSet.has(file.path));
@@ -282,6 +285,7 @@ export async function captureWorktree(
   tree: string;
   fileCount: number;
   skippedLarge: SkippedLargeFile[];
+  skippedRepos: string[];
   ignoredList: string[];
   skippedIgnoredCount: number;
   skippedIgnoredSample: string[];
@@ -298,13 +302,15 @@ export async function captureWorktree(
   checkDeadline?.();
 
   // 若工作区本身是 Git 仓库，并行读取快照与真实仓库的 --exclude-standard，把仅在真实仓库本地排除的文件同步到快照 exclude
-  const [ignRes, realIgn] = await Promise.all([
+  const [ignRes, realIgn, otherRes] = await Promise.all([
     native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
     realGitDot?.exists
       ? native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: workTree, env: { GIT_OPTIONAL_LOCKS: "0" }, maxOutput: 4 * 1024 * 1024 })
       : Promise.resolve(null),
+    native.runGit(["ls-files", "--others", "--exclude-standard", "-z"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
   ]);
   requireCompleteGitCandidates(ignRes, "读取快照忽略清单失败");
+  if (otherRes.code !== 0) requireCompleteGitCandidates(otherRes, "读取未跟踪文件失败");
   if (realIgn && (realIgn.code !== 0 || realIgn.truncated)) {
     requireCompleteGitCandidates(realIgn, "读取项目忽略清单失败");
   }
@@ -320,11 +326,13 @@ export async function captureWorktree(
     }
   }
   const ignoredList = [...ignoredSet];
+  // 项目里面的另一个 Git 仓库，ls-files 只列出文件夹名（带 /）。Git 存不了里面的文件，还没有提交的会让 git add 整个失败，所以不收
+  const skippedRepos = otherRes.stdout.split("\0").filter((p) => p.endsWith("/") && !ignoredSet.has(p));
 
   checkDeadline?.();
-  const skippedLarge = await findLargeNonIgnored(workTree, repoDir, env, hasIndex, prevLarge, ignoredSet, maxFileBytes, checkDeadline);
+  const skippedLarge = await findLargeNonIgnored(workTree, repoDir, env, hasIndex, prevLarge, ignoredSet, maxFileBytes, otherRes, checkDeadline);
   checkDeadline?.();
-  await writeSnapExclude(pid, skippedLarge, realLocalOnlyIgnored);
+  await writeSnapExclude(pid, skippedLarge, [...realLocalOnlyIgnored, ...skippedRepos]);
 
   // 如果之前已跟踪的小文件后来变大超过上限，或后来被加入 .git/info/exclude，仅从快照 index 移除（不动工作区文件）
   const toEvict = [...skippedLarge.map((x) => x.path), ...realLocalOnlyIgnored];
@@ -355,6 +363,7 @@ export async function captureWorktree(
     tree,
     fileCount,
     skippedLarge,
+    skippedRepos,
     ignoredList,
     skippedIgnoredCount: ignoredList.length,
     skippedIgnoredSample: ignoredList.slice(0, 8),

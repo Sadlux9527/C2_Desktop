@@ -162,6 +162,7 @@ async function captureSnapshot(folder: string, opts: SnapshotOptions, checkDeadl
       commit,
       fileCount: cap.fileCount,
       skippedLarge: cap.skippedLarge,
+      skippedRepos: cap.skippedRepos,
       skippedIgnoredCount: cap.skippedIgnoredCount,
       skippedIgnoredSample: cap.skippedIgnoredSample,
       ms,

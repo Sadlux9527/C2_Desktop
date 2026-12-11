@@ -2,6 +2,7 @@
 //! Apache-2.0, Copyright 2026 The C2 Cloud authors.
 use std::collections::VecDeque;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::AppHandle;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -85,24 +86,49 @@ pub(crate) async fn run_shell(root: String, command: String) -> Result<serde_jso
         c
     };
     cmd.current_dir(&dir);
-    shell_output(cmd).await
+    shell_output(cmd, Duration::from_secs(120)).await
 }
 
-async fn shell_output(mut cmd: tokio::process::Command) -> Result<serde_json::Value, String> {
+async fn shell_output(
+    mut cmd: tokio::process::Command,
+    limit: Duration,
+) -> Result<serde_json::Value, String> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let (status, stdout, stderr) = tokio::time::timeout(Duration::from_secs(120), async {
-        let mut child = cmd.spawn()?;
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        tokio::try_join!(child.wait(), read_shell_tail(stdout), read_shell_tail(stderr))
-    })
-    .await
-    .map_err(|_| "stopped after 2 minutes".to_string())?
-    .map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({ "code": status.code(), "out": shell_text(stdout, stderr) }))
+    // A group of its own, so that the timeout stops what the shell started too.
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    let (stdout, read_stdout) = collect(child.stdout.take().unwrap());
+    let (stderr, read_stderr) = collect(child.stderr.take().unwrap());
+    let status = match tokio::time::timeout(limit, child.wait()).await {
+        Ok(status) => status.map_err(|e| e.to_string())?,
+        Err(_) => {
+            if let Some(pid) = pid {
+                crate::native::kill_tree(pid);
+            }
+            return Err("stopped after 2 minutes".into());
+        }
+    };
+    // The shell is done. A job it left running (`npm run dev &`) keeps the pipes open:
+    // show what there is rather than wait for it.
+    let reading = async { tokio::join!(read_stdout, read_stderr) };
+    let _ = tokio::time::timeout(Duration::from_millis(500), reading).await;
+    let take = |tail: &Mutex<ShellTail>| std::mem::take(&mut *tail.lock().unwrap());
+    Ok(serde_json::json!({ "code": status.code(), "out": shell_text(take(&stdout), take(&stderr)) }))
+}
+
+/// Read a pipe in the background until it closes, even when nobody waits any more: a job
+/// left running must not hit a broken pipe.
+fn collect(
+    pipe: impl AsyncRead + Unpin + Send + 'static,
+) -> (Arc<Mutex<ShellTail>>, tokio::task::JoinHandle<std::io::Result<()>>) {
+    let tail = Arc::<Mutex<ShellTail>>::default();
+    let reading = tail.clone();
+    (tail, tokio::spawn(async move { read_shell_tail(pipe, &reading).await }))
 }
 
 /// What the owner sees: stdout, then stderr when it says anything, cut to the last
@@ -160,17 +186,19 @@ impl ShellTail {
     }
 }
 
-async fn read_shell_tail(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<ShellTail> {
-    let mut tail = ShellTail::default();
+async fn read_shell_tail(
+    mut pipe: impl AsyncRead + Unpin,
+    tail: &Mutex<ShellTail>,
+) -> std::io::Result<()> {
     let mut buf = [0; 8192];
     let mut carry = 0;
     loop {
         let read = pipe.read(&mut buf[carry..]).await?;
         if read == 0 {
             if carry != 0 {
-                tail.push("\u{fffd}");
+                tail.lock().unwrap().push("\u{fffd}");
             }
-            return Ok(tail);
+            return Ok(());
         }
         let end = carry + read;
         let mut remaining = &buf[..end];
@@ -179,15 +207,15 @@ async fn read_shell_tail(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<Sh
         loop {
             match std::str::from_utf8(remaining) {
                 Ok(text) => {
-                    tail.push(text);
+                    tail.lock().unwrap().push(text);
                     break;
                 }
                 Err(e) => {
                     let (valid, rest) = remaining.split_at(e.valid_up_to());
-                    tail.push(std::str::from_utf8(valid).unwrap());
+                    tail.lock().unwrap().push(std::str::from_utf8(valid).unwrap());
                     match e.error_len() {
                         Some(n) => {
-                            tail.push("\u{fffd}");
+                            tail.lock().unwrap().push("\u{fffd}");
                             remaining = &rest[n..];
                         }
                         None => {
@@ -255,10 +283,10 @@ mod tests {
         ];
         for stdout in &outputs {
             for stderr in &outputs {
-                let text = shell_text(
-                    read_shell_tail(&stdout[..]).await.unwrap(),
-                    read_shell_tail(&stderr[..]).await.unwrap(),
-                );
+                let (out, err) = (Mutex::default(), Mutex::default());
+                read_shell_tail(&stdout[..], &out).await.unwrap();
+                read_shell_tail(&stderr[..], &err).await.unwrap();
+                let text = shell_text(out.into_inner().unwrap(), err.into_inner().unwrap());
                 assert!(
                     text == whole_then_cut(stdout, stderr),
                     "stdout {} bytes starting {:?}, stderr {} bytes starting {:?}",
@@ -292,6 +320,38 @@ mod tests {
         std::process::exit(23);
     }
 
+    #[cfg(unix)]
+    fn sh(script: &str) -> tokio::process::Command {
+        let mut cmd = tokio::process::Command::new("/bin/sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_output_does_not_wait_for_a_job_left_in_the_background() {
+        let out = shell_output(sh("echo started; sleep 20 &"), Duration::from_secs(10)).await.unwrap();
+        assert_eq!(out["out"], "started\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_time_limit_stops_what_the_shell_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let script = format!("sleep 20 & echo $! > '{}'; wait", pid_file.display());
+        shell_output(sh(&script), Duration::from_secs(1)).await.unwrap_err();
+        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        // Killed at once; launchd reaps it a moment later.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the background job is still running");
+    }
+
     #[tokio::test]
     async fn shell_output_drains_both_pipes_and_keeps_the_utf8_tail() {
         let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
@@ -302,7 +362,7 @@ mod tests {
             "--nocapture",
         ])
         .env(FIXTURE, "1");
-        let out = shell_output(cmd).await.unwrap();
+        let out = shell_output(cmd, Duration::from_secs(120)).await.unwrap();
         assert_eq!(out["code"], 23);
         let text = out["out"].as_str().unwrap();
         assert!(text.starts_with("\u{2026}\n"));

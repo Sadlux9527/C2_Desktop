@@ -22,6 +22,8 @@ export interface SnapshotRecord {
   afterTurnAtMs?: number;
   fileCount: number;
   skippedLarge: SkippedLargeFile[];
+  /** 项目里面的其他 Git 仓库，快照不收 */
+  skippedRepos?: string[];
   skippedIgnoredCount: number;
   skippedIgnoredSample: string[];
   ms: number;
@@ -64,6 +66,7 @@ export interface RestorePreview {
   otherSessionCount: number;
   protectedConflicts: ProtectedConflict[];
   skippedLarge: SkippedLargeFile[];
+  skippedRepos?: string[];
   skippedIgnoredCount: number;
   skippedIgnoredSample: string[];
 }

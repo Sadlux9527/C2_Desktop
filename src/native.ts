@@ -94,7 +94,8 @@ export function on<T extends NativeEvent["type"] | "*">(
 }
 
 export class NativeError extends Error {
-  constructor(public op: string, message: string) { super(message); this.name = "NativeError"; }
+  op: string;
+  constructor(op: string, message: string) { super(message); this.name = "NativeError"; this.op = op; }
 }
 
 /** 调一个原生操作。超时（默认 60 秒）或原生报错都抛 NativeError。 */

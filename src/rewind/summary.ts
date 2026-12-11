@@ -1,7 +1,7 @@
 import type { SnapshotRecord, RestoreDiffItem, RestorePreview } from "./types";
 
 /** 将快照跳过信息（被忽略文件 + 超限大文件）格式化为简短可读说明。 */
-export function formatSnapshotSkipSummary(s: Pick<SnapshotRecord, "skippedLarge" | "skippedIgnoredCount" | "skippedIgnoredSample">): string {
+export function formatSnapshotSkipSummary(s: Pick<SnapshotRecord, "skippedLarge" | "skippedRepos" | "skippedIgnoredCount" | "skippedIgnoredSample">): string {
   const parts: string[] = [];
   if (s.skippedIgnoredCount > 0) {
     const sample = s.skippedIgnoredSample.slice(0, 3).join("、");
@@ -14,6 +14,7 @@ export function formatSnapshotSkipSummary(s: Pick<SnapshotRecord, "skippedLarge"
       .join("、");
     parts.push(`跳过 ${s.skippedLarge.length} 个超过上限的大文件：${sample}`);
   }
+  if (s.skippedRepos?.length) parts.push(`跳过 ${s.skippedRepos.length} 个里面的 Git 仓库：${s.skippedRepos.slice(0, 3).join("、")}`);
   return parts.join("；");
 }
 

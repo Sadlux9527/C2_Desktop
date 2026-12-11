@@ -944,7 +944,7 @@ export function Composer({ home }: { home?: boolean }) {
                 <>
                   <label className="rwcheck" title={skipSummary || "包含命令与脚本修改的文件"}>
                     <input type="checkbox" checked={restoreFiles} disabled={rwBusy} onChange={(e) => setRestoreFiles(e.target.checked)} />
-                    <span>同时恢复工作区快照（含脚本改动{rwSnap.rec.skippedLarge.length ? ` · 跳过 ${rwSnap.rec.skippedLarge.length} 个大文件` : ""}）</span>
+                    <span>同时恢复工作区快照（含脚本改动{rwSnap.rec.skippedLarge.length ? ` · 跳过 ${rwSnap.rec.skippedLarge.length} 个大文件` : ""}{rwSnap.rec.skippedRepos?.length ? ` · 跳过 ${rwSnap.rec.skippedRepos.length} 个里面的 Git 仓库` : ""}）</span>
                   </label>
                   <button type="button" className="act" disabled={rwBusy} onClick={() => runSnapshotRestore(rwSnap.rec, true)}>
                     {rwBusy ? "计算差异…" : "仅恢复文件"}

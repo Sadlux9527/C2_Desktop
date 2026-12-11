@@ -77,6 +77,9 @@ fn read(a: &Value) -> R {
 static WRITE_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 fn atomic_write(p: &Path, data: &[u8], _private: bool) -> std::io::Result<()> {
+    // 符号链接写到它指的那个文件里，链接本身留着（改名盖上去会把链接换成普通文件）
+    let target = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let p = target.as_path();
     let (tmp, mut file) = loop {
         let id = WRITE_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let tmp = p.with_file_name(format!(".c2tmp-{}-{id}", std::process::id()));
@@ -231,6 +234,18 @@ mod tests {
         let result = list(&args).unwrap();
         assert_eq!(result["path"], shown(dir.path()));
         assert_eq!(result["entries"][0]["name"], "preview.txt");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_through_a_symlink_keeps_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, link) = (dir.path().join("AGENTS.md"), dir.path().join("CLAUDE.md"));
+        std::fs::write(&file, "old").unwrap();
+        std::os::unix::fs::symlink("AGENTS.md", &link).unwrap();
+        write(&json!({ "path": link.to_str().unwrap(), "text": "new" })).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
     }
 
     #[test]

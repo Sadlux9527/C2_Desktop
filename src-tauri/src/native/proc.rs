@@ -88,18 +88,18 @@ fn effective_path(explicit: Option<&str>) -> std::ffi::OsString {
 }
 
 /// 超时后连同它拉起的子进程一起停，不然子进程还占着输出管道，读输出会一直等下去。
-fn kill_tree(child: &mut std::process::Child) {
+/// 子进程要自成一个进程组（process_group(0)）。
+pub(crate) fn kill_tree(pid: u32) {
     #[cfg(unix)]
     unsafe {
-        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()])
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()])
             .creation_flags(0x0800_0000).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
-    let _ = child.kill();
 }
 
 #[derive(Default)]
@@ -240,7 +240,8 @@ pub fn run(a: &Value) -> R {
         std::thread::sleep(remaining.min(Duration::from_millis(10)));
     };
     if timed_out && !child_done {
-        kill_tree(&mut child);
+        kill_tree(child.id());
+        let _ = child.kill();
         status = child.wait().ok();
     }
     let out = out.finish();

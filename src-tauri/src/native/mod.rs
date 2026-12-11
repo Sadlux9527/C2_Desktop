@@ -5,6 +5,7 @@
 mod fs;
 mod ocr;
 mod proc;
+pub(crate) use proc::kill_tree;
 mod pty;
 mod tree;
 mod win;
