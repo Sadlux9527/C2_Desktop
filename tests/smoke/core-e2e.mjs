@@ -380,7 +380,7 @@ test('每日备份：一天一次，只留几份，断在半路不留残件，�
 test('定时任务：到点发一次，刷新后不重复', async () => {
   C.on.chat_send = (m) => { C.event('accepted', m.id); C.event('started', '', '00000000-0000-0000-0000-00000000000b'); };
   const now = new Date(), at = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  await js(`await app.auto.saveSchedules([{ id: "s1", n: "日报", v: "写一份日报", folder: "", at: ${q(at)}, days: "daily", on: true, last: "" }])`);
+  await js(`await app.auto.editSchedules(() => [{ id: "s1", n: "日报", v: "写一份日报", folder: "", at: ${q(at)}, days: "daily", on: true, last: "" }])`);
   await until('到点触发', () => C.count('chat_send') === 1, 50_000);
   assert.equal(C.last('chat_send').text, '写一份日报');
   assert.match(corePrefs(home1).schedules[0].last, /^\d{4}-\d\d-\d\d$/);

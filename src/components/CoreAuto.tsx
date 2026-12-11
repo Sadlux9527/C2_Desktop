@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { invoke } from "@tauri-apps/api/core";
 import { writeParentPrefs } from "../bridge";
 import { useConn } from "../core/conn";
-import { onSchedules, runSchedule, saveSchedules, schedules } from "../core/auto";
+import { editSchedules, onSchedules, runSchedule, schedules } from "../core/auto";
 import { backup, backupPrefs, backupWhen, listBackups, restore, useLocalBackup } from "../core/local-backup";
 import { nextRun, type Schedule, type ScheduleRun } from "../core/schedule";
 import { useC2 } from "../store";
@@ -100,7 +100,7 @@ function NewTask({ folders, onDone }: { folders: string[]; onDone: () => void })
           {[...new Set([t.folder, ...folders].filter(Boolean) as string[])].map((f) => <option key={f} value={f}>{base(f)}</option>)}
         </select>
         <button type="button" className="p-btn" onClick={onDone}>取消</button>
-        <button type="button" className="p-btn primary" disabled={!ok} onClick={() => void saveSchedules([...schedules(), { ...t, n: t.n.trim() }]).then(onDone)}>保存</button>
+        <button type="button" className="p-btn primary" disabled={!ok} onClick={() => void editSchedules((all) => [...all, { ...t, n: t.n.trim() }]).then(onDone)}>保存</button>
       </div>
     </fieldset>
   );
@@ -112,8 +112,7 @@ export function SchedulesTab() {
   const [adding, setAdding] = useState(false);
   const folders = useC2((s) => s.prefs.folders), online = useOnline();
   useEffect(() => onSchedules(() => setList(schedules())), []);
-  const save = (fn: (all: Schedule[]) => Schedule[]) => void saveSchedules(fn(schedules()));
-  const edit = (id: string, patch: Partial<Schedule>) => save((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const edit = (id: string, patch: Partial<Schedule>) => editSchedules((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   return (
     <div className="set-pane">
       <p className="set-d">到点自动开一个新对话并发出提示，Urd 要开着。</p>
@@ -136,14 +135,14 @@ export function SchedulesTab() {
               {[...new Set([s.folder, ...folders].filter(Boolean) as string[])].map((f) => <option key={f} value={f}>{base(f)}</option>)}
             </select>
             <button type="button" className="p-btn" disabled={!online || !(drafts[s.id] ?? s.v).trim()} onClick={async () => {
-              const prompt = drafts[s.id] ?? s.v;
-              const now = schedules().map((x) => x.id === s.id ? { ...x, v: prompt } : x);
-              if (drafts[s.id] !== undefined) { await saveSchedules(now); setDrafts((all) => { const next = { ...all }; delete next[s.id]; return next; }); }
+              const v = drafts[s.id];
+              await edit(s.id, v === undefined ? {} : { v }); // 没有草稿也排一下队：刚失焦存的那次可能还没写完
+              setDrafts((all) => { const next = { ...all }; delete next[s.id]; return next; });
               useC2.getState().closeSettings();
-              const task = now.find((x) => x.id === s.id);
+              const task = schedules().find((x) => x.id === s.id);
               if (task) void runSchedule(task);
             }}>立即运行</button>
-            <button type="button" className="p-btn danger" onClick={async () => { if (!s.v.trim() || await ask({ title: `删除定时任务「${s.n}」？`, ok: "删除", danger: true })) save((all) => all.filter((x) => x.id !== s.id)); }}>删除</button>
+            <button type="button" className="p-btn danger" onClick={async () => { if (!s.v.trim() || await ask({ title: `删除定时任务「${s.n}」？`, ok: "删除", danger: true })) void editSchedules((all) => all.filter((x) => x.id !== s.id)); }}>删除</button>
           </div>
           <RunLine s={s} />
         </fieldset>

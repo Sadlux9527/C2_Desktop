@@ -1,5 +1,5 @@
 import { chat, conv, fake, got, list, show } from "./mount";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SchedulesTab } from "../../src/components/CoreAuto";
 import { writeParentPrefs } from "../../src/bridge";
@@ -63,6 +63,21 @@ test("定时任务出错：写出出错的那句；自己停下的写被停下",
   await event("run-3", "status", "running");
   await event("run-3", "error", "stopped by the user");
   await expect.poll(() => card().element().textContent).toContain("被停下");
+});
+
+test("上一次修改还没写完又改一处，两处都存下来", async () => {
+  await setup();
+  let release!: () => void;
+  const gate = new Promise<void>((ok) => { release = ok; });
+  fake.on.core_prefs = async ({ patch }) => {
+    if (patch) { await gate; fake.prefs = { ...fake.prefs, ...patch }; }
+    return fake.prefs;
+  };
+  onTestFinished(() => { delete fake.on.core_prefs; });
+  await userEvent.click(card().getByRole("switch", { name: "启用 日报" }));
+  await userEvent.click(card().getByRole("radio", { name: "工作日" }));
+  release();
+  await expect.poll(() => (fake.prefs.schedules as Schedule[])[0]).toMatchObject({ on: false, days: "weekdays" });
 });
 
 test("卡片上写下次运行的时间；停用的不写", async () => {

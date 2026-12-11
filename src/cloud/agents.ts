@@ -197,6 +197,16 @@ export function agentErr(text: string): boolean {
 /** 新对话回到 Claude（store.ts 的 newChat 调） */
 export function resetNewAgent() { if (get().newAgent !== "claude") set({ newAgent: "claude" }); }
 
+/** 断线：还在准备、在等结果的登录和退出不会有下文了。链接已经给出来的不动：在浏览器里登好，连上后问到了照样提示 */
+export function offlineAgents() {
+  set({ asking: false });
+  const { wait, dialog, state } = get();
+  if (dialog ? dialog.login && !dialog.sent : find(state, wait)?.login) return;
+  if (dialog) agentErr("连接断了，登录没有完成。连上后请再点一次登录。");
+  pasted = "";
+  set({ wait: "", dialog: null });
+}
+
 /** 换账号：上一个账号的助手状态、弹窗、等待中的登录都清掉，晚到的推送不收 */
 export function resetAgents() {
   epoch++;

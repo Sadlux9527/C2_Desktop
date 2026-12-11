@@ -110,6 +110,31 @@ test("同一天第二次上线只收到 online 也会查询助手", async () => 
   await expect.poll(() => got("agents_get")).toEqual([{ t: "agents_get" }]);
 });
 
+test("断线：云端设置的按钮放开，准备中的登录收掉；链接已经给了的留着", async () => {
+  await settings();
+  await agents([codex]);
+  await page.getByRole("button", { name: "获取云端容器" }).click();
+  const preparing = page.getByRole("button", { name: "正在准备…" });
+  await expect.element(preparing).toBeDisabled();
+  await row("ChatGPT").getByRole("button", { name: "登录", exact: true }).click();
+  await expect.element(login("ChatGPT").getByText("正在准备登录…")).toBeVisible();
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await expect.element(login("ChatGPT")).not.toBeInTheDocument();
+  await expect.element(preparing).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "获取云端容器" })).toBeEnabled();
+  await page.getByRole("button", { name: "确定", exact: true }).click();
+
+  await push("c2ly-status", "online");
+  await row("ChatGPT").getByRole("button", { name: "登录", exact: true }).click();
+  await agents([{ ...codex, login: { url: loginUrl, code: "ABCD-1234", expires_at: expires() } }]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  await expect.element(login("ChatGPT").getByText("ABCD-1234", { exact: true })).toBeVisible();
+  await agents([signedCodex]);
+  await expect.element(page.getByText(/^ChatGPT 已登录/)).toBeVisible();
+  await page.getByRole("button", { name: "确定", exact: true }).click();
+});
+
 test("ChatGPT 登录显示一次性码和链接，成功后首页在云端使用 ChatGPT", async () => {
   await settings();
   await agents([codex]);

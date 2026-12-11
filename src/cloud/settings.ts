@@ -156,6 +156,9 @@ export function onSettingsError(text: string, account: any, here: boolean): { ha
   return { handled: here, clearLink: false };
 }
 
+/** 断线：发出去的不会再有回答了，按钮都放开 */
+export function offlineCloudSet() { set({ cloudBusy: false, acctBusy: false, plugBusy: "", memBusy: "" }); }
+
 /** 换账号：这些都是上一个账号的 */
 export function resetCloudSet() {
   set({ memory: null, memBusy: "", plugins: null, plugBusy: "", plugQ: "", cloudBusy: false, acctBusy: false, code: "", error: "" });

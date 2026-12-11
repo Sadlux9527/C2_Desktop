@@ -19,6 +19,7 @@ const typing = () => {
 };
 
 // ---- 移到这台电脑 ----
+/** 没移成的，这次连着的时候不再试；重新上线再来 */
 const failed = new Set<string>();
 export async function moveTick() {
   const s = st(), p = readParentPrefs() || {}, minutes = Number(s.usage?.move_min) || 0;
@@ -57,18 +58,17 @@ export const schedules = (): Schedule[] => readParentPrefs()?.schedules || [];
 const scheduleListeners = new Set<() => void>();
 /** 定时任务的设置改了（包括跑完记结果）：设置页用来重读 */
 export const onSchedules = (fn: () => void) => { scheduleListeners.add(fn); return () => { scheduleListeners.delete(fn); }; };
-export const saveSchedules = async (list: Schedule[]) => {
-  const ok = await writeParentPrefs({ schedules: list });
-  for (const fn of scheduleListeners) fn();
-  return ok;
-};
+let writes: Promise<unknown> = Promise.resolve();
+/** 改定时任务，一条一条写：每次都读上一次写完的设置，不会拿旧的盖掉新的 */
+export const editSchedules = (edit: (all: Schedule[]) => Schedule[]) =>
+  (writes = writes.catch(() => {}).then(async () => {
+    await writeParentPrefs({ schedules: edit(schedules()) });
+    for (const fn of scheduleListeners) fn();
+  }));
 
 /** 改最近一次运行的记录；中间又跑了新的一次就不动 */
-// 一条一条写：每次都读上一次写完的设置，不会拿旧的盖掉新的
-let runWrites: Promise<unknown> = Promise.resolve();
 const patchRun = (id: string, at: number, patch: Partial<ScheduleRun>) =>
-  (runWrites = runWrites.catch(() => {}).then(() =>
-    saveSchedules(schedules().map((x) => (x.id === id && x.run?.at === at ? { ...x, run: { ...x.run, ...patch } } : x)))));
+  editSchedules((all) => all.map((x) => (x.id === id && x.run?.at === at ? { ...x, run: { ...x.run, ...patch } } : x)));
 
 /** 定时任务开的对话：等它这一轮结束，记下结果。Urd 关了就不等了，记录停在「发出了」 */
 const watching = new Map<string, { id: string; at: number; ran: boolean }>();
@@ -96,7 +96,7 @@ export async function runSchedule(task: Schedule) {
   const at = Date.now();
   try {
     // 先记下今天跑过再发：中途退出也不会再跑一次
-    await saveSchedules(schedules().map((x) => (x.id === task.id ? { ...x, last: dayKey(new Date(at)), run: { at, state: "sent" } } : x)));
+    await editSchedules((all) => all.map((x) => (x.id === task.id ? { ...x, last: dayKey(new Date(at)), run: { at, state: "sent" } } : x)));
     st().newChat();
     if (task.folder) st().setPick({ folder: task.folder });
     if (getAttentionPrefs().notifyEnabled && !document.hasFocus()) transport.invoke("notify", { title: "Urd", body: `定时任务“${task.n}”已开始`, sound: false }).catch(() => {});
@@ -138,7 +138,7 @@ export function startAuto() {
   transport.on("c2ly-usage", queueCheck);
   transport.on("c2ly-status", (raw) => {
     if (String(raw).startsWith("online")) setTimeout(() => void backup(), 3000);
-    else { clearTimeout(timer); timer = undefined; there = null; }
+    else { clearTimeout(timer); timer = undefined; there = null; failed.clear(); }
   });
   setInterval(() => void moveTick(), 2 * 60_000);
   setInterval(() => void backup(), 30 * 60_000);

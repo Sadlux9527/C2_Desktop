@@ -4,7 +4,8 @@ import { adoptFormer } from "../cloud/convs";
 import { setOnline } from "../cloud/files";
 import { PROXY_BAD, onProxyStatus, watchNetworkBack } from "../cloud/net";
 import { expiryReminder, fetchResets } from "../cloud/resets";
-import { fetchAgents } from "../cloud/agents";
+import { fetchAgents, offlineAgents } from "../cloud/agents";
+import { offlineCloudSet } from "../cloud/settings";
 import { ask } from "../components/ui";
 import { lostRewinds, resendUnacked, type Waiting } from "../cloud/send";
 import type { SetC2, GetC2 } from "./types";
@@ -74,7 +75,7 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     const prev = get().status;
     const stoppedWithError = isCoreMode && raw.startsWith("stopped|");
     set({ status: next, ...(stoppedWithError ? { consents: [], consentReplies: new Set<string>() } : {}) });
-    if (next !== "online") { cancelHistory(); cancelExports(); }
+    if (next !== "online") { cancelHistory(); cancelExports(); offlineCloudSet(); offlineAgents(); }
     setOnline(next === "online");
     if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
