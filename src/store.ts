@@ -145,6 +145,9 @@ export const useC2 = create<C2State>((set, get, api) => {
     }
     const page = msg.session ? peekHistoryHead(msg.session, s.prefs.active) : null;
     const head = page ? page.events.at(-1)?.id ?? 0 : undefined;
+    // 其他助手的对话接着发：Claude 的模型和强度只给 Claude，这里换成那个助手自己的（照官方 3e596fc）
+    const conv = msg.session ? s.sessions.find((c) => c.id === msg.session) : null;
+    if (isOtherAgent(conv)) msg = { ...msg, model: agentPick("model", conv!.agent!), effort: agentPick("effort", conv!.agent!) };
     return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : msg.agent ? "cloud" : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, {
       hold: reconnecting(), isActive: () => get().prefs.active === s.prefs.active, head, onCreated,
     });

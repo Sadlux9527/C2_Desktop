@@ -1,7 +1,7 @@
 import { chat, conv, fake, got, history, list, push, show } from "./mount";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { fetchAgents, resetAgents, type AgentInfo } from "../../src/cloud/agents";
+import { fetchAgents, resetAgents, setAgentPick, type AgentInfo } from "../../src/cloud/agents";
 import { AgentLoginDialog } from "../../src/components/AgentLogin";
 import { Chat } from "../../src/components/Chat";
 import { CloudTab } from "../../src/components/CloudSettings";
@@ -294,6 +294,34 @@ test("新对话发送所选模型和强度，已移除的模型按默认发送",
   await send("模型移除之后");
   await expect.poll(() => sent("模型移除之后")).toMatchObject({ agent: "codex", model: null, effort: "high" });
   await finish("模型移除之后", "default-model");
+});
+
+test("已开始的 ChatGPT 对话接着发：带它自己的模型和强度，Claude 的对话照旧带 Claude 的", async () => {
+  await show(<><Chat /><Composer /></>);
+  await agents([signedCodex]);
+  setAgentPick("model", "codex", "advanced");
+  setAgentPick("effort", "codex", "high");
+  state().setPick({ model: "opus", effort: "max" });
+  await list(conv("codex-conv", "ChatGPT 对话", { agent: "codex" }), conv("claude-conv", "Claude 对话"));
+  try {
+    state().open("codex-conv");
+    await history("codex-conv", []);
+    await send("接着问 ChatGPT");
+    await expect.poll(() => sent("接着问 ChatGPT")).toMatchObject({ session: "codex-conv", model: "advanced", effort: "high" });
+    await event("", "accepted", sent("接着问 ChatGPT")!.id);
+
+    await state().sendToSession("codex-conv", "从别处发给 ChatGPT");
+    expect(sent("从别处发给 ChatGPT")).toMatchObject({ session: "codex-conv", model: "advanced", effort: "high" });
+    await event("", "accepted", sent("从别处发给 ChatGPT")!.id);
+
+    state().open("claude-conv");
+    await history("claude-conv", []);
+    await send("接着问 Claude");
+    await expect.poll(() => sent("接着问 Claude")).toMatchObject({ session: "claude-conv", model: "opus", effort: "max" });
+    await event("", "accepted", sent("接着问 Claude")!.id);
+  } finally {
+    state().setPick({ model: "", effort: "" });
+  }
 });
 
 test("选着 ChatGPT 时运行定时任务，请求仍省略 agent", async () => {

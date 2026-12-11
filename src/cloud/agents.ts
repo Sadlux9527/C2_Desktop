@@ -77,7 +77,7 @@ export function agentForNew(cloud: boolean, place: string): string | null {
   return cloud && place === "cloud" && id !== "claude" && canPick(id) ? id : null;
 }
 
-// ---- 每个助手的模型和强度（只对新对话）：按助手分开记在本机 ----
+// ---- 每个助手的模型和强度：新对话在输入框旁选，那个助手的对话接着发也带它（store.ts 的 chatSend）；按助手分开记在本机 ----
 const PICKS_KEY = "c2-refresh-agent-picks";
 type Picks = { model: Record<string, string>; effort: Record<string, string> };
 function readPicks(): Picks {
