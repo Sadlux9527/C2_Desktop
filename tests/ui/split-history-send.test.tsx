@@ -1,5 +1,5 @@
 import { chat, conv, fake, got, history, list, push, show } from "./mount";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
 import { SplitPane } from "../../src/components/SplitPane";
@@ -123,4 +123,36 @@ test("分屏右侧回答中按 Esc 同样连按两次才停，点停止按钮一
     { t: "chat_stop", session: "s" },
     { t: "chat_stop", session: "s" },
   ]);
+});
+
+test.each([
+  { engine: "新引擎", old: false },
+  // 旧引擎（WebKit 26.2、WebView2 123 以前）不认 field-sizing，走脚本量高度那一路
+  { engine: "旧引擎", old: true },
+])("分屏输入框（$engine）：打多行变高，行太多就在框里滚，清空后变回一行高", async ({ old }) => {
+  const id = `grow-${old}`;
+  const off = document.createElement("style");
+  if (old) {
+    off.textContent = ".composer textarea { field-sizing: fixed !important; }";
+    document.head.append(off);
+    const supports = CSS.supports.bind(CSS);
+    vi.spyOn(CSS, "supports").mockImplementation(((a: string, b?: string) => (a === "field-sizing" ? false : b === undefined ? supports(a) : supports(a, b))) as typeof CSS.supports);
+  }
+  onTestFinished(() => { off.remove(); vi.restoreAllMocks(); });
+  await list(conv(id));
+  state().openSplit(id);
+  await show(<SplitPane />);
+  await history(id, seal([user("右边的对话")]));
+  const box = page.getByPlaceholder(/发消息给/);
+  await expect.element(box).toBeVisible();
+  const el = box.element() as HTMLTextAreaElement;
+  const one = el.getBoundingClientRect().height;
+  await userEvent.fill(box, "一\n二\n三\n四");
+  await expect.poll(() => el.getBoundingClientRect().height).toBeGreaterThan(one);
+  const four = el.getBoundingClientRect().height;
+  await userEvent.fill(box, Array.from({ length: 40 }, (_, i) => `第 ${i} 行`).join("\n"));
+  await expect.poll(() => el.scrollHeight).toBeGreaterThan(el.clientHeight);
+  expect(el.getBoundingClientRect().height).toBeGreaterThan(four);
+  await userEvent.fill(box, "");
+  await expect.poll(() => el.getBoundingClientRect().height).toBe(one);
 });

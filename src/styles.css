@@ -1903,6 +1903,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-3); }
 .split-col { padding: 12px 18px 28px; }
 .split-dock { flex: none; padding: 8px 28px 12px 18px; background: var(--canvas); border-top: var(--hairline) solid var(--border-2); }
 .split-dock .composer { margin-top: 0 !important; }
+.split-dock .composer textarea { max-height: 160px; }
 
 /* ---- 顶栏按钮（12-01，12-02 整理）：照 DSH header-band，右上角只留「对话 / 轨迹」、⋯ 视图菜单、工作区图标；
    28px 无底板图标、悬停才出底板。工作区打开时不加底板，只把图标转成正文色，靠图里那条线的位置看开合 ---- */

@@ -26,6 +26,7 @@ import { keepRow, pinRow } from "../chat-scroll";
 import { useEscStop } from "../esc-stop";
 import { centerFindHit, type FindHostProps, type FindStep } from "../chat-find";
 import { ChatFind } from "./ChatFind";
+import { useGrowFallback } from "./Composer";
 
 export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
   const s = useC2(useShallow((st) => ({
@@ -102,12 +103,7 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
     ro.observe(col);
     return () => ro.disconnect();
   }, [s.id]);
-  useEffect(() => {
-    const el = ta.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 160) + "px";
-  }, [text]);
+  useGrowFallback(ta, text);
   const local = useLocalLinks();
   useLayoutEffect(() => { hydrateLocalImages(box.current); }, [s.items]);
 
