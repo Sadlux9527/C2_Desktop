@@ -10,7 +10,6 @@
 // 项目 id = 「C2 账号 + 文件夹真实路径」的 SHA-256 前 16 位：同名文件夹、换账号都分得开。
 import { create } from "zustand";
 import * as native from "../native";
-import { useC2 } from "../store";
 import { books, decks, extract, kindOf, newId as attId, ocrPage, officeNow, unsupportedHint, type Att } from "../attach/extract";
 import { baseName } from "../paths";
 import { rawBlock, type SentAttachment } from "../attach/format";
@@ -97,23 +96,21 @@ const changed = () => { projInfoCache.clear(); useProject.getState().bump(); };
 
 // ---------- 项目 ----------
 
-export interface ProjectInfo { id: string; folder: string; account: string; name: string; created: number }
+export interface ProjectInfo { id: string; folder: string; name: string; created: number }
 
 const idCache = new Map<string, Promise<{ id: string; real: string }>>();
-const account = () => useC2.getState().prefs?.active || "default";
 
-/** 文件夹 → 项目 id（不建目录）。 */
-export function projectId(folder: string, acct = account()): Promise<{ id: string; real: string }> {
-  const key = acct + "\n" + folder;
-  let p = idCache.get(key);
+/** 文件夹 → 项目 id（不建目录）。换账号还是同一个项目。 */
+export function projectId(folder: string): Promise<{ id: string; real: string }> {
+  let p = idCache.get(folder);
   if (!p) {
     p = (async () => {
       const st = await native.stat(folder);
       const real = st.realpath || folder.replace(/\/+$/, "");
-      return { id: "p" + (await sha256(acct + "\n" + real)).slice(0, 16), real };
+      return { id: "p" + (await sha256(real)).slice(0, 16), real };
     })();
-    p.catch(() => idCache.delete(key));
-    idCache.set(key, p);
+    p.catch(() => idCache.delete(folder));
+    idCache.set(folder, p);
   }
   return p;
 }
@@ -125,7 +122,7 @@ export async function getProject(folder: string, create = false): Promise<Projec
   const info = await readJson<ProjectInfo>(rel(id, "project.json"));
   if (info) { projInfoCache.set(id, info); return info; }
   if (!create) { projInfoCache.set(id, null); return null; }
-  const fresh: ProjectInfo = { id, folder: real, account: account(), name: baseName(real), created: Date.now() };
+  const fresh: ProjectInfo = { id, folder: real, name: baseName(real), created: Date.now() };
   await writeJson(rel(id, "project.json"), fresh);
   projInfoCache.set(id, fresh);
   return fresh;
@@ -344,6 +341,7 @@ export function refreshSources(pid: string): Promise<{ rebuilt: number; missing:
       try { st = await native.stat(s.path); } catch { continue; }
       if (!st.exists) {
         missing++;
+        indexes.get(pid)?.idx.removeSource(s.id);
         if (s.status !== "missing") {
           updates.set(s.id, { origIndexed: s.indexed, entry: { ...s, status: "missing", error: "原文件不在了" } });
         }

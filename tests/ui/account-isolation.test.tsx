@@ -5,6 +5,7 @@ import { Composer } from "../../src/components/Composer";
 import { useC2 } from "../../src/store";
 import { cloudList } from "../../src/cloud/files";
 import { cloudTermLive, endCloudTerm, openCloudTerm } from "../../src/cloud/term";
+import { CloudChangesTab } from "../../src/components/CloudPanel";
 import { addUpload, dropUpload, useUploads } from "../../src/cloud/upload";
 
 const state = useC2.getState;
@@ -93,4 +94,15 @@ test("the same conversation id in the new account does not paint the old account
   await list(conv("equal-id"));
   state().open("equal-id");
   expect(state().items.some((item) => item.k === "user")).toBe(false);
+});
+
+test("切账号以后，云端的 Git 那块不再是旧账号的仓库", async () => {
+  await show(<CloudChangesTab all={[]} />);
+  await userEvent.click(page.getByRole("button", { name: "查看仓库" }));
+  await expect.poll(() => got("shell_run")).toHaveLength(1);
+  await reply("shell_done", { id: got("shell_run")[0].id, code: 0, out: "### 旧账号的项目\tmain\n" });
+  await expect.element(page.getByText("旧账号的项目")).toBeVisible();
+  await state().switchAccount("c2");
+  await expect.poll(() => state().prefs.active).toBe("c2");
+  await expect.element(page.getByText("旧账号的项目")).not.toBeInTheDocument();
 });

@@ -2,10 +2,9 @@
 // 只在 C2 Cloud 开启时出现；桌面版内核走 Panel.tsx 原有标签页。
 // 规则照原版 panel.js：drawEdits / cloudUndo / drawCloudFiles / drawCloudFile（c2-frontend-cloud）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useC2 } from "../store";
-import { cloudShell, gitCmd, GIT_LIST, okBranch, parseGitList, type GitRepo } from "../cloud/shell";
+import { cloudShell, gitCmd, GIT_LIST, okBranch, parseGitList, useGit, type GitRepo } from "../cloud/shell";
 import { buildDiffRows, diffLines, splitLines } from "../activity";
 import { highlight } from "../highlight";
 import * as native from "../native";
@@ -135,9 +134,7 @@ export function CloudChangesTab({ all }: { all: CloudRecord[] }) {
 
 // ---- Git（云端容器里）----
 // 工作文件夹和下面两层里的仓库：分支、改动，常用几步各一个按钮。每步和输入框的 ! 走同一个 shell_run
-// （一次一条，最长 2 分钟）。规则照原版 panel.js 的 gitBox。状态放模块里：切标签再回来还在。
-interface GitState { repos: GitRepo[] | null; at: number; busy: string; out: string }
-const useGit = create<GitState>(() => ({ repos: null, at: 0, busy: "", out: "" }));
+// （一次一条，最长 2 分钟）。规则照原版 panel.js 的 gitBox。
 
 async function gitList(quiet: boolean) {
   if (!quiet) useGit.setState({ busy: "list" });

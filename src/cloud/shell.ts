@@ -1,6 +1,7 @@
 // 在云端容器里跑一条命令（输入框的 `!`、面板的 Git）：服务器以你的身份在工作文件夹里跑，最长 2 分钟，
 // 回一次 shell_done。只发一次、断线也不重发：命令不能跑两遍。规则照原版 cli.js 的 cloudShell / runBang。
 import { transport } from "../bridge";
+import { create } from "zustand";
 import { newId } from "./files";
 
 export interface ShellAnswer { code?: number | null; out?: string; timed_out?: boolean; error?: string }
@@ -18,6 +19,7 @@ export function onShellDone(text: string) {
 
 export function resetCloudShell() {
   for (const end of waits.values()) end({ error: "已切换账号" });
+  useGit.setState({ repos: null, at: 0, busy: "", out: "" });
 }
 
 function run(command: string, wait: number): Promise<ShellAnswer> {
@@ -81,3 +83,7 @@ export const gitCmd = {
   },
   push: (dir: string) => git(dir) + " push -u origin HEAD 2>&1",
 };
+
+/** 云端文件页的 Git 那一块。放模块里：切标签再回来还在 */
+interface GitState { repos: GitRepo[] | null; at: number; busy: string; out: string }
+export const useGit = create<GitState>(() => ({ repos: null, at: 0, busy: "", out: "" }));

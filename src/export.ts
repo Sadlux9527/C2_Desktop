@@ -1,5 +1,6 @@
 // 会话导出格式化（照 c2-frontend/export.js）：Markdown、独立 HTML、完整 JSONL 转 Markdown。
 import type { Session } from "./store";
+import { said } from "./timeline";
 
 export interface RawEvent {
   id?: number;
@@ -106,6 +107,16 @@ export function exportToMarkdown(title: string, conv: Partial<Session>, events: 
         } catch { /* ignore */ }
         break;
       }
+      case "approve": {
+        const v = jsonOf(r.text);
+        head("claude", r.at);
+        out.push(`**想执行：** ${code(String(v.title || v.command || "一个操作").slice(0, 300))}`, "");
+        break;
+      }
+      case "answer":
+        head("user", r.at);
+        out.push(said(jsonOf(r.text)), "");
+        break;
       case "compaction":
         out.push("---", "_上下文已压缩_", "");
         break;
@@ -138,6 +149,17 @@ export function exportToHtml(title: string, conv: Partial<Session>, events: RawE
     } else if (r.kind === "file") {
       const v = jsonOf(r.text);
       blocks.push(`<div class="step">📄 ${escHtml([v.name || v.path, v.note].filter(Boolean).join(" · "))}</div>`);
+    } else if (r.kind === "question") {
+      for (const q of jsonOf(r.text).questions || []) {
+        blocks.push(`<div class="m ai">${escHtml([`提问：${q.question}`, ...(q.options || []).map((o: any) => `- ${o.label}`)].join("\n"))}</div>`);
+      }
+    } else if (r.kind === "plan") {
+      blocks.push(`<div class="m ai">${escHtml(`计划\n${jsonOf(r.text).plan || ""}`)}</div>`);
+    } else if (r.kind === "approve") {
+      const v = jsonOf(r.text);
+      blocks.push(`<div class="step">想执行：${escHtml(String(v.title || v.command || "一个操作").slice(0, 300))}</div>`);
+    } else if (r.kind === "answer") {
+      blocks.push(`<div class="m user">${escHtml(said(jsonOf(r.text)))}</div>`);
     } else if (r.kind === "error" || r.kind === "budget") {
       blocks.push(`<p class="sys err">⚠️ ${escHtml(r.text)}</p>`);
     }

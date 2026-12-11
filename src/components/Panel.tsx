@@ -272,7 +272,8 @@ function DetailsTab({ root, changes }: { root: string; changes: ActivityRecord[]
 
   useEffect(() => {
     if (!root) { setBranch(""); return; }
-    if (gitBranchCache.has(root)) { setBranch(gitBranchCache.get(root)!); return; }
+    // 先显示上次的，读到新的再换
+    setBranch(gitBranchCache.get(root) ?? "");
     let dead = false;
     native.runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, timeoutMs: 6000 })
       .then((r) => {

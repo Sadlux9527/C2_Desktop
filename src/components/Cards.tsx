@@ -1,6 +1,6 @@
 // 提问与计划卡片（按 DSH question-card.css 改版：14px 圆角、顶部灰底标题带、分隔线列表选项、统一底栏）。
 import { memo, useState } from "react";
-import type { Item } from "../timeline";
+import { said, type Item } from "../timeline";
 import { useC2 } from "../store";
 import { md } from "../markdown";
 import { CheckIcon, PlanIcon } from "./icons";
@@ -8,15 +8,6 @@ import { useArrive } from "./Motion";
 import { DiffView } from "./Cloud";
 
 type Card = Extract<Item, { k: "card" }>;
-
-function said(v: any) {
-  if (v.stopped) return "已停止，没有回答";
-  if (v.typed) return "已改为在输入框回复";
-  if (v.skipped) return "没有回答，Claude 自己决定";
-  if (v.act) return v.approve ? "已允许" : "已拒绝";
-  if ("approve" in v) return (v.approve ? "已批准，计划模式已关闭" : "已发回修改") + (v.feedback ? "：" + v.feedback : "");
-  return "已回答：" + Object.values(v.answers || {}).join("；");
-}
 
 export const CardView = memo(function CardView({ item }: { item: Card }) {
   const answer = useC2((s) => s.answer);

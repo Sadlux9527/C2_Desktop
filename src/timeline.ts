@@ -602,3 +602,13 @@ export class Timeline {
     this.head = s;
   }
 }
+
+/** 提问、计划、权限卡片上你的决定 */
+export function said(v: any): string {
+  if (v.stopped) return "已停止，没有回答";
+  if (v.typed) return "已改为在输入框回复";
+  if (v.skipped) return "没有回答，Claude 自己决定";
+  if (v.act) return v.approve ? "已允许" : "已拒绝";
+  if ("approve" in v) return (v.approve ? "已批准，计划模式已关闭" : "已发回修改") + (v.feedback ? "：" + v.feedback : "");
+  return "已回答：" + Object.values(v.answers || {}).join("；");
+}

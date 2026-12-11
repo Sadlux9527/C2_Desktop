@@ -330,7 +330,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn shell_output_does_not_wait_for_a_job_left_in_the_background() {
-        let out = shell_output(sh("echo started; sleep 20 &"), Duration::from_secs(10)).await.unwrap();
+        let run = shell_output(sh("echo started; sleep 20 &"), Duration::from_secs(120));
+        let out = tokio::time::timeout(Duration::from_secs(10), run).await.unwrap().unwrap();
         assert_eq!(out["out"], "started\n");
     }
 

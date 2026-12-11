@@ -151,3 +151,20 @@ test("改动页自动换行开关：默认不换行，打开后长行折行并�
   await expect.poll(() => getComputedStyle(addRow).whiteSpace).toBe("pre");
   expect(JSON.parse(localStorage.getItem("c2-refresh") || "{}").diffWrap).toBe(false);
 });
+
+test("详情里的分支：再打开时是现在的分支", async () => {
+  let branch = "main";
+  fake.on.native = ({ op }: any) => {
+    if (op === "hello") return { ops: [], dataDir: "/data" };
+    if (op === "proc.run") return { code: 0, signal: 0, stdout: branch + "\n", stderr: "", truncated: false, timedOut: false, ms: 1 };
+    throw op;
+  };
+  st().setPanelTab("details");
+  await expect.element(page.getByText("main", { exact: true })).toBeVisible();
+  st().setPanelTab("files");
+  await expect.element(page.getByText("main", { exact: true })).not.toBeInTheDocument();
+  branch = "换了";
+  st().setPanelTab("details");
+  await expect.element(page.getByText("换了", { exact: true })).toBeVisible();
+  delete fake.on.native;
+});
