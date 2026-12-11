@@ -27,7 +27,7 @@ import {
   onCreated, onHistoryUsers, onIdle, onLanded, onRefused, rememberReturnNote, restoreUnacked,
   sendAcked, sendRewind, sendScope, takeBack, useOutbox, watchUnacked, whereOf, type SentFrom, type Unacked, type Waiting,
 } from "./cloud/send";
-import { displayTitle } from "./title";
+import { displayTitle, isPictureTitle, titleFromItems } from "./title";
 import { folderDisplayName } from "./sidebar/tree";
 import { useUiPrefs } from "./ui-prefs";
 import type { Session, MascotMood, C2State, Consent } from "./store/types";
@@ -103,6 +103,13 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (splitTl && splitTl.session === get().splitSession) {
       set({ splitItems: splitPending.length ? splitTl.items.concat(splitPending) : splitTl.items, ...extra });
     }
+  };
+  /** 只发了图片的对话，服务器的标题就一个 🖼：跑完或打开时按内容改个名 */
+  const namePictureChat = () => {
+    const c = get().sessions.find((x) => x.id === tl?.session);
+    if (!tl || !c || c.local || c.running || !isPictureTitle(c.title)) return;
+    const title = titleFromItems(tl.items);
+    if (title) get().rename(c.id, title);
   };
   const removeSplitEcho = (text: string, at?: number) => {
     const i = splitPending.findIndex((item) => item.text === text && (!at || at >= item.at - 60));
@@ -473,7 +480,9 @@ export const useC2 = create<C2State>((set, get, api) => {
         if (idleMsg) tl.note(idleMsg, "warn", true);
       }
       const hasMore = retained?.more ?? page.more;
-      sync({ hasMore, ...(finishHistory(tl, v.before, oldestId, hasMore) ? { loading: false, historyError: "" } : {}) }); return;
+      sync({ hasMore, ...(finishHistory(tl, v.before, oldestId, hasMore) ? { loading: false, historyError: "" } : {}) });
+      if (!v.before) namePictureChat();
+      return;
     }
     if (v.t !== "event") return;
     const kind: string = v.kind;
@@ -536,7 +545,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (was && v.text === "idle") {
         flash("happy");
         reportAttention("finished", `「${displayTitle(target?.title, "对话")}」已完成`, "Claude 已完成");
-        if (v.session === s.current) { flushStream(); tl?.expireCards(); sync(); }
+        if (v.session === s.current) { flushStream(); tl?.expireCards(); sync(); namePictureChat(); }
         if (v.session === s.splitSession) { flushSplitStream(); splitTl?.expireCards(); syncSplit(); }
         const dir = target?.folder || (v.session === s.current ? folderOf(get()) : "");
         const snapId = turnSnapshots.get(v.session);

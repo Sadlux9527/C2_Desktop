@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { displayTitle } from "../../src/title";
+import { displayTitle, titleFromItems } from "../../src/title";
 
 test.each([
   // 附件：有正文显示正文，没有就显示文件名；标签会被截断在任何地方
@@ -23,6 +23,10 @@ test.each([
   ["@src/components/a.tsx 报错", "a.tsx 报错"],
   ['@"my docs/新 方案.md" 看看', "新 方案.md 看看"],
   ['"/Users/me/my docs/新 方案.md" 看看', "新 方案.md 看看"],
+  // 只发了图片：服务器的标题就一个 🖼
+  ["🖼", "图片"],
+  ["🖼️", "图片"],
+  ["🖼 这张图哪里不对", "🖼 这张图哪里不对"],
   // 认不出的原样
   ["首页加载慢，看看原因", "首页加载慢，看看原因"],
   ["/goal 把测试修好", "/goal 把测试修好"],
@@ -33,4 +37,16 @@ test.each([
   [null, "（无标题）"],
 ])("%s", (raw, shown) => {
   expect(displayTitle(raw)).toBe(shown);
+});
+
+const user = (text: string) => ({ k: "user", id: 1, text, at: 0 }) as const;
+const ai = (text: string) => ({ k: "ai", id: 2, text, streaming: false, at: 0 }) as const;
+test.each([
+  ["只发图：用第一段回复的头一句", [user(""), ai("我正在核查全球站**后台**有没有这篇文章。现在先登录。")], "我正在核查全球站后台有没有这篇文章"],
+  ["图后面补了一句话：用那句话", [user(""), user("看看这个报错"), ai("好的。")], "看看这个报错"],
+  ["网址和文件名里的点不断句", [user(""), ai("absen.com 的 [首页](https://absen.com) 打不开")], "absen.com 的 首页 打不开"],
+  ["太长就截断", [user(""), ai("长".repeat(80))], "长".repeat(40) + "…"],
+  ["还没有回复", [user("")], ""],
+])("%s", (_name, items, title) => {
+  expect(titleFromItems(items)).toBe(title);
 });

@@ -1,4 +1,4 @@
-import { chat, conv, fake, got, list, push, show } from "./mount";
+import { chat, conv, fake, got, history, list, push, show } from "./mount";
 import { disk, put, useDisk } from "./disk";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -332,4 +332,27 @@ test("已经移除的工作区下面点「+」：先加回列表，再开新对�
   await userEvent.click(page.getByRole("button", { name: "在 plus-a 里新建对话" }));
   await expect.poll(() => calls).toEqual([["/tmp/plus-a", "/tmp/plus-b"]]);
   await expect.poll(() => useC2.getState().folder).toBe("/tmp/plus-a");
+});
+
+test("只发图片的对话标题是一个 🖼：打开后按内容改名，正在跑的等跑完", async () => {
+  const pic = [{ id: 1, kind: "user", text: "" }, { id: 2, kind: "attach", text: "1" }, { id: 3, kind: "text", text: "这是登录页的报错。先看日志" }];
+  await list(conv("pic", "🖼", { folder: "/work" }), conv("busy", "🖼", { folder: "/home", running: true }));
+  await expect.poll(rows).toEqual(expect.arrayContaining(["图片", "图片"]));
+
+  useC2.getState().open("pic");
+  await history("pic", pic);
+  await expect.poll(() => got("chat_rename")).toEqual([{ t: "chat_rename", session: "pic", title: "这是登录页的报错" }]);
+
+  useC2.getState().open("busy");
+  await history("busy", pic);
+  expect(got("chat_rename")).toHaveLength(1);
+  await chat({ t: "event", session: "busy", kind: "status", text: "idle" });
+  await expect.poll(() => got("chat_rename").at(-1)).toEqual({ t: "chat_rename", session: "busy", title: "这是登录页的报错" });
+});
+
+test("自己取过名字的对话不会被改名", async () => {
+  useC2.getState().open("h");
+  await history("h", [{ id: 1, kind: "user", text: "" }, { id: 2, kind: "text", text: "这是登录页的报错。" }]);
+  await chat({ t: "event", session: "h", kind: "status", text: "idle" });
+  expect(got("chat_rename")).toEqual([]);
 });
