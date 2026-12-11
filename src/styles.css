@@ -111,6 +111,9 @@ body { background: var(--canvas); color: var(--ink); font: var(--fs-l) / 1.5 var
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { cursor: default; opacity: 0.5; }
 input, textarea, select { font: inherit; color: inherit; }
+/* WebKit：页面缩放大于 100% 时，空输入框的占位文字宽度被多乘一次缩放，撑出横向滚动条挤掉占位文字。
+   要横着滚的（文件编辑器 .p-edit-area）自己写了 overflow: auto，类选择器优先 */
+textarea { overflow-x: hidden; }
 ::placeholder { color: var(--ink-4); opacity: 1; }
 /* 焦点环：统一一种颜色，不用强调色；只在键盘操作时出现 */
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }

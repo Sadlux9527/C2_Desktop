@@ -2,7 +2,10 @@ import { conv, fake, history, list, push, show } from "./mount";
 import { afterEach, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import App from "../../src/App";
+import { Composer } from "../../src/components/Composer";
 import { Consents } from "../../src/components/Consent";
+import { FileEditor } from "../../src/components/FileEditor";
+import { InstructionsTab } from "../../src/components/settings/InstructionsTab";
 import { Steps } from "../../src/components/Steps";
 import { useC2 } from "../../src/store";
 import { applyTheme, loadTheme } from "../../src/theme";
@@ -123,4 +126,26 @@ test("调大「界面字号」后，设置页、搜索框、右侧面板里的�
   await expect.element(searchInput).toBeVisible();
   await expect.poll(() => fontSize(searchInput.element())).toBeGreaterThan(beforeSearchInput);
   await expect.poll(() => fontSize(document.querySelector(".spal-row-title")!)).toBeGreaterThan(beforeSearchTitle);
+});
+
+test("页面缩放 115%、输入框空着：占位文字不被横向滚动条挤掉；文件编辑器的长行照样能横着滚", async () => {
+  applyTheme({ ...loadTheme(), zoom: 1.15 }, false, false);
+  useC2.setState({ instructions: "" });
+  await show(<><Composer /><InstructionsTab /><div style={{ height: "200px", display: "flex" }}><FileEditor root="/w" rel="long.txt" base={"x".repeat(2000)} onBack={() => {}} onSaved={() => {}} onDone={() => {}} /></div></>);
+  const main = page.getByRole("combobox").first();
+  const inst = page.getByPlaceholder("写下你的长期规则", { exact: false });
+  for (const [name, box] of [["主输入框", main], ["长期指令", inst]] as const) {
+    await expect.element(box).toBeVisible();
+    const el = box.element() as HTMLTextAreaElement;
+    expect(el.value, name).toBe("");
+    expect(el.scrollHeight, name).toBeLessThanOrEqual(el.clientHeight);
+    // 没有横向滚动条占掉底部
+    const cs = getComputedStyle(el);
+    // （clientHeight 取整，差不到一个像素是舍入）
+    expect(el.offsetHeight - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth) - el.clientHeight, name).toBeLessThan(1);
+  }
+  const editor = page.getByRole("textbox", { name: "编辑 long.txt" }).element();
+  expect(editor.scrollWidth).toBeGreaterThan(editor.clientWidth);
+  editor.scrollLeft = 500;
+  expect(editor.scrollLeft).toBeGreaterThan(0);
 });
