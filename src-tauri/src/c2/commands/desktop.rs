@@ -32,57 +32,23 @@ pub(crate) async fn pick_folder(app: AppHandle) -> Option<String> {
 }
 
 /// A system notification (the window decides when one is wanted).
+/// Tauri's notification plugin: shows under Urd's own name and icon (osascript showed
+/// "Script Editor"; the PowerShell toast used an app id Urd never registered).
 #[tauri::command]
-pub(crate) fn notify(title: String, body: String, sound: bool) {
+pub(crate) fn notify(app: tauri::AppHandle, title: String, body: String, sound: bool) {
+    use tauri_plugin_notification::NotificationExt;
     let clip = |s: &str| {
         s.chars()
             .filter(|c| !c.is_control())
             .take(200)
             .collect::<String>()
     };
-    let (title, body) = (clip(&title), clip(&body));
-    #[cfg(target_os = "macos")]
-    {
-        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!(
-            "display notification \"{}\" with title \"{}\"{}",
-            q(&body),
-            q(&title),
-            if sound { " sound name \"Glass\"" } else { "" }
-        );
-        let _ = spawn_and_reap(std::process::Command::new("osascript")
-            .args(["-e", &script])
-        );
+    let mut n = app.notification().builder().title(clip(&title)).body(clip(&body));
+    if sound {
+        // Windows doesn't know "Glass" and would go silent
+        n = n.sound(if cfg!(windows) { "Default" } else { "Glass" });
     }
-    #[cfg(target_os = "windows")]
-    {
-        let x = |s: &str| {
-            s.replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('\'', "&apos;")
-        };
-        let audio = if sound { "" } else { "<audio silent='true'/>" };
-        let ps = format!(
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
-             $x = New-Object Windows.Data.Xml.Dom.XmlDocument; \
-             $x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{}</toast>'); \
-             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('C2LY Desk').Show([Windows.UI.Notifications.ToastNotification]::new($x))",
-            x(&title), x(&body), audio
-        );
-        use std::os::windows::process::CommandExt;
-        let _ = spawn_and_reap(std::process::Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
-            .creation_flags(c2ly_core::CREATE_NO_WINDOW) // no window flashing up per notification
-        );
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = spawn_and_reap(std::process::Command::new("notify-send")
-            .args([&title, &body])
-        );
-        let _ = sound;
-    }
+    let _ = n.show();
 }
 
 /// Open a link (the sign-in page) in the system browser. Only https links.

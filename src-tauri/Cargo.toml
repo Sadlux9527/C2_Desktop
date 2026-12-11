@@ -36,6 +36,8 @@ dunce = "1.0.5"
 # 只用来读剪贴板里的文件路径，不要图片那部分
 arboard = { version = "3.7", default-features = false }
 tauri-plugin-updater = "2"
+# 系统通知：显示成 Urd 发的（以前 macOS 走 osascript，显示成「脚本编辑器」）
+tauri-plugin-notification = "2"
 # 出错留记录（crash.rs）：日志用官方插件；启动失败时还没有窗口，直接用 rfd 弹框（dialog 插件本来就带着它）
 tauri-plugin-log = "2"
 log = "0.4"
