@@ -1,4 +1,4 @@
-// 服务器的英文原话 → 中文。规则取自 c2lycloud/c2-cloud-client 162274b apps/desktop/ui/i18n.js（使用规则的原因对到 845892a，对照到 f858fc3 没有变化） 的 serverText（Apache-2.0，Copyright 2026 The C2 Cloud authors），
+// 服务器的英文原话 → 中文。规则取自 c2lycloud/c2-cloud-client 162274b apps/desktop/ui/i18n.js（使用规则的原因对到 845892a，对照到 0.1.54 eae7835 没有变化） 的 serverText（Apache-2.0，Copyright 2026 The C2 Cloud authors），
 // 只留中文；核心升版时对照那张表更新。纯函数，不引别的模块，单元测试直接加载。
 
 type Rule = [RegExp, (m: RegExpMatchArray) => string];

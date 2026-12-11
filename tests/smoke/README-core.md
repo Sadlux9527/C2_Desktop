@@ -1,6 +1,6 @@
 # 内置核心开发验收
 
-本分支使用官方 `c2lycloud/c2-cloud-client` main 上的 `f858fc3cbcc6c3f61ed47cf702add77f66b1536b`（0.1.53 之后，还没打版本号），核心代码只比 0.1.53 多一处：服务器的 `agents`（其他助手的状态）转给窗口，以前被丢掉；协议的 `agent_login` 多了可选的 `code`（Gemini 粘贴授权码）。0.1.53 的核心代码只比 0.1.52 多了 12-08 的端口转发；0.1.52 的核心代码和 0.1.51 之后的 `8099b15` 一样，变的是服务器规则：一个账号可以在两台电脑上都保持登录，轮流在线。被另一台接手的设备收到 `this account was signed in on another computer; this one is signed out`，它没被停用，亲手连接（`takeover: true`）就能回来，不要激活码。`8099b15` 起 `usage` 带 `former`（账号从别的服务器搬来前的旧 ID），本机按旧 ID 存的对话要归到新账号下（`conv_adopt`）。0.1.51 起核心在 WebSocket 升级请求里带 `x-c2ly-login` 快速登录，新服务器直接回 Welcome，旧服务器照常出题；回环测试两种都跑。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
+本分支使用官方 `c2lycloud/c2-cloud-client` 0.1.54（`eae78359a85b4a53f0a47a17c4110dfa5b836521`），核心代码和 main 上的 `f858fc3` 一样，只比 0.1.53 多一处：服务器的 `agents`（其他助手的状态）转给窗口，以前被丢掉；协议的 `agent_login` 多了可选的 `code`（Gemini 粘贴授权码）。0.1.53 的核心代码只比 0.1.52 多了 12-08 的端口转发；0.1.52 的核心代码和 0.1.51 之后的 `8099b15` 一样，变的是服务器规则：一个账号可以在两台电脑上都保持登录，轮流在线。被另一台接手的设备收到 `this account was signed in on another computer; this one is signed out`，它没被停用，亲手连接（`takeover: true`）就能回来，不要激活码。`8099b15` 起 `usage` 带 `former`（账号从别的服务器搬来前的旧 ID），本机按旧 ID 存的对话要归到新账号下（`conv_adopt`）。0.1.51 起核心在 WebSocket 升级请求里带 `x-c2ly-login` 快速登录，新服务器直接回 Welcome，旧服务器照常出题；回环测试两种都跑。Rust 最低版本为 1.92。依赖和两个目标平台使用同一份 Cargo.lock。
 
 ## 离线复测
 
