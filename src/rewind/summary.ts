@@ -5,7 +5,7 @@ export function formatSnapshotSkipSummary(s: Pick<SnapshotRecord, "skippedLarge"
   const parts: string[] = [];
   if (s.skippedIgnoredCount > 0) {
     const sample = s.skippedIgnoredSample.slice(0, 3).join("、");
-    parts.push(`跳过 ${s.skippedIgnoredCount} 个被忽略文件${sample ? `（如 ${sample}）` : ""}`);
+    parts.push(`跳过 ${s.skippedIgnoredCount} 项被忽略的文件或文件夹${sample ? `（如 ${sample}）` : ""}`);
   }
   if (s.skippedLarge.length > 0) {
     const sample = s.skippedLarge

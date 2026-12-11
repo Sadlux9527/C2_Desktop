@@ -173,14 +173,14 @@ async function findLargeNonIgnored(
   env: Record<string, string>,
   hasIndex: boolean,
   prevLarge: string[],
-  ignoredSet: Set<string>,
+  isIgnored: (rel: string) => boolean,
   maxFileBytes: number,
   otherRes: native.ProcResult,
   checkDeadline?: () => void,
 ): Promise<SkippedLargeFile[]> {
   if (!hasIndex) {
     const { files: list } = await native.call<{ files: SkippedLargeFile[] }>("fs.large", { path: workTree, minBytes: maxFileBytes });
-    return list.filter((x) => !ignoredSet.has(x.path));
+    return list.filter((x) => !isIgnored(x.path));
   }
 
   // 增量：比较索引与工作区，加上未跟踪文件（otherRes）；不让 unborn HEAD 把所有索引项变成候选
@@ -188,12 +188,12 @@ async function findLargeNonIgnored(
   if (diffRes.code !== 0) requireCompleteGitCandidates(diffRes, "读取增量大文件候选失败");
   if (needsFullCandidateScan(diffRes, otherRes)) {
     const { files } = await native.call<{ files: SkippedLargeFile[] }>("fs.large", { path: workTree, minBytes: maxFileBytes });
-    return files.filter((file) => !ignoredSet.has(file.path));
+    return files.filter((file) => !isIgnored(file.path));
   }
   const diffOutput = diffRes.stdout;
   const otherOutput = otherRes.stdout;
   const toCheck = collectGitCandidates(diffOutput, otherOutput, prevLarge)
-    .filter((rel) => rel && !ignoredSet.has(rel) && !rel.startsWith(".git/"));
+    .filter((rel) => rel && !isIgnored(rel) && !rel.startsWith(".git/"));
   const large: SkippedLargeFile[] = [];
   for (let i = 0; i < toCheck.length; i += 32) {
     checkDeadline?.();
@@ -230,6 +230,12 @@ function pathsConflict(a: string, b: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
+/** 忽略清单里整个被忽略的文件夹只有一项（带 /），里面的文件按前缀算被忽略。 */
+function ignoredMatcher(ignoredSet: Set<string>): (rel: string) => boolean {
+  const dirs = [...ignoredSet].filter((p) => p.endsWith("/"));
+  return (rel) => ignoredSet.has(rel) || dirs.some((d) => rel.startsWith(d));
+}
+
 /** 检测目标快照树将要写回的路径与当前未入快照的超限大文件/被忽略路径之间是否存在覆盖冲突。 */
 export async function findProtectedConflicts(
   workTree: string,
@@ -260,7 +266,25 @@ export async function findProtectedConflicts(
       }
     }
     for (const ig of ignoredList) {
-      if (pathsConflict(tp, ig)) {
+      // 整个文件夹被忽略：快照要写进去的位置上现在有东西才算会盖掉被忽略的文件
+      // （或者半路上有个文件挡着要建的文件夹）
+      if (ig.endsWith("/") && tp.startsWith(ig)) {
+        const parts = tp.slice(ig.length).split("/");
+        for (let i = 1; i <= parts.length; i++) {
+          const p = ig + parts.slice(0, i).join("/");
+          const st = await native.stat(`${workTree}/${p}`).catch(() => null);
+          if (!st?.exists) break;
+          if (i < parts.length && st.type === "dir") continue;
+          const key = `ignored:${tp}:${p}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            conflicts.push({ path: tp, protectedPath: p, reason: "ignored" });
+          }
+          break;
+        }
+        continue;
+      }
+      if (pathsConflict(tp, ig.replace(/\/$/, ""))) {
         const key = `ignored:${tp}:${ig}`;
         if (!seen.has(key)) {
           seen.add(key);
@@ -301,11 +325,12 @@ export async function captureWorktree(
   const hasIndex = !!idxSt?.exists;
   checkDeadline?.();
 
-  // 若工作区本身是 Git 仓库，并行读取快照与真实仓库的 --exclude-standard，把仅在真实仓库本地排除的文件同步到快照 exclude
+  // 若工作区本身是 Git 仓库，并行读取快照与真实仓库的 --exclude-standard，把仅在真实仓库本地排除的文件同步到快照 exclude。
+  // --directory：整个被忽略的文件夹只列一行，不然 node_modules、target 这类会列出几十万个文件、超过输出上限
   const [ignRes, realIgn, otherRes] = await Promise.all([
-    native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
+    native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
     realGitDot?.exists
-      ? native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: workTree, env: { GIT_OPTIONAL_LOCKS: "0" }, maxOutput: 4 * 1024 * 1024 })
+      ? native.runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: workTree, env: { GIT_OPTIONAL_LOCKS: "0" }, maxOutput: 4 * 1024 * 1024 })
       : Promise.resolve(null),
     native.runGit(["ls-files", "--others", "--exclude-standard", "-z"], { cwd: workTree, env, maxOutput: 4 * 1024 * 1024 }),
   ]);
@@ -330,7 +355,7 @@ export async function captureWorktree(
   const skippedRepos = otherRes.stdout.split("\0").filter((p) => p.endsWith("/") && !ignoredSet.has(p));
 
   checkDeadline?.();
-  const skippedLarge = await findLargeNonIgnored(workTree, repoDir, env, hasIndex, prevLarge, ignoredSet, maxFileBytes, otherRes, checkDeadline);
+  const skippedLarge = await findLargeNonIgnored(workTree, repoDir, env, hasIndex, prevLarge, ignoredMatcher(ignoredSet), maxFileBytes, otherRes, checkDeadline);
   checkDeadline?.();
   await writeSnapExclude(pid, skippedLarge, [...realLocalOnlyIgnored, ...skippedRepos]);
 
@@ -339,7 +364,7 @@ export async function captureWorktree(
   if (toEvict.length && hasIndex) {
     for (let i = 0; i < toEvict.length; i += 200) {
       checkDeadline?.();
-      await native.runGit(["rm", "--cached", "--ignore-unmatch", "-f", "--", ...toEvict.slice(i, i + 200)], { cwd: workTree, env });
+      await native.runGit(["rm", "-r", "--cached", "--ignore-unmatch", "-f", "--", ...toEvict.slice(i, i + 200)], { cwd: workTree, env });
     }
   }
 
