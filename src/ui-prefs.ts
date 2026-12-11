@@ -1,5 +1,6 @@
 // 纯界面偏好与侧栏本地状态（从 store.ts 和组件局部 state 拆出，单一响应式数据源，正常侧栏 / 悬停预览 / 设置页实时同步）。
 import { create } from "zustand";
+import { normKey } from "./sidebar/tree";
 
 export type ViewMode = "chat" | "trace";
 export type SidebarGroup = "workspace" | "tree" | "flat";
@@ -202,8 +203,9 @@ export const useUiPrefs = create<UiPrefsState>((set, get) => ({
   },
 
   setFolderAlias(path, name) {
-    const next = { ...get().folderAlias };
-    if (!name) delete next[path]; else next[path] = name;
+    // 同一个文件夹换个写法（末尾的 /、Windows 的 \）存过的也换掉
+    const next = Object.fromEntries(Object.entries(get().folderAlias).filter(([p]) => normKey(p) !== normKey(path)));
+    if (name) next[path] = name;
     writeJson(LS_ALIAS, next);
     set({ folderAlias: next });
   },

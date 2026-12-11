@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { isCoreMode } from "../bridge";
 import { cloudOn, useC2, type SettingsTab } from "../store";
 import { SchedulesTab } from "./CoreAuto";
+import { composing } from "./ui";
 import { CloudTab, PluginsTab } from "./CloudSettings";
 import { SubscriptionTab, SupportTab } from "./CloudBilling";
 import { unreadOf, useBilling } from "../cloud/billing";
@@ -71,7 +72,7 @@ export function SettingsModal() {
     if (!tab) return;
     const onKey = (e: KeyboardEvent) => {
       // 上层对话框已经处理过这次 Esc（preventDefault）就不再关设置
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".dlg-host:not([data-leaving])")) return;
+      if (e.key !== "Escape" || composing(e) || e.defaultPrevented || document.querySelector(".dlg-host:not([data-leaving])")) return;
       e.preventDefault(); closeSettings();
     };
     window.addEventListener("keydown", onKey);

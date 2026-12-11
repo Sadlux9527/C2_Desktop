@@ -26,6 +26,9 @@ export function ownsEscape(e: globalThis.KeyboardEvent): boolean {
 export type Side = "above" | "above-left" | "below-left" | "below-right" | "right";
 const MARGIN = 8;
 
+/** 输入法正在选字：这时的 Esc、回车是给输入法的。WebKit 常在选字结束之后才报，只剩 keyCode 229 */
+export const composing = (e: globalThis.KeyboardEvent) => e.isComposing || e.keyCode === 229;
+
 /** 当前页面缩放倍率（#root { zoom: var(--page-zoom, 1) }）；用于把视口坐标换算回弹层所在的 CSS 坐标系 */
 export function pageZoom(): number {
   const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--page-zoom"));

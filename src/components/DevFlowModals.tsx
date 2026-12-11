@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useC2 } from "../store";
 import { baseName } from "../paths";
 import { CloseIcon } from "./icons";
-import { Segments } from "./ui";
+import { Segments, composing } from "./ui";
 import { displayTitle } from "../title";
 
 export function BtwReturnBar() {
@@ -28,7 +28,7 @@ export function BtwModal() {
   useEffect(() => {
     if (!open) return;
     setQ("");
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setBtwOpen(false); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !composing(e)) { e.preventDefault(); setBtwOpen(false); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, setBtwOpen]);
@@ -95,7 +95,7 @@ export function CrossSessionModal() {
     setErr("");
     setMsg("");
     setTargetId(others[0]?.id || "");
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setCrossOpen(null); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !composing(e)) { e.preventDefault(); setCrossOpen(null); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps

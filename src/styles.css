@@ -1717,7 +1717,7 @@ button.pv-card:not([data-active]):hover { border-color: var(--border-3); }
 
 /* Cmd+K 全局搜索面板（DSH search.css） */
 .spal-backdrop { position: fixed; inset: 0; z-index: var(--dsh-claude-layer-modal, 120); background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding: 8vh 16px 24px; animation: fade-in var(--dur-feedback) var(--ease) both; }
-.spal-dialog { width: min(740px, 100%); max-height: 78vh; display: flex; flex-direction: column; border-radius: var(--r-l); border: 1px solid var(--border-1); background: var(--card); box-shadow: 0 16px 48px rgba(20, 20, 19, 0.16), 0 2px 8px rgba(20, 20, 19, 0.06); overflow: hidden; animation: surface-in var(--dsh-claude-duration-surface) var(--dsh-claude-ease-glide) backwards; }
+.spal-dialog { outline: none; width: min(740px, 100%); max-height: 78vh; display: flex; flex-direction: column; border-radius: var(--r-l); border: 1px solid var(--border-1); background: var(--card); box-shadow: 0 16px 48px rgba(20, 20, 19, 0.16), 0 2px 8px rgba(20, 20, 19, 0.06); overflow: hidden; animation: surface-in var(--dsh-claude-duration-surface) var(--dsh-claude-ease-glide) backwards; }
 :root[data-mode="dark"] .spal-dialog { border-color: var(--border-2); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); }
 .spal-head { display: flex; align-items: center; gap: 10px; padding: 16px 14px 10px 20px; }
 .spal-icon { color: var(--ink-3); flex: none; }

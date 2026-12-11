@@ -67,6 +67,24 @@ test("Tab 换到下一个分类，Shift+Tab 换回来，焦点留在输入框；
   await expect.element(page.getByText("Tab 换分类")).toBeVisible();
 });
 
+test("点过分类以后按 Esc 也能关掉", async () => {
+  await userEvent.click(page.getByRole("radio", { name: "文件夹" }));
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => useC2.getState().searchOpen).toBe(false);
+});
+
+test("换了搜索词，上一个词的命中马上不显示", async () => {
+  const input = page.getByPlaceholder("搜索", { exact: true });
+  await userEvent.fill(input, "报销");
+  await expect.poll(() => useC2.getState().filter).toBe("报销");
+  await chat({ t: "chat_search_hits", q: "报销", hits: [{ session: "b", snippet: "…下周把报销单交了…" }] });
+  await expect.element(page.getByRole("option", { name: /周报草稿/ })).toBeVisible();
+  await userEvent.fill(input, "发票");
+  await expect.element(page.getByRole("option", { name: /整理发票/ })).toBeVisible();
+  // 新词的结果还没回来
+  expect(page.getByRole("option", { name: /周报草稿/ }).elements()).toHaveLength(0);
+});
+
 test("搜文件夹不用打全，名字里有的排在前面", async () => {
   useC2.setState((s) => ({ prefs: { ...s.prefs, folders: ["/w/design-export-site", "/w/my-desk"] } }));
   await userEvent.fill(page.getByPlaceholder("搜索", { exact: true }), "des");

@@ -1,10 +1,12 @@
 // 中文输入法选字时的回车。Chromium 带 isComposing；WebKit 常在选字结束之后才来，只剩 keyCode 229。
-import { conv, fake, got, history, list, push, show } from "./mount";
+import { conv, fake, got, hide, history, list, push, show } from "./mount";
 import { beforeEach, expect, test } from "vitest";
 import { page, userEvent, type Locator } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
 import { Composer } from "../../src/components/Composer";
+import { BtwModal, CrossSessionModal } from "../../src/components/DevFlowModals";
 import { RightPanel } from "../../src/components/Panel";
+import { SettingsModal } from "../../src/components/Settings";
 import { useC2 } from "../../src/store";
 import { question, seal, user } from "../unit/events";
 
@@ -52,6 +54,31 @@ test("改动页的审查意见：选字的回车不保存也不发送，Esc 不�
   await userEvent.keyboard("{Enter}");
   await expect.element(box).not.toBeInTheDocument();
   await expect.element(page.getByText("已写 1 条评论")).toBeVisible();
+});
+
+test("弹窗里选字时按 Esc 不关窗口", async () => {
+  st().openSettings("general");
+  st().setBtwOpen(true);
+  await show(<><SettingsModal /><BtwModal /></>);
+  const box = page.getByPlaceholder(/顺便问一句/);
+  await userEvent.fill(box, "写到一半");
+  await choosing(box, "Escape");
+  await expect.element(box).toHaveValue("写到一半");
+  await expect.element(page.getByRole("dialog", { name: "设置中心" })).toBeVisible();
+  st().setBtwOpen(false);
+  st().closeSettings();
+
+  st().setCrossOpen("send");
+  await list(conv("a", "甲"), conv("b", "乙"));
+  hide();
+  await show(<CrossSessionModal />);
+  const cross = page.getByRole("dialog").getByRole("textbox");
+  await userEvent.fill(cross, "带一句话");
+  await choosing(cross, "Escape");
+  await expect.element(cross).toHaveValue("带一句话");
+  await userEvent.click(cross);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(cross).not.toBeInTheDocument();
 });
 
 test("输出页的命令框：选字的回车不会提前运行", async () => {

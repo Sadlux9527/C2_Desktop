@@ -11,11 +11,13 @@ export const UNBOUND_GROUP = "\u0001unbound";
 
 export const normKey = (p: string) => slash(trimSlash(p));
 export const folderBaseName = (p?: string) => (p ? lastName(p) : "未关联文件夹");
-/** 工作区的显示名。别名是按第一次见到的写法存的，同一个目录在 Windows 上有两种斜杠写法，按规范化后的路径再找一遍 */
-export function folderDisplayName(path: string, alias: Record<string, string>) {
+/** 给文件夹起的别名，没起过是 undefined。别名是按第一次见到的写法存的，同一个目录在 Windows 上有两种斜杠写法，按规范化后的路径再找一遍 */
+export function folderAliasOf(path: string, alias: Record<string, string>): string | undefined {
   const key = normKey(path);
-  return alias[path] || Object.entries(alias).find(([p]) => normKey(p) === key)?.[1] || lastName(path);
+  return alias[path] || Object.entries(alias).find(([p]) => normKey(p) === key)?.[1];
 }
+/** 工作区的显示名 */
+export const folderDisplayName = (path: string, alias: Record<string, string>) => folderAliasOf(path, alias) || lastName(path);
 
 export function dateGroupOf(t: number, t0: number): string {
   return t >= t0 ? "今天" : t >= t0 - DAY ? "昨天" : t >= t0 - 7 * DAY ? "7 天内" : t >= t0 - 30 * DAY ? "30 天内" : "更早";

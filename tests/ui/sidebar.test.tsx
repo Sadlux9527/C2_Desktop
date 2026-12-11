@@ -1,6 +1,6 @@
 import { chat, conv, fake, got, history, list, push, show } from "./mount";
 import { disk, put, useDisk } from "./disk";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Header } from "../../src/components/Header";
 import { Sidebar } from "../../src/components/Sidebar";
@@ -24,6 +24,21 @@ afterEach(() => {
   useC2.setState({ unreadSessions: {}, awaitingSessions: {} });
   useUiPrefs.getState().setSidebarDateView(false);
   useUiPrefs.getState().setSidebarGroup("workspace");
+});
+
+test("文件夹别名存的写法不一样也认，改名后只留一份", async () => {
+  useUiPrefs.setState({ folderAlias: { "/work/": "账本", "/home": "家" } });
+  useC2.setState((x) => ({ prefs: { ...x.prefs, folders: ["/work"] } }));
+  onTestFinished(() => {
+    useUiPrefs.setState({ folderAlias: {} });
+    useC2.setState((x) => ({ prefs: { ...x.prefs, folders: [] } }));
+  });
+  await userEvent.click(page.getByRole("button", { name: "账本 的项目操作" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "重命名", exact: true }));
+  await userEvent.fill(page.getByRole("dialog").getByRole("textbox"), "新账本");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => useUiPrefs.getState().folderAlias).toEqual({ "/work": "新账本", "/home": "家" });
+  await expect.element(page.getByRole("button", { name: "新账本 的项目操作" })).toBeVisible();
 });
 
 test("对话按文件夹分组，多出来的点「显示更多」才展开", async () => {

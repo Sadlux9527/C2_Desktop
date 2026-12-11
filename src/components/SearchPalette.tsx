@@ -10,7 +10,7 @@ import { SETTINGS_INDEX } from "../settings-index";
 import { cloudOn, folderOf, useC2, type SearchTab } from "../store";
 import { useUiPrefs } from "../ui-prefs";
 import { CloseIcon, FolderIcon, FolderPlusIcon, MessageIcon, NoteIcon, PackageIcon, SearchIcon, SettingsIcon, TerminalIcon, ZapIcon } from "./icons";
-import { Segments } from "./ui";
+import { Segments, composing } from "./ui";
 import { displayTitle } from "../title";
 
 interface PaletteItem {
@@ -106,7 +106,8 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
       const sorted = [...s.sessions].sort((a, b) => Number(!!b.running) - Number(!!a.running) || b.updated_at - a.updated_at);
       for (const c of sorted) {
         const title = displayTitle(c.title);
-        const hit = s.hits[c.id];
+        // 上一个词的命中，等新的来了再换
+        const hit = s.hitsFor === kw ? s.hits[c.id] : "";
         if (!kw || title.toLowerCase().includes(kw) || (c.title || "").toLowerCase().includes(kw) || hit || (c.folder || "").toLowerCase().includes(kw)) {
           out.push({
             id: `sess:${c.id}`,
@@ -116,7 +117,7 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
             meta: c.folder ? baseName(c.folder) : undefined,
             hint: c.running ? "运行中" : c.archived ? "已归档" : relTime(c.updated_at),
             excerpt: hit || undefined,
-            run: () => { closeSearch(); open(c.id); if (hit && s.hitsFor === kw) onFullTextHit?.(q.trim()); },
+            run: () => { closeSearch(); open(c.id); if (hit) onFullTextHit?.(q.trim()); },
           });
         }
       }
@@ -219,7 +220,9 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
 
   return (
     <div className="spal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSearch(); }}>
-      <div className="spal-dialog" role="dialog" aria-modal="true" aria-label="全局搜索">
+      {/* 点过分类以后焦点不在输入框里，Esc 也要管用；tabIndex 让 WebKit 点按钮时焦点落在这里 */}
+      <div className="spal-dialog" role="dialog" aria-modal="true" aria-label="全局搜索" tabIndex={-1}
+        onKeyDown={(e) => { if (e.key === "Escape" && !composing(e.nativeEvent)) { e.preventDefault(); closeSearch(); } }}>
         <div className="spal-head">
           <SearchIcon className="spal-icon" />
           <input
@@ -230,8 +233,7 @@ export function SearchPalette({ onFullTextHit }: { onFullTextHit?: (query: strin
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Escape") { e.preventDefault(); closeSearch(); }
-              else if (e.key === "Tab") {
+              if (e.key === "Tab") {
                 e.preventDefault();
                 const i = TABS.findIndex((t) => t.value === s.tab);
                 openSearch(TABS[(i + (e.shiftKey ? -1 : 1) + TABS.length) % TABS.length].value);

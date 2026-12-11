@@ -21,6 +21,7 @@ import {
   applyOrder,
   buildWorkspaceTree,
   dateGroupOf,
+  folderAliasOf,
   folderBaseName,
   folderDisplayName,
   normKey,
@@ -206,7 +207,7 @@ export function Sidebar({
     const pathGroups: WsGroup[] = [];
     for (const [k, v] of pathMap) {
       const d = disambig.get(k);
-      const custom = alias[v.raw];
+      const custom = folderAliasOf(v.raw, alias);
       const name = custom || d?.name || folderBaseName(v.raw);
       wsNameByFolder.set(k, name);
       pathGroups.push({
@@ -323,7 +324,7 @@ export function Sidebar({
     });
     if (!ok) return;
     for (const c of doomed) remove(c.id);
-    if (!busy.length && alias[path]) setFolderAlias(path, null);
+    if (!busy.length) setFolderAlias(path, null);
   };
 
   const closeMenu = () => setMenu((m) => m && { ...m, open: false });
