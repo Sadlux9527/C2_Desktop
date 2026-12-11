@@ -38,7 +38,7 @@ import { createCloudFilesSlice } from "./store/cloud-files";
 import { createUpdateSlice } from "./store/updates";
 import { createSettingsSlice } from "./store/settings";
 import { consumePrivateReply, consumeServiceReply } from "./store/service-events";
-import { bindConnection, REWIND_LOST } from "./store/connection";
+import { bindConnection, rewindLost } from "./store/connection";
 import { noteFirstToken } from "./store/wait-timing";
 import { createStreamBatch } from "./store/stream-batch";
 import { desktopText } from "./desktop-text";
@@ -171,6 +171,11 @@ export const useC2 = create<C2State>((set, get, api) => {
     const line = returnLine(u, why);
     if (u.from === "split" && s.splitSession === session && splitTl) { flushSplitStream(); removeSplitEcho(u.typed); splitTl.note(line, "err"); syncSplit(); return; }
     if (u.from === "main" && session === s.current && (u.typed || images.length)) {
+      // 分叉：只把提示条放回去，字和图照普通草稿还（框里有新字时只写成提示、不覆盖）
+      if (u.rewind?.fork && !s.rewind) {
+        set({ rewind: { ...u.rewind, text: "", seq: ++rewindSeq }, draftInsert: { text: u.typed, images, seq: ++draftSeq, lost: why } });
+        return;
+      }
       // 重来的字由 rewind 那一路放进输入框
       if (u.rewind && !s.rewind) {
         set({ rewind: { ...u.rewind, text: u.typed, seq: ++rewindSeq } });
@@ -192,7 +197,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     const session = whereOf(u), scope = sendScope(u.account, session);
     const draft = draftBucketOf(scope)(useDrafts.getState());
     const images: { media_type: string; data: string }[] = u.msg.images || [];
-    const why = u.rewind ? REWIND_LOST : u.held ? "有一条消息几分钟都没送达服务器" : "有一条消息没收到服务器确认，不确定是否送达";
+    const why = u.rewind ? rewindLost(u.rewind.fork) : u.held ? "有一条消息几分钟都没送达服务器" : "有一条消息没收到服务器确认，不确定是否送达";
     const s = get();
     const canRestore = u.from !== "other" && (u.typed || images.length) &&
       !draft.text.trim() && !draft.imgs.length && !draft.atts.length && !draft.carried.length &&
@@ -200,7 +205,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (canRestore) {
       // 直接占住原会话的草稿桶，同一轮到期的下一条就不会盖掉它。
       useDrafts.getState().patch(scope, (b) => ({ ...b, text: u.typed, imgs: images.map(asDraftImg) }));
-      if (u.rewind) set({ rewind: { ...u.rewind, text: u.typed, seq: ++rewindSeq } });
+      if (u.rewind) set({ rewind: { ...u.rewind, text: u.rewind.fork ? "" : u.typed, seq: ++rewindSeq } });
     }
     const retry = u.held ? "请再发一次" : "重发前请先检查对话";
     const line = canRestore ? `${why}，消息已放回输入框，${retry}。`
@@ -523,7 +528,13 @@ export const useC2 = create<C2State>((set, get, api) => {
         tl = new Timeline(v.session, rewinding ? undefined : null);
         latestHistory = null;
         rewinding = false;
-        if (echoText != null) { tl.apply("user", echoText); tl.note(`正在启动 ${agentName(echoAgent)}…`, "starting"); }
+        if (echoText != null) {
+          tl.apply("user", echoText);
+          // 分叉出来的对话只画得出刚发的这句，说清楚前面的在哪
+          const from = opened?.rewind?.fork ? opened.rewind.session : null;
+          if (from) tl.note(`从「${displayTitle(s.sessions.find((c) => c.id === from)?.title)}」分出来的，前面的内容在原对话里。`, undefined, undefined, from);
+          tl.note(`正在启动 ${agentName(echoAgent)}…`, "starting");
+        }
         oldestId = undefined;
         openedAt = 0;
         cacheShown = null;
@@ -980,6 +991,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     ...accountState.actions,
 
     startRewind(session, at, text, atMs = Date.now()) { set({ rewind: { session, at, text, atMs, seq: ++rewindSeq } }); },
+    startFork(session, at) { set({ rewind: { session, at, text: "", atMs: Date.now(), seq: ++rewindSeq, fork: true } }); },
     cancelRewind() { set({ rewind: null }); },
     async runShell(command) {
       if (convCloud(get())) {

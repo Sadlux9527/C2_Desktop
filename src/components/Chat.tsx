@@ -1,5 +1,5 @@
 // 对话流（DSH 第 1 批：chat-send 回弹、chat-reveal 渐显、chat-wait 三态波浪等待行+超时、message-actions、turn-nav 当前态+落点标记、row-skip）。
-import { BookmarkIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, PencilIcon, RefreshIcon, RewindIcon } from "./icons";
+import { BookmarkIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, ForkIcon, PencilIcon, RefreshIcon, RewindIcon } from "./icons";
 import { WaitDots } from "./WaitDots";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -121,7 +121,7 @@ const UserMsg = memo(function UserMsg({
   const [draft, setDraft] = useState(shown);
   const [saving, setSaving] = useState(false);
   const edRef = useRef<HTMLTextAreaElement>(null);
-  const on = useC2((s) => !!s.rewind && s.rewind.session === session && s.rewind.at === item.mark && s.rewind.text === item.text);
+  const on = useC2((s) => !!s.rewind && !s.rewind.fork && s.rewind.session === session && s.rewind.at === item.mark && s.rewind.text === item.text);
   const canRewind = rewindable && !!session && item.mark !== undefined;
   const bubble = useRef<HTMLDivElement>(null);
   // 自己刚发的：对得上输入框记下的那份就从输入框飞过来，对不上照旧放大入场
@@ -253,6 +253,7 @@ const AiMsg = memo(function AiMsg({
   rewindable: boolean;
 }) {
   const canRerun = rewindable && !!session && !!turnUser && turnUser.mark !== undefined && !item.streaming;
+  const canFork = rewindable && !!session && !!item.mark && !item.streaming;
   const prose = useRef<HTMLDivElement>(null);
   const tailRef = useRef<HTMLDivElement>(null);
   const parts = useMemo(() => (item.streaming ? mdStreamParts(item.text) : null), [item.streaming, item.text]);
@@ -383,6 +384,18 @@ const AiMsg = memo(function AiMsg({
                 onClick={rerun}
               >
                 <RefreshIcon size={15} />
+              </button>
+            )}
+            {canFork && (
+              <button
+                type="button"
+                className="act-ic"
+                disabled={busy}
+                title={busy ? "等这一轮停下来再分叉" : "开新对话，接着这条回答往下说；原对话不变"}
+                aria-label="分叉"
+                onClick={() => useC2.getState().startFork(session!, item.mark!)}
+              >
+                <ForkIcon size={15} />
               </button>
             )}
             {item.at > 0 && <time>{when(item.at)}</time>}

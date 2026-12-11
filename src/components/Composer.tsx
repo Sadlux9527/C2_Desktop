@@ -288,6 +288,17 @@ export function Composer({ home }: { home?: boolean }) {
   // 带附件的消息：附件块变回卡片，输入框里只放打的字
   useEffect(() => {
     if (!s.rewind) { rwOn.current = false; setRwSnap(null); setRwInterrupted(null); restoreRwDraft(); return; }
+    // 分叉：框里的字和图不动，只收掉重来那几样。先点了重来再点分叉：带回来的旧提问换回原来的草稿
+    if (s.rewind.fork) {
+      setRestoreFiles(false); setRwSnap(null); setRwInterrupted(null);
+      if (rwOn.current) {
+        const saved = rwDraft.current;
+        rwOn.current = false; rwDraft.current = null;
+        dropRwCarried(saved?.text ?? "");
+      }
+      ta.current?.focus();
+      return;
+    }
     // 重来里又换了一条：框里已经是带回来的字，还留最早那份草稿
     if (!rwOn.current) rwDraft.current = { scope: draftScopeRef.current, text };
     rwOn.current = true;
@@ -374,6 +385,12 @@ export function Composer({ home }: { home?: boolean }) {
   }, []);
 
   const put = (v: string, at: number | [number, number] = v.length) => { caret.current = at; setText(v); };
+  /** 收掉「从这里重来」带回来的提问和卡片，框里换成 text */
+  const dropRwCarried = (text = "") => {
+    setCarried((l) => l.filter((c) => isQuote(c) && !rwCarried.current.has(c)));
+    rwCarried.current = new Set();
+    put(text);
+  };
 
   // ---- 文件附件 ----
   const updateAtt = (id: string, scope = draftScopeRef.current) => (fn: (a: Att) => Att) => setAttsFor(scope, (arr) => arr.map((x) => (x.id === id ? fn(x) : x)));
@@ -933,7 +950,13 @@ export function Composer({ home }: { home?: boolean }) {
           [...e.dataTransfer.files].forEach((f) => addFile(f));
         }}>
         <Mascot />
-        {s.rewind && (() => {
+        {s.rewind?.fork && (
+          <div className="cbar rewindbar">
+            <span>发送后会开一个新对话，接着这条回答往下说；原对话不变。</span>
+            <button type="button" className="act" onClick={cancelRewind}>取消</button>
+          </div>
+        )}
+        {s.rewind && !s.rewind.fork && (() => {
           const rwChanges = changesSince(s.rewind.session, s.rewind.atMs);
           const rwFiles = [...new Set(rwChanges.map((a) => a.path).filter(Boolean))];
           const skipSummary = rwSnap?.skipSummary || "";
@@ -995,7 +1018,7 @@ export function Composer({ home }: { home?: boolean }) {
                   }}>仅恢复文件</button>
                 </>
               )}
-              <button className="act" onClick={() => { cancelRewind(); setRestoreFiles(false); setCarried((l) => l.filter((c) => isQuote(c) && !rwCarried.current.has(c))); rwCarried.current = new Set(); put(""); }}>取消</button>
+              <button className="act" onClick={() => { cancelRewind(); setRestoreFiles(false); dropRwCarried(); }}>取消</button>
             </div>
           );
         })()}
@@ -1110,7 +1133,7 @@ export function Composer({ home }: { home?: boolean }) {
                   className={"inline-send" + (bang ? " run" : "")}
                   disabled={!hasContent || sending || s.conn !== "ready"}
                   onClick={go}
-                  title={bang ? "运行（Enter）" : s.running ? "排到后面（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
+                  title={bang ? "运行（Enter）" : s.running ? "排到后面（Enter）" : s.rewind?.fork ? "分叉（Enter）" : s.rewind ? "从这里重来（Enter）" : "发送（Enter）"}
                   aria-label="发送"
                 >
                   {bang ? (

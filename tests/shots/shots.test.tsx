@@ -374,6 +374,23 @@ shots["cw-full-split"] = async () => { await widthTalk("full"); st().openSplit("
 shots["cw-wide-z85"] = async () => { updateTheme({ zoom: 0.85 }); await widthTalk("wide"); };
 shots["cw-full-z125"] = async () => { updateTheme({ zoom: 1.25 }); await widthTalk("full"); };
 
+// 分叉：按钮、输入框上方的提示条、新对话里的说明
+const markedTalk = [{ kind: "user", text: "首页加载慢，看看原因" }, { kind: "text", text: "首屏一次加载了 2.3 MB 脚本，建议把 pdf.js 和 xlsx 改成用到时再加载。" }, { kind: "mark", text: "m1" },
+  { kind: "user", text: "先改 pdf.js" }, { kind: "text", text: "改好了，首屏脚本降到 1.1 MB。" }, { kind: "mark", text: "m2" }] as never;
+shots["fork-bar"] = async () => {
+  st().open("d"); await history("d", markedTalk);
+  await page.getByRole("button", { name: "分叉", exact: true }).first().click();
+  await page.getByRole("combobox").fill("那 xlsx 也一起改");
+};
+shots["fork-note"] = async () => {
+  st().open("d"); await history("d", markedTalk);
+  await page.getByRole("button", { name: "分叉", exact: true }).first().click();
+  await page.getByRole("combobox").fill("那 xlsx 也一起改");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => fake.sent.some((m) => m.t === "chat_rewind")).toBe(true);
+  await chat({ t: "event", session: `fork-${Date.now()}`, kind: "created", text: "" });
+};
+
 const only = new RegExp(import.meta.env.SHOTS_ONLY || ".");
 
 test("拍图", { timeout: 300_000 }, async () => {

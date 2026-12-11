@@ -105,6 +105,9 @@ export function NoteRow({ item, session }: { item: Extract<Item, { k: "note" }>;
       {item.handoff && session && (
         <button type="button" className="note-act" onClick={() => void useC2.getState().startHandoff(session)}>带摘要开新对话</button>
       )}
+      {item.back && (
+        <button type="button" className="note-act" onClick={() => useC2.getState().open(item.back!)}>回到原对话</button>
+      )}
     </div>
   );
 }

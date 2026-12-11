@@ -46,7 +46,8 @@ export interface Prefs {
   me: string;
 }
 /** 从某条消息重来：发送时用 chat_rewind 开一个新对话，记得到 at 为止的内容；atMs 用于查找该时间点之后可撤销的文件改动。 */
-export interface Rewind { session: string; at: string | null; text: string; atMs: number; seq: number }
+/** fork：从某条回答分叉，接着往下说。text 永远是空的，输入框里的字归草稿管 */
+export interface Rewind { session: string; at: string | null; text: string; atMs: number; seq: number; fork?: boolean }
 /** 输入框里 ! 跑的命令：输出会附在下一条消息前面交给 Claude。 */
 export interface ShellRun {
   id: number; command: string; folder: string; running: boolean; code: number | null; out: string;
@@ -179,7 +180,7 @@ export interface C2State {
   switchAccount(id: string): Promise<void>; dismissSwitch(): void;
   refreshUpdate(): Promise<void>; inspectUpdate(): Promise<void>; applyUpdate(): Promise<void>; dismissUpdate(): void; revealUpdate(): void;
   c2Action(act: "open" | "window" | "restart" | "pair"): Promise<void>; trustVersion(): Promise<void>;
-  startRewind(session: string, at: string | null, text: string, atMs?: number): void; cancelRewind(): void;
+  startRewind(session: string, at: string | null, text: string, atMs?: number): void; startFork(session: string, at: string): void; cancelRewind(): void;
   runShell(command: string): Promise<void>; dropShell(id: number): void;
   setPanel(open: boolean): void; togglePanel(): void; setPanelTab(tab: PanelTab): void; closePanelTab(tab: PanelTab): void; setPanelWidth(w: number): void;
   openPanelFile(rel: string, line?: number | null): Promise<void>; closePanelFile(): void;

@@ -17,7 +17,7 @@ export interface Unacked {
   after?: number;
   skip?: number;
   /** 「从这里重来」：没有 id 也没有确认，不能自动重发，断了线就还给人 */
-  rewind?: { session: string; at: string | null; text: string; atMs: number };
+  rewind?: { session: string; at: string | null; text: string; atMs: number; fork?: boolean };
 }
 export interface Waiting extends Unacked {
   id: string;

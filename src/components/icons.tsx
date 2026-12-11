@@ -3,7 +3,7 @@
 // 例外：Brand.tsx 的标识、天鹅、上下文圆环，和顶栏两个收起按钮（里面那条线自己会动）。
 import {
   AppWindow, Archive, ArchiveRestore, ArrowUp, AtSign, CodeXml, FolderSearch, Bookmark, Bot, Box, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, ClipboardList, Clock,
-  Cloud, Copy, CornerDownLeft, CreditCard, Ellipsis, ExternalLink, Eye, EyeOff, File, FileArchive, FileCode, FileImage, FilePen, FileSpreadsheet, FileText, FileDiff, Files, Folder, FolderOpen, FolderPlus, FolderTree, Globe, History, Info,
+  Cloud, Copy, CornerDownLeft, CreditCard, Ellipsis, ExternalLink, Eye, EyeOff, File, FileArchive, FileCode, FileImage, FilePen, FileSpreadsheet, FileText, FileDiff, Files, Folder, FolderOpen, FolderPlus, FolderTree, GitFork, Globe, History, Info,
   Keyboard, Laptop, List, Loader, MessageCircle, MessageCirclePlus, MessageSquare, Monitor, NotebookText, Palette, PencilLine, Plug, Plus, RefreshCw, RotateCcw,
   Search, Settings, Shield, SlidersHorizontal, Sparkles, SquareTerminal, Star, Target, Terminal, TextQuote, Trash2, ArrowLeftRight, CircleUserRound, LifeBuoy, X, Zap, type LucideIcon,
 } from "lucide-react";
@@ -46,6 +46,7 @@ export const FilesIcon = icon(Files);
 export const FolderIcon = icon(Folder, 13, "folder-ico");
 export const FolderOpenIcon = icon(FolderOpen);
 export const FolderPlusIcon = icon(FolderPlus);
+export const ForkIcon = icon(GitFork);
 export const FolderTreeIcon = icon(FolderTree);
 export const GlobeIcon = icon(Globe);
 export const HistoryIcon = icon(History);

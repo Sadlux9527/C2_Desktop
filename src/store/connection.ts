@@ -24,7 +24,7 @@ interface ConnectionHooks {
   cancelExports(): void;
 }
 
-export const REWIND_LOST = "「从这里重来」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）";
+export const rewindLost = (fork?: boolean) => `「${fork ? "分叉" : "从这里重来"}」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）`;
 
 export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
   const { mark, isLocal, loadHistory, cancelHistory, loadPrefsFromC2, giveBack, account, loadLocal, cancelExports } = hooks;
@@ -80,7 +80,7 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     setOnline(next === "online");
     if (!isCoreMode) onProxyStatus(raw, cloudOn(get()), (msg) => set({ error: msg })); // 内置核心在 core/conn.ts 处理
     if (next === "online" && get().error === PROXY_BAD) set({ error: "" });
-    if (prev === "online" && next !== "online") for (const u of lostRewinds(get().prefs.active)) giveBack(u, REWIND_LOST);
+    if (prev === "online" && next !== "online") for (const u of lostRewinds(get().prefs.active)) giveBack(u, rewindLost(u.rewind?.fork));
     // 冷启动或热切换账号后服务器刚变成 online 时，补拉会话列表、设置和当前历史
     if (next === "online" && (prev !== "online" || get().sessions.length === 0)) {
       control({ t: "chat_list" }).catch(() => {});

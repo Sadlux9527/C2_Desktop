@@ -18,14 +18,16 @@ export interface TurnStats { tokens: number; ms: number; costUsd: number }
 export type Item = { eventId?: number } & (
   // mark：从这条重来时接在哪里（上一轮最后一条的 Claude Code id）；null 是对话开头；undefined 是不知道，不能重来
   | { k: "user"; id: number; text: string; at: number; images?: string[]; mark?: string | null; fresh?: boolean }
-  | { k: "ai"; id: number; text: string; streaming: boolean; at: number; turnStats?: TurnStats }
+  // mark：这一轮的最后一条回答记着这一轮结束的 mark，从这里分叉就接在它后面；没有就不能分叉
+  | { k: "ai"; id: number; text: string; streaming: boolean; at: number; turnStats?: TurnStats; mark?: string }
   | { k: "steps"; id: number; steps: Step[]; closed: boolean; ms?: number }
   | { k: "card"; id: number; kind: "question" | "plan" | "approve"; data: any; answer?: any; expired?: boolean; session: string }
   // 下面两条只有 C2 Cloud 有：交过来的文件（在云端容器里，path 是容器里的路径）；额度重置后自动继续（live 的能取消）
   | { k: "file"; id: number; path: string; name: string; size: number; note: string }
   | { k: "resume"; id: number; text: string; live: boolean; canceled?: boolean; session: string }
   // more：任务到了单次上限，带「继续」；handoff：带「带摘要开新对话」
-  | { k: "note"; id: number; text: string; tone?: "err" | "warn" | "starting"; more?: boolean; handoff?: boolean });
+  // back：分叉出来的对话，点了回到原对话
+  | { k: "note"; id: number; text: string; tone?: "err" | "warn" | "starting"; more?: boolean; handoff?: boolean; back?: string });
 
 export interface ChatEvent { kind: string; text: string; at?: number; id?: number }
 
@@ -70,7 +72,7 @@ function sameItem(a: Item, b: Item): boolean {
   if (a.k !== b.k || a.eventId !== b.eventId) return false;
   switch (a.k) {
     case "user": return b.k === "user" && a.text === b.text && a.mark === b.mark && a.at === b.at;
-    case "ai": return b.k === "ai" && a.text === b.text && a.streaming === b.streaming && a.turnStats?.tokens === b.turnStats?.tokens && a.turnStats?.ms === b.turnStats?.ms;
+    case "ai": return b.k === "ai" && a.text === b.text && a.streaming === b.streaming && a.mark === b.mark && a.turnStats?.tokens === b.turnStats?.tokens && a.turnStats?.ms === b.turnStats?.ms;
     case "steps": return b.k === "steps" && a.closed === b.closed && a.ms === b.ms && a.steps.length === b.steps.length && a.steps.every((s, i) => sameStep(s, b.steps[i]));
     case "card": return b.k === "card" && a.kind === b.kind && String(a.data?.id) === String(b.data?.id) && a.expired === b.expired && Boolean(a.answer) === Boolean(b.answer);
     case "note": return b.k === "note" && a.text === b.text && a.tone === b.tone;
@@ -237,7 +239,7 @@ export class Timeline {
     this.streaming = this.group = null;
     this.thinking = this.lastTool = null;
   }
-  note(text: string, tone?: "err" | "warn" | "starting", handoff?: boolean) { this.push({ k: "note", id: nid(), text, tone, handoff }); }
+  note(text: string, tone?: "err" | "warn" | "starting", handoff?: boolean, back?: string) { this.push({ k: "note", id: nid(), text, tone, handoff, back }); }
   removeStarting() { if (this.items.some((i) => i.k === "note" && i.tone === "starting")) this.items = this.items.filter((i) => !(i.k === "note" && i.tone === "starting")); }
   cancelResume(id: number) {
     const i = this.items.findIndex((it) => it.k === "resume" && it.id === id);
@@ -447,7 +449,17 @@ export class Timeline {
         this.note("之前的对话已压缩为摘要，以节省上下文");
         return;
       }
-      case "mark": this.lastMark = text; return;
+      case "mark": {
+        this.lastMark = text;
+        // 记到这一轮（最后一条提问之后）的最后一条回答上；这一轮没有回答就不记。
+        // 不拿下一条提问的 mark 推：一轮中途停掉、没有 mark 时，推出来的是更早一轮的，分叉会少一轮
+        for (let i = this.items.length - 1; i >= 0; i--) {
+          const it = this.items[i];
+          if (it.k === "user") break;
+          if (it.k === "ai") { this.set(i, { ...it, mark: text }); break; }
+        }
+        return;
+      }
       case "mcp_off": {
         const v = json(text);
         const n = v.server || "?";
