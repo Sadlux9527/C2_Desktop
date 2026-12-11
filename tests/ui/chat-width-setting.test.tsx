@@ -32,8 +32,13 @@ async function open(turns = 3) {
   original.setChatAnchor(false);
   await list(conv("w", "宽度"));
   useC2.getState().open("w");
+  // 别的测试文件可能留着右侧面板、分屏开着（也有一个「收起侧栏」按钮）
+  useC2.getState().setPanel(false);
+  useC2.getState().closeSplit();
   await show(<App />, false);
-  await page.getByRole("button", { name: "收起侧栏" }).click();
+  await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+  // 侧栏收起的动画放完才量
+  await expect.poll(() => document.querySelector("aside.side")).toBeNull();
   await history("w", seal(Array.from({ length: turns }, (_, i) => [
     user(`第 ${i + 1} 问`),
     text(i === turns - 1 ? LONG : `第 ${i + 1} 答`),
@@ -54,13 +59,15 @@ async function pick(label: string) {
 test("没设过时就是「默认」那一档，窄的更窄、宽的更宽", async () => {
   original.setShowTurnNav(false);
   await open();
-  const unset = textBox(col()).width;
+  // 比栏的最宽值，和窗口多宽、动画放没放完无关
+  const most = () => parseFloat(getComputedStyle(col()).maxWidth);
+  const unset = most();
   await pick("默认");
-  expect(textBox(col()).width).toBe(unset);
+  expect(most()).toBe(unset);
   await pick("窄");
-  await expect.poll(() => textBox(col()).width).toBeLessThan(unset);
+  await expect.poll(most).toBeLessThan(unset);
   await pick("宽");
-  await expect.poll(() => textBox(col()).width).toBeGreaterThan(unset);
+  await expect.poll(most).toBeGreaterThan(unset);
 });
 
 test("切到铺满：对话栏和输入框都变宽，中线对齐；设置记在本机", async () => {
