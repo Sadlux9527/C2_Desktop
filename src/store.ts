@@ -16,9 +16,10 @@ import type { CloudRecord } from "./cloud/panel";
 import { setUploadNote, useUploads } from "./cloud/upload";
 import { cloudShell } from "./cloud/shell";
 import { onSettingsError, onSettingsMsg, serverText, watchClipboardCode } from "./cloud/settings";
+import { agentErr, agentForNew, agentName, agentPick, agentsOn, askAgentPick, canPick, isOtherAgent, onAgents, pickNewAgent, resetNewAgent } from "./cloud/agents";
 import {
-  CTX_ADVICE_AT, HANDOFF_PROMPT, HANDOFF_READY, checkIdleAdvice, ctxAdvice, dropHandoff, keepSummary,
-  noteIdleSession, onHandoffEvent, onHandoffHistory, takeSummary, touchIdleSession, watchHandoff,
+  CTX_ADVICE_AT, HANDOFF_PROMPT, checkIdleAdvice, ctxAdvice, dropHandoff, handoffReady, keepSummary,
+  noteIdleSession, onHandoffEvent, onHandoffHistory, takePick, takeSummary, touchIdleSession, wantPick, watchHandoff,
   withIntro,
 } from "./cloud/handoff";
 import { asDraftImg, draftBucketOf, useDrafts } from "./drafts";
@@ -71,6 +72,8 @@ let splitPendingId = 0;
 let wantNew = false;
 let deskCreationListener: ((session: string) => void) | undefined;
 let echoText: string | null = null;
+/** 新对话用的助手：created 到时列表里还没有这个对话，「正在启动 …」按发出时选的写 */
+let echoAgent = "claude";
 let pendingSendSnap: { folder: string; snapId: string } | null = null;
 // null 表示本轮未保存快照，结束时不把这一轮的改动记到上一轮。
 const turnSnapshots = new Map<string, string | null>();
@@ -133,7 +136,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     }
     const page = msg.session ? peekHistoryHead(msg.session, s.prefs.active) : null;
     const head = page ? page.events.at(-1)?.id ?? 0 : undefined;
-    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, {
+    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : msg.agent ? "cloud" : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, {
       hold: reconnecting(), isActive: () => get().prefs.active === s.prefs.active, head, onCreated,
     });
   };
@@ -380,6 +383,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (onSettingsMsg(v)) return;
     if (v.t === "account") { set({ accountInfo: v.state || null }); if (v.state?.cloud) loginReminder(v.state); return; }
     if (v.t === "cloud") { set({ cloudState: v.state || {} }); return; }
+    if (v.t === "agents") { onAgents(v.state, { isNew: () => !get().current, toCloud: () => set({ newPlace: "cloud" }) }); return; }
     // 原版 app.js:1916：管理员已收到通知；没有会话的错误说明没发成，按钮恢复可点。
     if (v.t === "event" && v.kind === "account_ask_ok") { set({ acctAsk: "sent" }); return; }
     if (v.t === "event" && v.kind === "error" && !v.session && s.acctAsk === "busy") set({ acctAsk: "" });
@@ -482,7 +486,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       const opened = onCreated(s.prefs.active, v.session);
       if (!opened && wantNew && deskCreationListener) deskCreationListener(v.session);
       deskCreationListener = undefined;
-      if (wantNew && opened) echoText = opened.msg.text; // 断线时连着写了几条新对话：对上是哪一条
+      if (wantNew && opened) { echoText = opened.msg.text; echoAgent = opened.msg.agent || "claude"; } // 断线时连着写了几条新对话：对上是哪一条
       if (wantNew || rewinding || !s.current) {
         const sentHere = wantNew;
         wantNew = false;
@@ -491,7 +495,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         tl = new Timeline(v.session, rewinding ? undefined : null);
         latestHistory = null;
         rewinding = false;
-        if (echoText != null) { tl.apply("user", echoText); tl.note("正在启动 Claude…", "starting"); }
+        if (echoText != null) { tl.apply("user", echoText); tl.note(`正在启动 ${agentName(echoAgent)}…`, "starting"); }
         oldestId = undefined;
         openedAt = 0;
         cacheShown = null;
@@ -565,6 +569,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     }
     if (kind === "queued") { if (!v.session || v.session === s.current) { flushStream(); tl?.note(/restarting for an update/.test(String(v.text)) ? "服务器正在更新，你的消息已经存下，更新完会自动开始。" : "服务器繁忙，你的消息正在排队，请稍等…"); sync({ lastActivity: Date.now(), lastKind: "queued" }); } return; }
     if (kind === "error" && !v.session) {
+      if (agentErr(String(v.text ?? ""))) return; // 等其他助手登录或退出时的出错算那一次的
       // C2 Cloud 设置页的出错（登录、记忆、插件、容器）：开着「云端与登录」或「插件」页就显示在页里
       const r = onSettingsError(String(v.text ?? ""), s.accountInfo, s.settingsTab === "cloud" || s.settingsTab === "plugins");
       if (r.clearLink && s.accountInfo) set({ accountInfo: { ...s.accountInfo, login_url: null } });
@@ -647,17 +652,23 @@ export const useC2 = create<C2State>((set, get, api) => {
   };
 
   // ---- C2 Cloud：接力 ----
-  /** 带着摘要开新对话：文件夹、运行位置跟原对话一样，摘要放进输入框由用户看过再发。 */
+  /**
+   * 带着摘要开新对话：文件夹、运行位置、助手跟原对话一样，摘要放进输入框由用户看过再发。
+   * 原对话的助手已经不是登录状态时用 Claude。从「换个助手接着做」来的，再打开助手按钮让用户选。
+   */
   const carryOver = (session: string, summary: string) => {
     const s = get(), from = s.sessions.find((c) => c.id === session);
     if (from?.on_computer && from.folder) { set({ folder: from.folder }); save({ folder: from.folder }); }
     s.newChat();
-    if (from) set({ newPlace: from.on_computer ? "computer" : "cloud" });
-    set({ draftInsert: { text: withIntro(summary), seq: ++draftSeq, note: HANDOFF_READY } });
+    const other = isOtherAgent(from) && canPick(from!.agent!) ? from!.agent! : "";
+    if (other) pickNewAgent(other);
+    if (from) set({ newPlace: from.on_computer && !other ? "computer" : "cloud" });
+    set({ draftInsert: { text: withIntro(summary), seq: ++draftSeq, note: handoffReady(agentsOn(), !!from?.on_computer) } });
+    if (takePick(session) && agentsOn()) askAgentPick();
   };
   const endHandoff = ({ session, summary }: { session: string; summary: string | null }) => {
     if (get().handoff === session) set({ handoff: null });
-    if (!summary) { get().localNoteFor(session, "没有写出交接摘要，没有开新对话。", "warn"); return; }
+    if (!summary) { takePick(session); get().localNoteFor(session, "没有写出交接摘要，没有开新对话。", "warn"); return; }
     // 还停在原对话、输入框也空着才直接换过去；不然留着，用户点了再开
     const typing = !!document.querySelector<HTMLTextAreaElement>(".composer-wrap textarea")?.value.trim();
     if (get().current === session && !typing) { carryOver(session, summary); return; }
@@ -695,13 +706,15 @@ export const useC2 = create<C2State>((set, get, api) => {
     turnSaving: {},
     turnRev: 0,
     ...createPanelSlice(set, get, appendActivity),
-    async startHandoff(id) {
+    async startHandoff(id, opts) {
       const s = get(), session = id || s.current;
       if (!session) { set({ error: "先打开一个对话。" }); return; }
+      if (opts?.pick) wantPick(session);
       const ready = takeSummary(session);
       if (ready) { carryOver(session, ready); return; }
       if (s.handoff) { s.localNoteFor(session, s.handoff === session ? "正在写交接摘要，写好后会带进新对话。" : "正在给另一个对话写交接摘要，等它写完再试。", "warn"); return; }
       if (s.sessions.find((c) => c.id === session)?.running) { s.localNoteFor(session, "这个对话还在运行，等它停下再试。", "warn"); return; }
+      if (!opts?.pick) takePick(session); // 上次想换助手但没写成，这次是普通的接力
       set({ handoff: session });
       try {
         await ensureOnServer(session);
@@ -817,7 +830,7 @@ export const useC2 = create<C2State>((set, get, api) => {
         mark(`缓存先画 ${page.events.length} 条，点开后 ${Math.round(performance.now() - t0)}ms`);
       });
     },
-    newChat() { resetStream(); clearHistoryRequest(tl); tl = null; latestHistory = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, loading: false, historyError: "", rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); },
+    newChat() { resetStream(); clearHistoryRequest(tl); tl = null; latestHistory = null; wantNew = false; echoText = null; rewinding = false; noteIdleSession(null, 0); set({ current: null, items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, loading: false, historyError: "", rewind: null, panelFile: null, panelTurn: null, newPlace: "computer" }); resetNewAgent(); },
     async send(typed, images, expectedSession, directRewind, onSession) {
       const s = get();
       const cur = s.current;
@@ -867,7 +880,10 @@ export const useC2 = create<C2State>((set, get, api) => {
       // 没跑起来的（云端服务器拒绝、没回应）不告诉 Claude，发出后一起清掉
       const notes = done.filter((r) => !r.never).map((r) => `<bash-input>${r.command}</bash-input>\n<bash-stdout>${r.out}</bash-stdout>` + (r.code ? `\n<bash-exit-code>${r.code}</bash-exit-code>` : "")).join("\n\n");
       const text = notes ? notes + "\n\n" + typed : typed;
-      if (createsNewSession) { wantNew = true; echoText = text; pendingSendSnap = takenSnap; }
+      // 新对话选了其他助手：带上 agent 和那个助手自己的模型、强度（只在这里加，回退、定时任务、分屏都不走这条）
+      // 按现在的选择算（拍快照时用户可能刚换了助手或运行位置），和 chatSend 读的运行位置一致
+      const agent = !cur && !rw ? agentForNew(cloudOn(get()), get().newPlace) : null;
+      if (createsNewSession) { wantNew = true; echoText = text; echoAgent = agent || "claude"; pendingSendSnap = takenSnap; }
       const snapshotSession = createsNewSession ? null : cur;
       const previousSnap = snapshotSession ? turnSnapshots.get(snapshotSession) : undefined;
       if (snapshotSession) turnSnapshots.set(snapshotSession, takenSnap?.snapId ?? null);
@@ -879,8 +895,9 @@ export const useC2 = create<C2State>((set, get, api) => {
           await sendRewind({ t: "chat_rewind", session: rw.session, at: rw.at || undefined, text, model: s.model || null, effort: s.effort || null, images, plan: !!s.planBy[cur || ""] }, typed, s.prefs.active, rw, directRewind ? "other" : "main", onSession);
           if (!directRewind && get().rewind === rw) set({ rewind: null });
         } else {
-          await chatSend({ session: cur, text, model: s.model || null, effort: s.effort || null, images,
-            folder: !cur ? s.folder || null : null, plan: !!s.planBy[cur || ""] }, typed, "main", createsNewSession ? onSession : undefined);
+          await chatSend({ session: cur, text, images, folder: !cur ? s.folder || null : null, plan: !!s.planBy[cur || ""],
+            ...(agent ? { agent, model: agentPick("model", agent), effort: agentPick("effort", agent) } : { model: s.model || null, effort: s.effort || null }) },
+            typed, "main", createsNewSession ? onSession : undefined);
           if (cur) onSession?.(cur);
         }
         if (done.length) set((st) => ({ shell: st.shell.filter((r) => !done.includes(r)) }));

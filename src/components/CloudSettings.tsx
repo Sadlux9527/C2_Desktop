@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useC2 } from "../store";
-import { hostNative, isCoreMode, transport } from "../bridge";
+import { isCoreMode, openLink, transport } from "../bridge";
+import { agentName, agentsOn, fetchAgents, signIn, signOut, useAgents } from "../cloud/agents";
 import { sz } from "../cloud/steps";
 import { autoMoveOn, setAutoMove } from "../cloud/local";
 import {
@@ -22,11 +23,6 @@ function SetError() {
   // 离开这一页就清掉：两页共用一个出错，别带到另一页去
   useEffect(() => () => useCloudSet.setState({ error: "" }), []);
   return error ? <div className="p-err" role="alert" data-cloud="set-error">{error}</div> : null;
-}
-
-function openLink(url: string) {
-  if (hostNative) transport.invoke("open_url", { url }).catch(() => {});
-  else window.open(url, "_blank", "noopener");
 }
 
 // ---- 云端容器 ----
@@ -135,6 +131,34 @@ function SignInSec() {
           </details>
         </>
       )}
+    </section>
+  );
+}
+
+function OtherAgentsSec() {
+  const { state, asking } = useAgents(useShallow((s) => ({ state: s.state, asking: s.asking })));
+  useEffect(() => { fetchAgents(); }, []);
+
+  if (!state && asking) return <p className="set-d" role="status">正在查询…</p>;
+  if (!state || !agentsOn(state)) return null;
+  return (
+    <section aria-labelledby="other-agents-title">
+      <h3 id="other-agents-title">其他助手</h3>
+      <p className="set-d">用你自己的 ChatGPT 或 Gemini 账号登录后，开新对话时可以在输入框旁的助手按钮里选它。它们只在云端运行。</p>
+      {state.agents.map((a) => {
+        const name = agentName(a.id);
+        return (
+          <div key={a.id} role="group" aria-label={name}>
+            <Row title={name} desc={a.signed_in ? "已登录" : "未登录"}>
+              {a.signed_in ? (
+                <button type="button" className="p-btn" onClick={async () => {
+                  if (await ask({ title: `退出 ${name} 登录`, body: `退出你云端容器里的 ${name} 登录？之后要用它得重新登录。`, ok: "退出登录", danger: true })) signOut(a.id);
+                }}>退出登录</button>
+              ) : <button type="button" className="p-btn" onClick={() => signIn(a.id)}>登录</button>}
+            </Row>
+          </div>
+        );
+      })}
     </section>
   );
 }
@@ -254,6 +278,7 @@ export function CloudTab() {
       <SetError />
       <ContainerSec />
       <SignInSec />
+      <OtherAgentsSec />
       <h3>权限</h3>
       <Row title="云端对话：改动前先问我" desc="改文件、跑会改东西的命令前先问你，只读的不问。你不回它就一直等">
         <Switch on={askFirst} onChange={(v) => useC2.getState().setLocalPref("askFirst", v)} label="云端对话：改动前先问我" />

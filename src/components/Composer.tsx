@@ -20,7 +20,7 @@ import { ask, choose, tell } from "./ui";
 import { armFlight, disarmFlight } from "../send-flight";
 import { attachCaret } from "../caret";
 import { contextScale } from "../ctx-stats";
-import { ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
+import { AgentChip, AgentChoicePicker, ContextRing, EffortPicker, FolderPicker, MODELS, ModelPicker, PermPicker, PlaceChip, PlusMenu } from "./ComposerControls";
 import * as native from "../native";
 import { ACCEPT_EXTS, IMAGE_LIMIT, SEND_LIMIT, books, decks, extract, kindOf, newId, ocrPending, ocrTodo, pageList, pagesToAttach, renderPages, runOcr, slideImages, unsupportedHint, type Att } from "../attach/extract";
 import { IMAGE_BYTES, IMAGE_MIME, IMAGE_TYPES, shrinkToSend } from "../attach/image";
@@ -33,7 +33,7 @@ import type { RestoreJournal, SnapshotRecord } from "../rewind";
 import { hasRichMarkdown, md } from "../markdown";
 import { fuzzy } from "../fuzzy";
 import { useEscStop } from "../esc-stop";
-import { agentFixedTip, agentName, isOtherAgent } from "../cloud/agents";
+import { agentFixedTip, agentForNew, agentName, isOtherAgent, useAgents } from "../cloud/agents";
 
 let rewindModP: Promise<typeof import("../rewind")> | null = null;
 const loadRewind = () => (rewindModP ??= import("../rewind"));
@@ -150,7 +150,7 @@ export function Composer({ home }: { home?: boolean }) {
       current: s.current, model: s.model, effort: s.effort, folder: s.folder, prefs: s.prefs, planBy: s.planBy, conn: s.conn,
       running: !!cur?.running, todos: s.todos, consents: s.consents.length,
       rewind: s.rewind, shell: s.shell, context: s.context, compactedFrom: s.compactedFrom, stats: s.stats, where: folderOf(s),
-      draftInsert: s.draftInsert, agent: isOtherAgent(cur) ? cur!.agent! : "",
+      draftInsert: s.draftInsert, agent: isOtherAgent(cur) ? cur!.agent! : "", newPlace: s.newPlace,
     };
   }));
   const { composerMarkdown, composerMdFolded } = useUiPrefs(useShallow((st) => ({
@@ -190,6 +190,7 @@ export function Composer({ home }: { home?: boolean }) {
   // C2 Cloud：云端对话的文件先传到容器，消息里写它在哪；传完才发
   const cloudAcct = useC2(cloudOn);
   const cloudConv = useC2(convCloud);
+  const newAgent = useAgents(() => s.current ? null : agentForNew(cloudAcct, s.newPlace));
   // 这个对话存在本机，要先送回云端，可后台正在搬别的
   const queuedMove = useC2((st) => !!st.convMove && st.convMove.id !== st.current && !!st.sessions.find((c) => c.id === st.current)?.local);
   const ups = useUploads(useShallow((st) => scopeUploads(st.list, draftScope)));
@@ -523,7 +524,7 @@ export function Composer({ home }: { home?: boolean }) {
       const own = await customCommands(s.where);
       if (seq !== popSeq.current) return;
       items = fuzzy(pw.w.slice(1), [
-        ...slashFor(cloudAcct, s.agent).map(([c, d]) => ({ v: c + " ", n: c, d })),
+        ...slashFor(cloudAcct, s.agent || newAgent || "").map(([c, d]) => ({ v: c + " ", n: c, d })),
         ...own.map((c) => ({ v: "/" + c.name + " ", n: "/" + c.name, d: (c.kind === "skill" ? "技能" : "项目命令") + (c.desc ? " · " + c.desc : "") })),
       ], (x) => x.n.slice(1));
     } else if (pw.kind === "snip") {
@@ -590,9 +591,12 @@ export function Composer({ home }: { home?: boolean }) {
     const done = () => { remember(t); put(""); };
     if (cmd === "/clear" || cmd === "/new") { useC2.getState().newChat(); done(); return; }
     if (cmd === "/plan" && !rest.length) { togglePlan(); done(); return; }
-    if (cmd === "/help") { localNote(helpFor(cloudAcct, s.agent)); done(); return; }
-    if (s.agent && CLAUDE_SLASH.has(cmd)) { localNote(`${cmd} 只有 Claude 的对话能用。`); done(); return; }
+    // 已开始的其他助手对话，或新对话选了其他助手：Claude Code 自己的命令不给
+    const other = s.agent || newAgent || "";
+    if (cmd === "/help") { localNote(helpFor(cloudAcct, other)); done(); return; }
+    if (other && CLAUDE_SLASH.has(cmd)) { localNote(`${cmd} 只有 Claude 的对话能用。`); done(); return; }
     if (s.agent && cmd === "/model") { localNote(agentFixedTip(s.agent)); done(); return; }
+    if (newAgent && cmd === "/model") { localNote(`新对话用的是 ${agentName(newAgent)}，它的模型在输入框旁选。`); done(); return; }
     if (cmd === "/context") { localNote(ctxNote(s.context, s.compactedFrom)); done(); return; }
     if (cmd === "/mcp") { useC2.getState().openSettings("mcp"); done(); return; }
     if (cmd === "/memory") { useC2.getState().openSettings("instructions"); done(); return; }
@@ -910,6 +914,7 @@ export function Composer({ home }: { home?: boolean }) {
             />
           )}
           {cloudAcct && <PlaceChip />}
+          {cloudAcct && !s.current && <AgentChip />}
         </div>
       )}
       <div className={"composer inline" + (home ? " is-home" : "") + (attn.mascotPos === "hidden" ? " no-mascot" : "") + (drop ? " drop" : "") + (plan ? " plan" : "") + (bang ? " bang" : "") + (s.rewind ? " rewind" : "") + (imgs.length || hasCards || ups.length ? " has-imgs" : "") + (!hasContent ? " draft-empty" : "") + (launching ? " launching" : "")}
@@ -1138,6 +1143,7 @@ export function Composer({ home }: { home?: boolean }) {
               }}
             />
             {!home && cloudAcct && <PlaceChip />}
+            {!home && cloudAcct && !s.current && <AgentChip />}
             {!home && !s.current && !(cloudAcct && cloudConv) && (
               <FolderPicker
                 folder={s.folder}
@@ -1156,6 +1162,11 @@ export function Composer({ home }: { home?: boolean }) {
               // 其他助手：模型和强度在对话开始时定了，Claude 的那套对它没有意义
               <button type="button" className="chip agentchip fixed" title={agentFixedTip(s.agent)}
                 onClick={() => void tell({ title: "这个对话的助手", body: agentFixedTip(s.agent) })}>{agentName(s.agent)}</button>
+            ) : newAgent ? (
+              <>
+                <AgentChoicePicker key={newAgent + ":model"} id={newAgent} kind="model" />
+                <AgentChoicePicker key={newAgent + ":effort"} id={newAgent} kind="effort" />
+              </>
             ) : (
               <>
                 <ModelPicker value={s.model} onChange={(v) => setPick({ model: v })} />

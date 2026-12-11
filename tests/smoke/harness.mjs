@@ -82,7 +82,10 @@ function fakeOfficial() {
   const dir = join(box, 'Fake.app/Contents');
   mkdirSync(join(dir, 'MacOS'), { recursive: true });
   writeFileSync(join(dir, 'Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${KERNEL}</string><key>CFBundleExecutable</key><string>fake</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
-  writeFileSync(join(box, 'fake.swift'), 'import AppKit\nNSApplication.shared.setActivationPolicy(.accessory)\nNSApplication.shared.run()\n');
+  // 启动完成（系统里认得出是它了）时打印一行，测试等到这行才写 bridge.json
+  writeFileSync(join(box, 'fake.swift'), 'import AppKit\nNSApplication.shared.setActivationPolicy(.accessory)\n'
+    + 'NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in print("ready"); fflush(stdout) }\n'
+    + 'NSApplication.shared.run()\n');
   execFileSync('swiftc', ['-o', join(dir, 'MacOS/fake'), join(box, 'fake.swift')]);
   return join(dir, 'MacOS/fake');
 }
@@ -99,10 +102,15 @@ bridge.on('connection', (ws) => ws.on('message', (d) => {
 }));
 export async function openOfficial(home) {
   officialExe ??= fakeOfficial();
-  const p = spawn(officialExe, { stdio: 'ignore' });
+  const p = spawn(officialExe, { stdio: ['ignore', 'pipe', 'ignore'] });
   p.gone = new Promise((ok) => p.on('exit', ok));
   children.add(p);
-  await delay(700);
+  // 官方在启动完成后才写 bridge.json（Tauri 的 setup 里）。提前写的话，Urd 查到的 pid 还不像官方，会记住不再查
+  await new Promise((ok, bad) => {
+    const t = setTimeout(() => bad(new Error('假官方 20 秒没启动完')), 20_000);
+    p.stdout.once('data', () => { clearTimeout(t); ok(); });
+    p.once('exit', () => { clearTimeout(t); bad(new Error('假官方没启动起来')); });
+  });
   const d = join(home, 'Library/Application Support', KERNEL);
   mkdirSync(d, { recursive: true });
   writeFileSync(join(d, 'bridge.json'), JSON.stringify({ port: bridge.address().port, token: 'tok', pid: p.pid, version: '0.1.48', bridge: 2 }));
