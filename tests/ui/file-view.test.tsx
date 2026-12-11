@@ -131,6 +131,19 @@ test("几万行的 CSV：只画看得见的几段，滚到哪都有", async () =
   await expect.element(text(/共 20001 行/)).toBeVisible();
 });
 
+test("看着长表格的末尾，文件被改短：还看得到内容", async () => {
+  const rows = (n: number) => "编号\n" + Array.from({ length: n }, (_, i) => `第${i + 1}行`).join("\n");
+  put("/work/长.csv", rows(5000));
+  await open("长.csv");
+  await expect.element(text("第1行")).toBeVisible();
+  scroller().scrollTop = scroller().scrollHeight;
+  await expect.element(text("第5000行")).toBeVisible();
+  put("/work/长.csv", rows(60)); await claudeEdits("长.csv");
+  await expect.element(text(/共 61 行/)).toBeVisible();
+  // 当场就有，不是一段段慢慢退回来
+  expect(text("第60行").query()).not.toBeNull();
+});
+
 test("PPT：每页的文字、备注和图片", async () => {
   put("/work/汇报.pptx", pptx("季度汇报", "销量涨了两成", "这里停一下", await png(80, 60)));
   await open("汇报.pptx");

@@ -13,6 +13,7 @@ export type PopMsg =
   | { t: "pv-reply"; id: number; ok: boolean; value?: unknown; error?: string }
   | { t: "state"; full: boolean; patch: Record<string, unknown>; theme?: unknown }
   | { t: "event"; name: string; payload: unknown }
+  | { t: "artifact"; id: string }
   | { t: "close" };
 
 /** URL 上的 ?popout=<面板>；只在顶层窗口里算数（主界面在 C2 页面的 iframe 里，永远不是弹出窗口）。 */

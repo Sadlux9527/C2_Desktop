@@ -286,8 +286,9 @@ export async function installMcpb(
   const mergedForProbe: Record<string, string> = {};
 
   for (const [k, field] of Object.entries(m.userConfig || {})) {
-    const supplied = Object.prototype.hasOwnProperty.call(userValues, k);
-    const typed = supplied ? String(userValues[k]) : "";
+    const typed = String(userValues[k] ?? "");
+    // 敏感项在表单里总是空着开始，留空就是沿用存过的
+    const supplied = field.sensitive ? typed !== "" : Object.prototype.hasOwnProperty.call(userValues, k);
     const effective = supplied
       ? typed
       : field.sensitive
@@ -349,7 +350,7 @@ export async function installMcpb(
     author: m.author,
     activeVersion: m.version,
     versions,
-    enabled: true,
+    enabled: existing?.enabled ?? true,
     installedAt: existing?.installedAt || now,
     updatedAt: now,
     userConfig: m.userConfig || {},

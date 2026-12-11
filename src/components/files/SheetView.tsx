@@ -66,7 +66,8 @@ function Grid({ off, ws, full, label }: { off: Office; ws: Sheet; full: string; 
 
   const look = () => {
     const el = box.current!, top = el.scrollTop / (ROWS * ROW_H), tall = el.clientHeight / (ROWS * ROW_H);
-    const a = Math.max(0, Math.floor(top) - 1), b = Math.min(chunks - 1, Math.floor(top + tall) + 1);
+    // 文件变短了，滚的位置可能在末尾以后
+    const a = Math.max(0, Math.min(chunks, Math.floor(top)) - 1), b = Math.min(chunks - 1, Math.floor(top + tall) + 1);
     setSpan((old) => (old[0] === a && old[1] === b ? old : [a, b]));
     if (cols < total.cols && el.scrollWidth - el.scrollLeft - el.clientWidth < 400) setShown(cols + COLS);
   };

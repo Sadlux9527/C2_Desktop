@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as native from "../native";
 import { atPath, IS_WIN } from "../paths";
+import { showArtifactInPopout } from "../popout";
 import { useC2 } from "../store";
 import { KIND_LABEL, buildPage, newToken } from "../artifacts/build";
 import { attachHost } from "../artifacts/host";
@@ -43,7 +44,8 @@ export async function previewCodeBlock(btn: HTMLElement, session: string | null)
     // 会话所在文件夹有项目设计规范时，记下这一版用的是第几版规范
     const st0 = useC2.getState();
     const folder = session ? st0.sessions.find((c) => c.id === session)?.folder : st0.folder;
-    await A.saveFromCode({ kind, source: code, session, design: await P.currentDesign(folder) });
+    const { meta } = await A.saveFromCode({ kind, source: code, session, design: await P.currentDesign(folder) });
+    showArtifactInPopout(meta.id);
     const st = useC2.getState();
     st.setPanelTab("artifacts");
     st.setPanel(true);
@@ -176,6 +178,7 @@ export function ArtifactsTab() {
   const sheetToVersion = async () => {
     if (!meta) return;
     try {
+      await S.saveFrame(frame.current?.contentWindow);
       const r = await S.saveEditsAsVersion(meta);
       if (!r.edited) { setStatus(`v${meta.current} 上还没有编辑，不用存新版本`); return; }
       A.useArtifacts.getState().put(r.meta);
@@ -187,6 +190,7 @@ export function ArtifactsTab() {
   const sheetToDraft = async () => {
     if (!meta) return;
     try {
+      await S.saveFrame(frame.current?.contentWindow);
       const { csv, edited, rows } = await S.currentCsv(meta);
       const path = await A.writeExportFile(meta, `${A.safeName(meta.title)}-v${meta.current}${edited ? "-编辑" : ""}.csv`, csv);
       useC2.getState().insertDraft(`${atPath("", path)} `);

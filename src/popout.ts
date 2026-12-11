@@ -225,6 +225,11 @@ async function openPopout(tab: PanelTab): Promise<void> {
   }
 }
 
+/** 成品页弹出去了的话，让那个窗口重读列表、打开这一个 */
+export function showArtifactInPopout(id: string) {
+  for (const p of pops.values()) if (p.tab === "artifacts") void send(p.id, { t: "artifact", id });
+}
+
 /** 收回到侧栏：关掉对应的子窗口（win.closed 里会把面板切回来）。 */
 export function dock(tab: PanelTab) {
   for (const p of pops.values()) if (p.tab === tab) void native.call("win.close", { id: p.id }).catch(() => {});
@@ -281,6 +286,11 @@ export function startChildMirror(): void {
     else if (m.t === "state") {
       useC2.setState(m.patch as never);
       if (m.theme) applyTheme(m.theme as Theme, false, false);
+    } else if (m.t === "artifact") {
+      void import("./artifacts/store").then(async ({ useArtifacts }) => {
+        await useArtifacts.getState().refresh();
+        useArtifacts.getState().open(m.id);
+      });
     } else if (m.t === "pv-query") {
       void import("./preview-bus").then(async ({ handleLocalPreviewQuery }) => {
         try {

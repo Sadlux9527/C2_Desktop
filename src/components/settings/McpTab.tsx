@@ -121,8 +121,8 @@ export function McpTab() {
         setNote(res.error || "安装失败");
         return;
       }
-      const { message: regMsg } = await addMcpServer({ name: res.ext.mcpName, command: res.ext.command });
-      if (res.upgradedFrom) await reconnectMcp(res.ext.mcpName);
+      const { message: regMsg } = await addMcpServer({ ...existingMcp, name: res.ext.mcpName, command: res.ext.command });
+      if (res.upgradedFrom && res.ext.enabled) await reconnectMcp(res.ext.mcpName);
       setInspecting(null);
       setCfgDraft({});
       await reloadExts();
