@@ -2,7 +2,7 @@
 // 用法（仅 macOS）：node tests/smoke/core-e2e.mjs <coretest 可执行文件> [跑到名字含这个词的场景为止]
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as tcp } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -70,7 +70,7 @@ test('慢快照：发送立即有提示，超时仍能发送且不会补记快�
   // 让真实 git add 等待测试放行，不依赖机器本身的文件系统速度。
   execFileSync('/usr/bin/git', ['--git-dir', repo, 'config', 'filter.slow-test.clean',
     'touch "$GIT_DIR/filter-started"; while test ! -f "$GIT_DIR/filter-release"; do sleep 0.1; done; cat']);
-  writeFileSync(join(work, '.gitattributes'), 'note.txt filter=slow-test\n');
+  appendFileSync(join(repo, 'info/attributes'), 'note.txt filter=slow-test\n'); // 项目自己的 .gitattributes 快照不理会
   writeFileSync(join(work, 'note.txt'), '触发慢快照');
   const count = B.count('chat_send');
   B.on.chat_send = (m) => B.event('accepted', m.id);
