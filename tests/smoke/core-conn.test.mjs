@@ -169,7 +169,7 @@ test('从官方导入：逐项带过来，激活码剔掉，使用官方值', ()
       { id: 'c4', name: '没登记成功', url: A.u, pin: A.p, profile: 'p4', from: 'c1' },
     ],
     folders: ['/a', '/b'], consent: 'exec', denyAsk: true, writesInFolder: true, net: false, hooks: true, keepRunning: true,
-    askFirst: true, place: 'cloud', filesPlace: 'pc', exportWork: true, editor: 'cursor', snippets: [{ n: '问好', v: '你好' }],
+    askFirst: true, place: 'cloud', filesPlace: 'pc', exportWork: true, desktop: true, editor: 'cursor', snippets: [{ n: '问好', v: '你好' }],
     lastFolder: '/b', model: 'm', effort: 'high', me: { c2: 'me2', gone: 'x' }, autoMove: false, pinned: ['x1'],
     backupDir: '/bk', backupKeep: 99, backupDay: '20261201',
     schedules: [{ id: 's1', n: '日报', v: '写日报', folder: '/a', at: '09:30', days: 'weekdays', on: true, last: '2026-12-02' }],
@@ -180,7 +180,7 @@ test('从官方导入：逐项带过来，激活码剔掉，使用官方值', ()
   assert.equal(proxy, 'http://u:PW@h:1');
   assert.deepEqual(mcp, official.mcp);
   for (const k of ['active', 'connected', 'autoConnect', 'wait', 'consent', 'denyAsk', 'writesInFolder', 'net', 'hooks', 'keepRunning', 'askFirst',
-    'filesPlace', 'exportWork', 'editor', 'snippets', 'lastFolder', 'model', 'effort', 'autoMove', 'pinned', 'backupDir', 'backupDay', 'schedules']) {
+    'filesPlace', 'exportWork', 'desktop', 'editor', 'snippets', 'lastFolder', 'model', 'effort', 'autoMove', 'pinned', 'backupDir', 'backupDay', 'schedules']) {
     assert.deepEqual(prefs[k], official[k], k);
   }
   assert.equal(prefs.place, undefined); // 官方 0.1.49 起不记云端还是本机

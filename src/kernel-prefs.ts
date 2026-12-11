@@ -2,7 +2,7 @@ import type { Prefs } from "./store";
 
 export type PrefKey =
   | "consent" | "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning"
-  | "askFirst" | "filesPlace" | "exportWork" | "editor" | "snippets";
+  | "askFirst" | "filesPlace" | "exportWork" | "editor" | "snippets" | "desktop";
 export const KERNEL_CMD: { [K in PrefKey]?: (v: Prefs[K]) => [cmd: string, args: Record<string, unknown>] } = {
   consent: (mode) => ["set_consent", { mode }],
   denyAsk: (on) => ["set_consent_deny", { on }],
@@ -10,6 +10,7 @@ export const KERNEL_CMD: { [K in PrefKey]?: (v: Prefs[K]) => [cmd: string, args:
   net: (allowed) => ["set_network", { allowed }],
   hooks: (on) => ["set_hooks", { on }],
   keepRunning: (on) => ["set_keep_running", { on }],
+  desktop: (on) => ["set_desktop", { on }],
 };
 
 /** 官方存的设置里这边也能改的几项，补上默认值 */
@@ -25,4 +26,5 @@ export const officialPrefs = (p: any): Pick<Prefs, PrefKey> => ({
   askFirst: !!p.askFirst,
   filesPlace: p.filesPlace === "cloud" ? "cloud" : p.filesPlace === "pc" ? "pc" : "",
   exportWork: !!p.exportWork,
+  desktop: !!p.desktop,
 });

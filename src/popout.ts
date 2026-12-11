@@ -29,7 +29,7 @@ export const POPPABLE = new Set<PanelTab>(["changes", "files", "output", "previe
 /** 子窗口不能叫主窗口执行的 store 动作：会动账号、升级、窗口布局的。 */
 const ACT_DENY = new Set(["switchAccount", "applyUpdate", "inspectUpdate", "openSplit", "closeSplit", "swapSplit", "setSplitRatio", "setPanelWidth"]);
 /** 不推给子窗口的字段：分屏右侧的时间线。 */
-const SKIP_KEYS = new Set(["splitItems"]);
+const SKIP_KEYS = new Set(["splitItems", "desktopActing"]);
 
 // ===================================================================
 // 主窗口

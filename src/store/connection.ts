@@ -73,6 +73,7 @@ export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
     const raw = String(p || "");
     const next = raw.split("|")[0] || raw;
     const prev = get().status;
+    if (next !== "online") get().clearDesktopActing();
     const stoppedWithError = isCoreMode && raw.startsWith("stopped|");
     set({ status: next, ...(stoppedWithError ? { consents: [], consentReplies: new Set<string>() } : {}) });
     if (next !== "online") { cancelHistory(); cancelExports(); offlineCloudSet(); offlineAgents(); }

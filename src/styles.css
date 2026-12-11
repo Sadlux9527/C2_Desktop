@@ -1148,12 +1148,15 @@ select.dlg-input.att-input { padding-right: 6px; }
 
 /* 权限确认（卡片主体与 .qcard 共用，这里只保留容器与代码样式） */
 .asks { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.desktop-acting { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; border: 1px solid color-mix(in oklch, var(--accent) 45%, var(--border-2)); border-radius: var(--r-input); background: var(--card); color: var(--ink); }
+.desktop-acting > span { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.desktop-acting > button { flex: none; }
 .consent-note { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask code { display: block; font: 12.5px/1.5 var(--font-code); padding: 8px 10px; border-radius: var(--r-s); background: var(--surface); white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
 .ask .row { display: flex; gap: 8px; align-items: center; }
 /* 这两个键只在焦点落在卡片上时管用，焦点在别处（比如输入框）时不提示；位置一直留着，不挪按钮 */
-.ask .hint { visibility: hidden; }
-.ask:focus .hint { visibility: visible; }
+/* 没聚焦时不占位：按钮多、窗口窄时它会折到第二行，留下一整行空白 */
+.ask:not(:focus) .hint { display: none; }
 .ask .left { margin-left: auto; color: var(--ink-3); font-size: var(--fs-s); font-variant-numeric: tabular-nums; flex: none; }
 
 /* 首页（界面第 4 批：DSH classic 居中版 + studio 仪表盘版 + 可选水波纹画布） */

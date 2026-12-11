@@ -379,6 +379,51 @@ async fn loopback() {
     run.await.unwrap();
 }
 
+/// 鼠标键盘每步都问；「10 分钟内都允许」只对送达的、鼠标键盘的那条问题生效，关开关就收回。
+#[test]
+fn allowing_the_mouse_and_keyboard_for_a_while() {
+    let core = Core::default();
+    let consent = Consent::new(Mode::Skip);
+    *core.consent.lock().unwrap() = Some(consent.clone());
+    core.events.lock().unwrap().reset();
+    let ask = |tool: &str| {
+        let (reply, answered) = oneshot::channel();
+        let mut events = core.events.lock().unwrap();
+        let generation = events.generation;
+        let id = events
+            .queue_question(generation, Ask { tool: tool.into(), summary: "click at 1, 2".into(), reply })
+            .unwrap()
+            .seq;
+        (id, answered)
+    };
+    assert!(consent.needs("desktop_click"));
+
+    // 不生效：拒绝、超出 1～60 分钟、不是鼠标键盘的问题、已经答过或不存在的问题
+    let (id, _a) = ask("desktop_click");
+    assert!(reply_consent(&core, id, false, Some(10)));
+    let (id, _b) = ask("desktop_click");
+    assert!(reply_consent(&core, id, true, Some(61)));
+    let (id, _c) = ask("exec");
+    assert!(reply_consent(&core, id, true, Some(10)));
+    assert!(!reply_consent(&core, id, true, Some(10)));
+    let (id, answered) = ask("desktop_type");
+    drop(answered); // 等着的那一步已经超时走了
+    assert!(!reply_consent(&core, id, true, Some(10)));
+    assert!(consent.needs("desktop_click"));
+
+    let (id, mut answered) = ask("desktop_click");
+    assert!(reply_consent(&core, id, true, Some(10)));
+    assert_eq!(answered.try_recv(), Ok(true));
+    assert!(!consent.needs("desktop_click"));
+
+    desktop_switch(&core, true);
+    assert!(c2ly_core::desktop::enabled());
+    assert!(!consent.needs("desktop_click"));
+    desktop_switch(&core, false);
+    assert!(!c2ly_core::desktop::enabled());
+    assert!(consent.needs("desktop_click"));
+}
+
 #[tokio::test]
 async fn cloud_port_forwarding() {
     if run_in_child("cloud_port_forwarding") {

@@ -111,6 +111,9 @@ pub fn run() {
             if let Ok(d) = app.path().app_log_dir() {
                 crash::set_dir(d);
             }
+            // Claude 每用一步鼠标键盘，窗口都知道（顶上的「Claude 正在操控这台电脑」）
+            let seen = app.handle().clone();
+            c2ly_core::desktop::set_watcher(Box::new(move |tool, what| c2::desktop_step(&seen, tool, what)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -139,6 +142,7 @@ pub fn run() {
             c2::set_network,
             c2::set_folders,
             c2::set_keep_running,
+            c2::set_desktop,
             c2::core_prefs,
             c2::core_proxy,
             c2::mcp_prefs::mcp_prefs,

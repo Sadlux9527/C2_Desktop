@@ -238,6 +238,17 @@ shots["stop-confirm"] = async () => { await talking(); await page.getByRole("com
 shots["steps-failed"] = async () => { st().open("d"); await history("d", failedTalk); };
 /** 权限确认卡：强调色的「允许」挨着红字的「拒绝」 */
 shots["consent"] = async () => { await talking(); await push("c2ly-consent", { id: 9001, tool: "exec", summary: "rm -rf node_modules && pnpm install" }); await expect.element(page.getByRole("button", { name: "允许", exact: true })).toBeVisible(); };
+/** Claude 用鼠标键盘：顶上的「正在操控」条，下面一张要打字的确认卡（字里有换行） */
+const desktopAsk = async () => {
+  await talking();
+  await push("c2ly-desktop", { tool: "desktop_type", what: "type \"请把第三季度的销售数据整理成表格，按华东、华南、华北分列，再加一列环比\"" });
+  await push("c2ly-consent", { id: 9002, tool: "desktop_type", summary: 'type "会议纪要：\n1. 下周三前交初稿\n2. 周五对一下数字"' });
+  await expect.element(page.getByRole("button", { name: "10 分钟内都允许" })).toBeVisible();
+};
+shots["desktop-ask"] = desktopAsk;
+shots["desktop-ask-narrow"] = async () => { await page.viewport(560, 820); await desktopAsk(); };
+shots["desktop-set"] = async () => { settings("general")(); await expect.element(page.getByRole("switch", { name: "让 Claude 使用鼠标和键盘" })).toBeVisible(); };
+shots["desktop-set-narrow"] = async () => { await page.viewport(560, 820); await shots["desktop-set"](); };
 /** 有本机对话在跑时关窗口：退出前问一句 */
 shots["exit-confirm"] = async () => { await talking(); await emit("urd-exit-requested", "close"); await expect.element(page.getByRole("dialog", { name: "退出 Urd？" })).toBeVisible(); };
 /** 这一轮改过文件、留有快照：重跑前可以先把文件恢复回去 */
@@ -387,7 +398,7 @@ test("拍图", { timeout: 300_000 }, async () => {
       await writeCorePrefs({ active: "c1", connections: initConns, connected: true, folders: [F, G], schedules: [] });
       useConn.setState({ running: true, why: "", busy: "", official: false });
       useC2.setState((s) => ({
-        panelTabs: ["changes", "files"], consents: [], activities: [], status: "online", member: "甲",
+        panelTabs: ["changes", "files"], consents: [], desktopActing: null, activities: [], status: "online", member: "甲",
         prefs: { ...s.prefs, active: "c1", name: "甲", accounts: initAccounts, folders: [F, G], snippets: [] },
       }));
       await usage(11, 7);

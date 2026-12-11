@@ -58,8 +58,11 @@ export function createSettingsSlice(set: SetC2, get: GetC2): Slice {
     async setLocalPref(key, value) {
       try {
         await changePref(key, value);
+        if (key === "desktop" && !value) get().clearDesktopActing();
+        return true;
       } catch (e: any) {
         get().localNote(`更新设置失败：${e?.message || String(e)}`, "err");
+        return false;
       }
     },
     saveSnippets(snippets) {

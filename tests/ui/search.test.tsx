@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import { SearchPalette } from "../../src/components/SearchPalette";
 import { SettingsModal } from "../../src/components/Settings";
 import { loadAttentionPrefs, saveAttentionPrefs } from "../../src/attention";
+import { isMac } from "../../src/paths";
 import { SETTINGS_INDEX } from "../../src/settings-index";
 import { useC2 } from "../../src/store";
 
@@ -185,7 +186,7 @@ test("设置搜索清单防过期：清单里每一项打开对应设置页都�
   const dlg = page.getByRole("dialog", { name: "设置中心" });
   const main = dlg.element().querySelector(".set-main")!;
 
-  for (const item of SETTINGS_INDEX) {
+  for (const item of SETTINGS_INDEX.filter((it) => !it.macOnly || isMac())) {
     useC2.getState().openSettings(item.tab, item.page ? undefined : { title: item.title, sub: item.sub, fallback: item.fallback });
     await expect.element(dlg.getByRole("heading", { level: 2, name: item.tabLabel, exact: true })).toBeVisible();
     // 整页的结果只开页；指到某一项的要真的滚到那一项并标出来，光是页面上有这几个字不算

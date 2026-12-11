@@ -15,7 +15,7 @@ export type { ThinkMode };
 
 const secs = (ms: number) =>
   ms >= 60000 ? `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} 秒`;
-const ICON: Record<string, Icon> = { read: FileIcon, edit: FileEditIcon, run: TerminalIcon, web: GlobeIcon, screen: ScreenIcon, mcp: McpIcon, other: PackageIcon, think: ThinkIcon, agent: AgentIcon };
+const ICON: Record<string, Icon> = { read: FileIcon, edit: FileEditIcon, run: TerminalIcon, web: GlobeIcon, screen: ScreenIcon, desktop: ScreenIcon, mcp: McpIcon, other: PackageIcon, think: ThinkIcon, agent: AgentIcon };
 const KindIcon = ({ kind }: { kind: string }) => { const I = ICON[kind] || PackageIcon; return <I size={13} />; };
 
 type FileToolStep = Extract<Step, { k: "tool" }>;
@@ -140,6 +140,7 @@ function digest(steps: Step[]) {
   if (c.run) parts.push(`运行 ${c.run} 条命令`);
   if (c.web) parts.push(`网页 ${c.web} 步`);
   if (c.screen) parts.push(`看了 ${c.screen} 次屏幕`);
+  if (c.desktop) parts.push(`操作电脑 ${c.desktop} 步`);
   if (c.mcp) parts.push(`MCP ${c.mcp} 次`);
   if (c.agent) parts.push(`${c.agent} 个子任务`);
   if (c.other) parts.push(`其他 ${c.other} 步`);

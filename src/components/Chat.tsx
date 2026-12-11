@@ -1005,6 +1005,7 @@ const DRAFTING = new Set(["thinking", "text"]);
 /** 工具名 → 等待行里的动词。mcp__device__exec 这类只看最后一段。 */
 function toolPhrase(raw: string): string {
   const n = raw.split("__").pop()!.toLowerCase();
+  if (n.startsWith("desktop_")) return "正在操作鼠标键盘";
   if (/^(bash|exec|shell|run|job_output)/.test(n)) return "正在运行命令";
   if (/^(read|fs_read|read_bytes|notebookread)$/.test(n)) return "正在读文件";
   if (/^(edit|write|multiedit|fs_edit|fs_write|notebookedit)$/.test(n)) return "正在改文件";

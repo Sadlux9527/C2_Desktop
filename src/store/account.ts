@@ -12,6 +12,7 @@ type AccountUi = Pick<C2State,
   "sessions" | "awaitingSessions" | "unreadSessions" | "draftInsert" | "loading" | "planBy"
   | "hits" | "hitsFor" | "searching" | "convMove" | "downloads" | "cloudUndone" | "cloudBangs"
   | "consents" | "consentReplies" | "rememberedConsentCommands" | "autoAllowedConsent"
+  | "desktopActing"
   | "usage" | "member" | "accountInfo" | "cloudState" | "handoff"
   | "ccValues" | "ccSaving" | "instructions" | "instSaving" | "instNotice">;
 
@@ -21,6 +22,7 @@ export function accountUiDefaults(cached?: Partial<Pick<AccountUi, "sessions" | 
     draftInsert: null, loading: false, planBy: {},
     hits: {}, hitsFor: "", searching: false, convMove: null, downloads: {}, cloudUndone: {}, cloudBangs: [],
     consents: [], consentReplies: new Set(), rememberedConsentCommands: new Set(), autoAllowedConsent: null,
+    desktopActing: null,
     usage: null, member: "", accountInfo: null, cloudState: null, handoff: null,
     ccValues: null, ccSaving: false, instructions: null, instSaving: false, instNotice: "",
   };
@@ -83,6 +85,7 @@ export function bindAccount(set: SetC2, get: GetC2, hooks: AccountHooks) {
   /** 换账号：上一个账号的对话、额度、弹窗都清掉 */
   const forgetAccount = (more: Partial<C2State>) => {
     prefsRead++;
+    get().clearDesktopActing();
     get().newChat();
     get().closeSplit();
     hooks.resetSessionState();

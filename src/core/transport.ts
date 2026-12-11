@@ -63,7 +63,7 @@ export function createCoreTransport(): C2Transport {
     infoListeners.forEach((f) => f(info!));
     // Snapshot is authoritative for state and unanswered questions. During the
     // handshake preserve transient messages the snapshot cannot contain.
-    const buffered = early.filter(e => e.seq > snap.seq || ["c2ly-chat","c2ly-activity","c2ly-update","c2ly-log"].includes(e.name));
+    const buffered = early.filter(e => e.seq > snap.seq || ["c2ly-chat","c2ly-activity","c2ly-update","c2ly-log","c2ly-desktop"].includes(e.name));
     const events = new Map([...snap.events, ...buffered].map(e => [e.seq, e]));
     early = null;
     emit("core-outbox", snap.outbox);

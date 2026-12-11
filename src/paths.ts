@@ -3,6 +3,7 @@
 // 所以这里两种斜杠都认。传回原生层或内核时用哪种都行。
 
 export const IS_WIN = /^Win/i.test(navigator.platform);
+export const isMac = () => /^Mac/i.test(navigator.platform);
 /** 文件管理器在界面文字里叫什么 */
 export const FILE_MANAGER = IS_WIN ? "资源管理器" : "访达";
 /** 界面文字里的快捷键一律按 mac 写（⌘N、⌃ ⇧ Tab、⌥↑、Cmd+J），Windows 上换成 Ctrl+N / Alt+↑ 这种写法 */

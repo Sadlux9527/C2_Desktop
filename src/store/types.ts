@@ -40,6 +40,8 @@ export interface Prefs {
   filesPlace: "pc" | "cloud" | "";
   /** 导出账号数据时带上云端的工作文件（原版 prefs.exportWork） */
   exportWork: boolean;
+  /** macOS 上允许 Claude 操作鼠标和键盘 */
+  desktop: boolean;
   /** 当前账号在 Cloud 服务器上的成员 id（原版记的），本机对话按它分文件夹 */
   me: string;
 }
@@ -83,6 +85,7 @@ export interface C2State {
   newPlace: "cloud" | "computer";
   filter: string; hits: Record<string, string>; /** hits 是搜哪个词得到的；和正在搜的词不一样就别显示 */ hitsFor: string; searching: boolean;
   flash: MascotMood | null; lastActivity: number; lastKind: string;
+  desktopActing: { what: string; at: number } | null;
   error: string;
   switchJob: SwitchJob | null;
   /** 当前界面跑在哪个内核里（kernels.ts）；另一个内核的账号，合并进账号菜单 */
@@ -152,8 +155,10 @@ export interface C2State {
   markUnread(id: string): void;
   open(id: string): void; newChat(): void; send(text: string, images: { media_type: string; data: string }[], expectedSession?: string | null, directRewind?: Pick<Rewind, "session" | "at" | "atMs">, onSession?: (session: string) => void): Promise<void>;
   stop(): void; loadOlder(automatic?: boolean): boolean; reloadHistory(split?: boolean): void; answer(session: string, qid: string, answer: unknown): Promise<void>;
-  consentReply(id: string, allow: boolean, remember?: boolean): void; setConsentMode(mode: ConsentMode): Promise<void>;
-  setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "filesPlace" | "exportWork", value: any): Promise<void>;
+  consentReply(id: string, allow: boolean, remember?: boolean, minutes?: number): void; setConsentMode(mode: ConsentMode): Promise<void>;
+  setLocalPref(key: "denyAsk" | "writesInFolder" | "net" | "hooks" | "keepRunning" | "editor" | "askFirst" | "filesPlace" | "exportWork" | "desktop", value: any): Promise<boolean>;
+  clearDesktopActing(): void;
+  stopDesktopActing(): Promise<void>;
   saveSnippets(snippets: Snippet[]): void;
   openSettings(tab?: SettingsTab, target?: { title: string; sub?: string; fallback?: string }): void; closeSettings(): void;
   openSearch(tab?: SearchTab): void; closeSearch(): void;

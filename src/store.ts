@@ -41,6 +41,7 @@ import { consumePrivateReply, consumeServiceReply } from "./store/service-events
 import { bindConnection, REWIND_LOST } from "./store/connection";
 import { noteFirstToken } from "./store/wait-timing";
 import { createStreamBatch } from "./store/stream-batch";
+import { desktopText } from "./desktop-text";
 
 export type { SettingsTab, ExportFormat, SearchTab, Session, CloudState, Consent, MascotMood, Account, Snippet, ConsentMode, Prefs, Rewind, ShellRun, SwitchJob, UpdateNotice, CloudDownload, Delta, UpdateSummary, UpdateJob, UpdateView, CtlJob } from "./store/types";
 export * from "./store/panel-tabs";
@@ -92,6 +93,7 @@ let rewinding = false; // 正在等重来出来的新对话：它的第一条不
 let rewindSeq = 0;
 let shellSeq = 0;
 let draftSeq = 0;
+let desktopActingTimer = 0;
 
 export const useC2 = create<C2State>((set, get, api) => {
   const sync = (extra?: Partial<C2State>) => {
@@ -326,15 +328,18 @@ export const useC2 = create<C2State>((set, get, api) => {
   on("c2ly-policy", (p: any) => { if (p && typeof p === "object" && "network" in p) set({ adminNet: p.network !== false }); });
   const showConsent = (c: Consent) => {
     set((s) => ({ consents: [...s.consents.filter((ask) => ask.id !== c.id), c] }));
-    reportAttention("permission", `${c.tool || "工具"}：${String(c.summary || "等待确认").slice(0, 90)}`, "需要你批准");
+    const desktop = c.tool.startsWith("desktop_");
+    const summary = desktop ? desktopText(c.summary) : c.summary;
+    reportAttention("permission", `${desktop ? "操作鼠标键盘" : c.tool || "工具"}：${String(summary || "等待确认").slice(0, 90)}`, "需要你批准");
   };
-  const replyToConsent = async (c: Consent, allow: boolean, mode?: "remember" | "auto") => {
+  const clearDesktopActing = () => { window.clearTimeout(desktopActingTimer); desktopActingTimer = 0; set({ desktopActing: null }); };
+  const replyToConsent = async (c: Consent, allow: boolean, mode?: "remember" | "auto", minutes?: number) => {
     const { consentReplies, rememberedConsentCommands } = get();
     if (consentReplies.has(c.id)) return;
     set({ consentReplies: new Set(consentReplies).add(c.id) });
     let delivered: boolean;
     try {
-      delivered = await invoke<boolean>("consent_reply", { id: c.id, allow });
+      delivered = await invoke<boolean>("consent_reply", { id: c.id, allow, ...(minutes ? { minutes } : {}) });
     } catch {
       if (get().rememberedConsentCommands !== rememberedConsentCommands) return;
       const replies = new Set(get().consentReplies);
@@ -361,6 +366,15 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (consentReplies.has(c.id)) return;
     if (c.tool === "exec" && rememberedConsentCommands.has(c.summary)) void replyToConsent(c, true, "auto");
     else showConsent(c);
+  });
+  on("c2ly-desktop", (event: any) => {
+    if (!event || typeof event.what !== "string") return;
+    window.clearTimeout(desktopActingTimer);
+    const acting = { what: event.what, at: Date.now() };
+    set({ desktopActing: acting });
+    desktopActingTimer = window.setTimeout(() => {
+      if (get().desktopActing === acting) set({ desktopActing: null });
+    }, 20_000);
   });
   on("c2ly-activity", (a: any) => {
     if (!a || typeof a !== "object" || !a.tool) return;
@@ -707,11 +721,11 @@ export const useC2 = create<C2State>((set, get, api) => {
     items: [], todos: [], context: 0, compactedFrom: null, stats: emptyStats(), hasMore: false, historyError: "",
     prefs: {
       folders: [], lastFolder: "", model: "", effort: "", name: "", accounts: [], active: "", snippets: [], editor: "vscode",
-      consent: "skip", denyAsk: false, writesInFolder: false, net: true, hooks: false, keepRunning: false, mcp: [], askFirst: false, filesPlace: "", exportWork: false, me: "",
+      consent: "skip", denyAsk: false, writesInFolder: false, net: true, hooks: false, keepRunning: false, mcp: [], askFirst: false, filesPlace: "", exportWork: false, desktop: false, me: "",
     },
     model: "", effort: "", folder: "", newPlace: "computer",
     filter: "",
-    flash: null, lastActivity: Date.now(), lastKind: "",
+    flash: null, lastActivity: Date.now(), lastKind: "", desktopActing: null,
     error: "",
     switchJob: null,
     ...updates,
@@ -951,9 +965,15 @@ export const useC2 = create<C2State>((set, get, api) => {
       await control({ t: "chat_answer", session, id: qid, answer });
       set(sessionList.liveWaiting(session, false));
     },
-    consentReply(id, allow, remember) {
+    consentReply(id, allow, remember, minutes) {
       const c = get().consents.find((ask) => ask.id === id);
-      if (c) void replyToConsent(c, allow, allow && remember && c.tool === "exec" ? "remember" : undefined);
+      if (c) void replyToConsent(c, allow, allow && remember && c.tool === "exec" ? "remember" : undefined, minutes);
+    },
+    clearDesktopActing,
+    async stopDesktopActing() {
+      const closed = await get().setLocalPref("desktop", false);
+      if (!closed || get().prefs.desktop) return;
+      get().localNote("已收回鼠标和键盘：设置 → 通用与权限 里的「让 Claude 使用鼠标和键盘」已关闭。");
     },
     togglePlan() { const k = get().current || ""; set((s) => ({ planBy: { ...s.planBy, [k]: !s.planBy[k] } })); },
     ...sessionList.actions,

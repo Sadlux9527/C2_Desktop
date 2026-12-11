@@ -1,6 +1,6 @@
 import { useShallow } from "zustand/react/shallow";
 import { isShell } from "../../bridge";
-import { keys } from "../../paths";
+import { isMac, keys } from "../../paths";
 import { AppVersionCtl } from "../AppUpdate";
 import { useC2, type ConsentMode } from "../../store";
 import { useUiPrefs, type ThinkMode, type TurnNavPosition } from "../../ui-prefs";
@@ -51,6 +51,9 @@ export function GeneralTab() {
       <SettingRow title="允许本机工具访问网络" desc={adminNet ? "命令和网页工具可以联网" : "管理员关掉了本机联网"}>
         <Switch on={adminNet && prefs.net} disabled={!adminNet} onChange={(v) => setLocalPref("net", v)} label="允许联网" />
       </SettingRow>
+      {isMac() && <SettingRow title="让 Claude 使用鼠标和键盘" desc="本机对话里，Claude 可以看屏幕、点鼠标、打字、按快捷键、切换应用和读写剪贴板。每一步都会先问你（可选 10 分钟内都允许）。它不会操作系统密码和权限弹窗、钥匙串、密码管理器、系统设置和 Urd 自己的窗口。第一次使用时 macOS 会请你在「隐私与安全性」的「辅助功能」和「屏幕与系统录音」里允许 Urd。">
+        <Switch on={prefs.desktop} onChange={(v) => void setLocalPref("desktop", v)} label="让 Claude 使用鼠标和键盘" />
+      </SettingRow>}
       <SettingRow title="运行项目 Hooks" desc="运行项目 .claude/settings.json 里写的钩子脚本">
         <Switch on={prefs.hooks} onChange={(v) => setLocalPref("hooks", v)} label="运行 Hooks" />
       </SettingRow>

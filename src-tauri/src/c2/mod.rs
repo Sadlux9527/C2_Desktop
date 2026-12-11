@@ -472,8 +472,42 @@ pub fn core_snapshot(state: State<Core>) -> Value {
     state.events.lock().unwrap().snapshot()
 }
 #[tauri::command]
-pub fn consent_reply(state: State<Core>, id: u64, allow: bool) -> bool {
-    state.events.lock().unwrap().answer(id, allow)
+pub fn consent_reply(state: State<Core>, id: u64, allow: bool, minutes: Option<u64>) -> bool {
+    reply_consent(&state, id, allow, minutes)
+}
+/// 答一条确认。鼠标键盘的问题点了「10 分钟内都允许」（minutes 1～60）：送达了才算，
+/// 这段时间里鼠标键盘不再问（官方 consent_reply 的 minutes）。
+fn reply_consent(core: &Core, id: u64, allow: bool, minutes: Option<u64>) -> bool {
+    let mut events = core.events.lock().unwrap();
+    let desktop = events.pending.get(&id).is_some_and(|(e, _)| {
+        e.payload["tool"].as_str().is_some_and(c2ly_core::desktop::acts)
+    });
+    let delivered = events.answer(id, allow);
+    if let (true, true, Some(m)) = (delivered && allow, desktop, minutes.filter(|m| (1..=60).contains(m))) {
+        if let Some(c) = core.consent.lock().unwrap().as_ref() {
+            c.trust_desktop(std::time::Duration::from_secs(m * 60));
+        }
+    }
+    delivered
+}
+/// 主人的开关：Claude 能不能用鼠标和键盘（每步仍要问）。关掉同时收回「10 分钟内都允许」。
+fn desktop_switch(core: &Core, on: bool) {
+    c2ly_core::desktop::set_enabled(on);
+    if !on {
+        if let Some(c) = core.consent.lock().unwrap().as_ref() {
+            c.trust_desktop(std::time::Duration::ZERO);
+        }
+    }
+}
+#[tauri::command]
+pub fn set_desktop(state: State<Core>, on: bool) {
+    desktop_switch(&state, on);
+}
+/// Claude 用鼠标键盘做完一步：窗口顶上显示「Claude 正在操控这台电脑」。不是状态，不进 latest。
+pub fn desktop_step(app: &AppHandle, tool: &str, what: &str) {
+    let state = app.state::<Core>();
+    let event = state.events.lock().unwrap().event("c2ly-desktop", json!({"tool": tool, "what": what}));
+    let _ = app.emit("core-event", event);
 }
 #[tauri::command]
 pub fn control(msg: Value) -> Result<(), String> {
