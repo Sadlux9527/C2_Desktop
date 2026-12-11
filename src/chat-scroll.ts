@@ -35,6 +35,18 @@ export function pinRow(box: HTMLElement, col: HTMLElement, count = col.children.
   return { row, top: row.getBoundingClientRect().top - top, index: i - start };
 }
 
+/** 屏幕最上面的那一段：回答正文里的段落、列表、代码块；不是正文的行就是整行。 */
+export function pinBlock(box: HTMLElement, col: HTMLElement, count?: number): RowAnchor | undefined {
+  const pin = pinRow(box, col, count);
+  if (!pin) return;
+  const top = box.getBoundingClientRect().top;
+  for (const block of pin.row.querySelectorAll(".prose > *")) {
+    const r = block.getBoundingClientRect();
+    if (r.bottom > top) return { row: block, top: r.top - top };
+  }
+  return pin;
+}
+
 export function keepRow(box: HTMLElement, anchor: RowAnchor): boolean {
   if (!anchor.row.isConnected) return false;
   const view = box.getBoundingClientRect();

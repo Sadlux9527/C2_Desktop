@@ -14,6 +14,7 @@ export type RunningStyle = "breathe" | "shimmer" | "ring";
 export type MessageEnter = "flight" | "grow";
 export type TurnNavPosition = "left-top" | "left-center" | "right-center";
 export type ComposerGap = "compact" | "theme" | "roomy";
+export type ChatWidth = "narrow" | "default" | "wide" | "full";
 export type ThinkMode = "progressive" | "continuous" | "collapsed";
 
 const LS_MAIN = "c2-refresh";
@@ -89,6 +90,7 @@ export interface UiPrefsState {
   chatAnchor: boolean;
   messageEnter: MessageEnter;
   composerGap: ComposerGap;
+  chatWidth: ChatWidth;
   composerMarkdown: boolean;
   composerMdFolded: boolean;
   diffWrap: boolean;
@@ -121,6 +123,7 @@ export interface UiPrefsState {
   setChatAnchor(on: boolean): void;
   setMessageEnter(m: MessageEnter): void;
   setComposerGap(g: ComposerGap): void;
+  setChatWidth(w: ChatWidth): void;
   setComposerMarkdown(on: boolean): void;
   setComposerMdFolded(on: boolean): void;
   setDiffWrap(on: boolean): void;
@@ -151,6 +154,7 @@ export const useUiPrefs = create<UiPrefsState>((set, get) => ({
   chatAnchor: initMain.chatAnchor !== false,
   messageEnter: initMain.messageEnter === "grow" ? "grow" : "flight",
   composerGap: initMain.composerGap === "compact" || initMain.composerGap === "roomy" ? initMain.composerGap : "theme",
+  chatWidth: initMain.chatWidth === "narrow" || initMain.chatWidth === "wide" || initMain.chatWidth === "full" ? initMain.chatWidth : "default",
   composerMarkdown: initMain.composerMarkdown !== false,
   composerMdFolded: !!initMain.composerMdFolded,
   diffWrap: !!initMain.diffWrap,
@@ -180,6 +184,7 @@ export const useUiPrefs = create<UiPrefsState>((set, get) => ({
   setChatAnchor(on) { saveMain({ chatAnchor: on }); set({ chatAnchor: on }); },
   setMessageEnter(m) { saveMain({ messageEnter: m }); set({ messageEnter: m }); },
   setComposerGap(g) { saveMain({ composerGap: g }); set({ composerGap: g }); },
+  setChatWidth(w) { saveMain({ chatWidth: w }); set({ chatWidth: w }); },
   setComposerMarkdown(on) { saveMain({ composerMarkdown: on }); set({ composerMarkdown: on }); },
   setComposerMdFolded(on) { saveMain({ composerMdFolded: on }); set({ composerMdFolded: on }); },
   setDiffWrap(on) { saveMain({ diffWrap: on }); set({ diffWrap: on }); },

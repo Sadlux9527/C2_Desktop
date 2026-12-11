@@ -63,6 +63,7 @@ export default function App() {
     sidebarCollapsedMode: u.sidebarCollapsedMode,
     sidebarPeek: u.sidebarPeek,
     composerGap: u.composerGap,
+    chatWidth: u.chatWidth,
   })));
   const projPageOpen = useProject((p) => !!p.page);
   const projDraftOpen = useProject((p) => !!p.draft);
@@ -257,6 +258,7 @@ export default function App() {
       className="app"
       data-side={hidden ? (ui.sidebarCollapsedMode === "rail" ? "rail" : "hidden") : undefined}
       data-composer-gap={ui.composerGap}
+      data-chat-width={ui.chatWidth}
     >
       {sidePresence.mounted && (
         <Sidebar width={side} onResize={resize} closing={sidePresence.closing} anim={sidePresence.anim} />

@@ -360,6 +360,20 @@ for (const [tag, scale] of [["min", 0.9], ["max", 1.2]] as const) {
   shots[`scale-${tag}-panel`] = async () => { updateTheme({ fontScale: scale }); await panel("files")(); };
 }
 
+// 对话宽度四档：宽表格、长代码、用户长消息
+const wideTalk = [
+  { kind: "user", text: "把订单导出改成按月份分文件，表头要和财务那边的模板一致，金额保留两位小数，导出完在页面上提示一下导出了几个文件。" },
+  { kind: "text", text: "改好了。导出按月份拆成多个文件，每个文件的表头如下：\n\n| 订单号 | 下单时间 | 客户名称 | 商品名称 | 数量 | 单价 | 金额 | 支付方式 | 状态 | 备注 |\n|---|---|---|---|---|---|---|---|---|---|\n| 20261201001 | 2026-12-01 09:12 | 上海某某贸易有限公司 | 电池组 A 型 | 12 | 199.00 | 2388.00 | 对公转账 | 已发货 | 加急 |\n\n```ts\nexport async function exportByMonth(orders: Order[], dir: string): Promise<number> { const groups = groupBy(orders, (o) => o.createdAt.slice(0, 7)); for (const [month, list] of groups) await writeSheet(`${dir}/订单-${month}.xlsx`, list.map(toRow)); return groups.size; }\n```\n\n" + "导出完成后右上角会提示导出了几个文件，点提示可以打开所在文件夹。".repeat(4) },
+] as never;
+const widthTalk = async (w: "narrow" | "default" | "wide" | "full") => { useUiPrefs.getState().setChatWidth(w); st().open("f"); await history("f", wideTalk); };
+for (const w of ["narrow", "default", "wide", "full"] as const) shots[`cw-${w}`] = () => widthTalk(w);
+shots["cw-full-720"] = async () => { await page.viewport(720, 820); await widthTalk("full"); };
+shots["cw-wide-720"] = async () => { await page.viewport(720, 820); await widthTalk("wide"); };
+shots["cw-full-panel"] = async () => { await widthTalk("full"); st().setPanel(true); st().setPanelTab("files"); };
+shots["cw-full-split"] = async () => { await widthTalk("full"); st().openSplit("d"); await history("d", wideTalk); };
+shots["cw-wide-z85"] = async () => { updateTheme({ zoom: 0.85 }); await widthTalk("wide"); };
+shots["cw-full-z125"] = async () => { updateTheme({ zoom: 1.25 }); await widthTalk("full"); };
+
 const only = new RegExp(import.meta.env.SHOTS_ONLY || ".");
 
 test("拍图", { timeout: 300_000 }, async () => {
@@ -391,7 +405,8 @@ test("拍图", { timeout: 300_000 }, async () => {
       getSelection()?.removeAllRanges();
       useDrafts.setState({ buckets: {} });
       document.querySelector<HTMLElement>('[aria-label="展开侧栏"]')?.click();
-      updateTheme({ palette: "claude", fontScale: 1 }); saveHomePrefs({ layout: "studio" });
+      updateTheme({ palette: "claude", fontScale: 1, zoom: 1 }); saveHomePrefs({ layout: "studio" });
+      useUiPrefs.getState().setChatWidth("default");
       st().closeSettings(); st().closeSearch(); st().setPanel(false); st().closeSplit(); st().newChat();
       useAppUpdate.setState({ version: "", skipped: "", busy: "", got: 0, total: 0, note: "", bad: false });
       useUiPrefs.getState().setDiffWrap(false);

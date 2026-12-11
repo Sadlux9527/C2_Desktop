@@ -26,7 +26,7 @@ import type { TurnSpan } from "../turn-files";
 import { FileCard, LocalNote, NoteRow, ResumeNote, UploadTags } from "./Cloud";
 import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToComposer, type Picked } from "../quote";
-import { captureReading, keepRow, readingPositions, restoreReading, type ReadingRow } from "../chat-scroll";
+import { captureReading, keepRow, pinBlock, readingPositions, restoreReading, type ReadingRow } from "../chat-scroll";
 import { centerFindHit, type FindHostProps, type FindStep } from "../chat-find";
 import { ChatFind } from "./ChatFind";
 import { isOtherAgent } from "../cloud/agents";
@@ -790,12 +790,29 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
     prevH.current = el.scrollHeight;
   }, [items, chatAnchor, current, running]);
   // 不经过 items 的高度变化（步骤收起的过渡、图片载入、输入框一侧变高变矮）也在画之前摆好
+  // 换对话宽度：字重新折行，钉整条回答的顶边不够，读到长回答中间时那一段会被推走。
+  // 换档时（还是旧排版）记下屏幕最上面那一段，宽度变了以后把它放回原处
+  const widthPin = useRef<{ row: Element; top: number } | null>(null);
+  useEffect(() => useUiPrefs.subscribe((s, p) => {
+    const el = box.current, c = col.current;
+    if (s.chatWidth === p.chatWidth || !el || !c || follow.current || anchorTurnId.current !== null) return;
+    widthPin.current = pinBlock(el, c, shown.current.length) ?? null;
+  }), []);
   useEffect(() => {
     const el = box.current, c = col.current; if (!el || !c) return;
+    let colW = c.clientWidth;
     const ro = new ResizeObserver(() => {
-      keepReading();
+      const widthChanged = c.clientWidth !== colW;
+      colW = c.clientWidth;
+      const pin = widthPin.current;
+      widthPin.current = null;
+      if (widthChanged && pin && keepRow(el, pin)) {
+        lastReading.current = captureReading(el, c, shown.current);
+        lastTop.current = el.scrollTop;
+      } else keepReading();
       settle();
-      if (runningRef.current && follow.current && anchorTurnId.current === null) toBottom();
+      // 跑着的时候贴底；列宽变了、原来贴着底的也贴回去
+      if ((runningRef.current || widthChanged) && follow.current && anchorTurnId.current === null) toBottom();
       prevH.current = el.scrollHeight;
     });
     ro.observe(c); ro.observe(el);

@@ -318,7 +318,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
    竖向滚动条的位置一直留着：短对话里回答变长、滚动条刚出现时，消息不往左挪。用 scroll 不用 scrollbar-gutter：
    WebKit 按系统的悬浮滚动条算，不给上面 ::-webkit-scrollbar 那条 10px 的留位。轨道透明，没东西可滚时看不见 */
 .chat { position: absolute; inset: 0; overflow-x: clip; overflow-y: scroll; scroll-behavior: auto; overflow-anchor: none; }
-.col { max-width: 776px; margin: 0 auto; padding: 12px 28px 40px; display: flex; flex-direction: column; gap: 14px; }
+.col { max-width: var(--chat-w, 776px); margin: 0 auto; padding: 12px 28px 40px; display: flex; flex-direction: column; gap: 14px; }
 /* 底部留白写在 min-height 上，要当场生效：「减弱」档给所有属性加的 0.01ms 过渡会让它晚一帧，提问就定位不到上面 */
 .col-clip { transition: none !important; }
 /* 流式上移时列被往下放回原位：只在滑动期间裁掉下方溢出，免得位移撑大 scrollHeight、打乱跟随判断 */
@@ -357,7 +357,7 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 @keyframes enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 /* 落点短线（DSH turn-nav.css landed）：跳到的那一轮上方 8px 一条 2px 强调色线，从半长拉满、停一会儿、淡掉；减弱动效时线直接站满时长 */
 @keyframes turn-land { 0% { opacity: 0; transform: scaleX(0.5); } 25% { opacity: 1; transform: scaleX(1); } 70% { opacity: 1; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(1); } }
-.m.user { align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; align-items: flex-end; margin-top: 10px; }
+.m.user { align-self: flex-end; max-width: min(85%, 720px); display: flex; flex-direction: column; align-items: flex-end; margin-top: 10px; }
 .m.user.is-editing { width: min(76%, 620px); max-width: 100%; align-items: stretch; }
 /* DSH enter-grow：刚发出的气泡从右下角由 0 长到 1，只有缩放，不位移不淡入，旁边的行不动 */
 .m.user.fresh { animation: none; }
@@ -799,7 +799,15 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
 /* ---------- 输入区（DSH 第 2 批：对话态行内单行卡片 + 外部画布工具栏；首页保留 18px 大卡片） ---------- */
 .dock { position: relative; flex: none; padding: 0 38px 12px 28px; background: var(--canvas); }
 .dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 36px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--canvas)); }
-.dock > * { max-width: 750px; margin-left: auto; margin-right: auto; }
+.dock > * { max-width: var(--dock-w, 750px); margin-left: auto; margin-right: auto; }
+/* 对话宽度（设置 → 外观与动效 → 对话）。输入框不能拿 --chat-w 减：铺满时是 100%，减完比文字窄。首页、更新条不跟着变 */
+.app[data-chat-width="narrow"] { --chat-w: 640px; --dock-w: 614px; }
+.app[data-chat-width="wide"] { --chat-w: 1120px; --dock-w: 1094px; }
+.app[data-chat-width="full"] { --chat-w: 100%; --dock-w: 100%; }
+/* 宽和铺满时轮次导航（左右 12px 起、28px 宽）会压到字；窄于 960 时导航藏起来，不用让 */
+@container (width > 960px) {
+  .app[data-chat-width="wide"] .col, .app[data-chat-width="full"] .col { padding-left: 48px; padding-right: 48px; }
+}
 .composer-wrap { display: flex; flex-direction: column; gap: 6px; }
 .composer { position: relative; display: flex; flex-direction: column; margin-top: 56px; }
 .composer-stage { position: relative; display: flex; flex-direction: column; }

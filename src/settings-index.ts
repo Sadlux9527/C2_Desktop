@@ -50,6 +50,7 @@ export const SETTINGS_INDEX: SettingIndexItem[] = [
   { title: "页面缩放", aliases: ["缩放", "放大", "缩小", "比例", "zoom"], tab: "appearance", tabLabel: "外观与动效", sub: "type" },
   { title: "界面字号", aliases: ["字号", "字体大小", "文字大小", "font size"], tab: "appearance", tabLabel: "外观与动效", sub: "type" },
   { title: "动效档位", aliases: ["动画", "减弱动效", "motion"], tab: "appearance", tabLabel: "外观与动效", sub: "home" },
+  { title: "对话宽度", aliases: ["文字宽度", "留白", "窄", "宽", "铺满"], tab: "appearance", tabLabel: "外观与动效", sub: "chat" },
   { title: "输入框 Markdown 与公式实时预览", aliases: ["Markdown 预览", "公式预览", "实时预览", "markdown"], tab: "appearance", tabLabel: "外观与动效", sub: "chat" },
 
   // 其他设置页

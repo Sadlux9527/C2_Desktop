@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isCoreMode } from "../../bridge";
 import {
-  useUiPrefs, type ComposerGap, type SidebarCollapsedMode, type SidebarDensity, type SidebarEntryId,
+  useUiPrefs, type ChatWidth, type ComposerGap, type SidebarCollapsedMode, type SidebarDensity, type SidebarEntryId,
   type SidebarStatusSide,
 } from "../../ui-prefs";
 import { keys } from "../../paths";
@@ -515,14 +515,29 @@ function SidebarSettingsSection() {
 
 // ---- 阅读与输入设置（DSH chat-anchor / composer-markdown / composerBottomGap） ----
 function ChatComposerSettingsSection() {
-  const { chatAnchor, composerMarkdown, composerGap } = useUiPrefs(useShallow((s) => ({
+  const { chatAnchor, composerMarkdown, composerGap, chatWidth } = useUiPrefs(useShallow((s) => ({
     chatAnchor: s.chatAnchor,
     composerMarkdown: s.composerMarkdown,
     composerGap: s.composerGap,
+    chatWidth: s.chatWidth,
   })));
-  const { setChatAnchor, setComposerMarkdown, setComposerGap } = useUiPrefs.getState();
+  const { setChatAnchor, setComposerMarkdown, setComposerGap, setChatWidth } = useUiPrefs.getState();
   return (
     <>
+      <SettingRow title="对话宽度" desc="对话文字最宽占多少，窗口窄时都一样">
+        <Segments<ChatWidth>
+          small
+          label="对话宽度"
+          value={chatWidth}
+          onChange={setChatWidth}
+          options={[
+            { value: "narrow", label: "窄" },
+            { value: "default", label: "默认" },
+            { value: "wide", label: "宽" },
+            { value: "full", label: "铺满" },
+          ]}
+        />
+      </SettingRow>
       <SettingRow title="回答首行定位" desc="发出消息后停在回答开头，不跟着长回答往下滚">
         <Switch on={chatAnchor} onChange={setChatAnchor} label="回答首行定位" />
       </SettingRow>
