@@ -192,7 +192,7 @@ export interface C2State {
   closeSplit(): void;
   swapSplit(): void;
   setSplitRatio(ratio: number): void;
-  loadOlderSplit(): void;
+  loadOlderSplit(automatic?: boolean): boolean;
   sendSplit(text: string): Promise<boolean>;
   stopSplit(): void;
   undoChange(id: string, quiet?: boolean): Promise<boolean>;

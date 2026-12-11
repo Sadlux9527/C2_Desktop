@@ -65,6 +65,8 @@ function flushSessionNotes(sid: string) {
 }
 let splitTl: Timeline | null = null;
 let splitOldestId: number | undefined;
+/** 分屏上一次往前翻，是从哪条之前翻的 */
+let splitAskedId: number | undefined;
 let splitHead: HistoryPage | null = null;
 let splitOlder: HistoryPage | undefined;
 let splitPending: Extract<Item, { k: "user" }>[] = [];
@@ -1090,10 +1092,14 @@ export const useC2 = create<C2State>((set, get, api) => {
       save({ splitRatio: r });
       set({ splitRatio: r });
     },
-    loadOlderSplit() {
+    loadOlderSplit(automatic = false) {
       const st = get();
-      if (!st.splitSession || st.splitLoading || !st.splitHasMore || splitOldestId === undefined) return;
+      if (!st.splitSession || st.splitLoading || !st.splitHasMore || splitOldestId === undefined) return false;
+      // 接着往前找时还是上一次那个位置，就是上一次没翻动：停下，等人再按
+      if (automatic && splitAskedId === splitOldestId) return false;
+      splitAskedId = splitOldestId;
       loadHistory(st.splitSession, splitOldestId);
+      return true;
     },
     async sendSplit(typed) {
       const st = get();

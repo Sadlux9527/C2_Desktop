@@ -8,7 +8,7 @@ let positions = new Map<string, ReadingPosition>();
 export const readingPositions = () => positions;
 export function clearReadingPositions() { positions = new Map(); }
 
-// 每个条目占一行，只有「加载更早」在条目之前。二分查找，不量完整列。
+// 每个条目占一行，条目之前只有「加载更早」和加载中、没加载出来的提示。二分查找，不量完整列。
 function topRow(rows: HTMLCollection, top: number, start: number, end: number): number {
   let lo = start, hi = end;
   while (lo < hi) {
@@ -19,7 +19,11 @@ function topRow(rows: HTMLCollection, top: number, start: number, end: number): 
   return lo;
 }
 
-const firstMessage = (col: HTMLElement) => col.firstElementChild?.classList.contains("more") ? 1 : 0;
+function firstMessage(col: HTMLElement): number {
+  let n = 0;
+  while (col.children[n]?.matches(".more, .chat-loading")) n++;
+  return n;
+}
 
 export function pinRow(box: HTMLElement, col: HTMLElement, count = col.children.length - firstMessage(col)) {
   const rows = col.children, start = firstMessage(col);

@@ -1,4 +1,4 @@
-import { chat, conv, got, history, list, show } from "./mount";
+import { chat, conv, got, history, list, push, show } from "./mount";
 import { afterEach, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import App from "../../src/App";
@@ -207,6 +207,35 @@ test("弹窗开着时 ⌘F 不在它后面打开查找条", async () => {
   await expect.element(find).not.toBeInTheDocument();
   st().setShortcutsOpen(false);
   await openFind();
+});
+
+test("分屏里加载并继续找：也一直往前翻到有命中的那一页；翻不动了就停", async () => {
+  const events = seal([user("分屏里的旧暗号"), user("中间一页"), user("最新一页")]);
+  await start([]);
+  const side = `find-split-${main}`;
+  await list(conv(main, "左侧"), conv(side, "右侧"));
+  st().openSplit(side);
+  await chat({ t: "history", session: side, events: events.slice(2), more: true });
+  await page.getByRole("region", { name: "分屏对话窗格" }).getByPlaceholder(/发消息给/).click();
+  await shortcuts.cmd();
+  await find.fill("旧暗号");
+  await page.getByRole("button", { name: "加载并继续找" }).click();
+  for (const i of [2, 1]) {
+    const before = events[i].id;
+    await expect.poll(() => got("chat_history").at(-1)).toMatchObject({ session: side, before });
+    await chat({ t: "history", session: side, before, events: events.slice(i - 1, i), more: true });
+  }
+  await expect.element(count("1 / 1")).toBeVisible();
+
+  await find.fill("哪一页都没有");
+  const more = page.getByRole("button", { name: "加载并继续找" });
+  await more.click();
+  await expect.poll(() => got("chat_history").at(-1)).toMatchObject({ session: side, before: events[0].id });
+  const asked = got("chat_history").length;
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await push("c2ly-status", "online");
+  await expect.element(more).toBeEnabled();
+  expect(got("chat_history").filter((m) => m.before != null).length).toBeLessThanOrEqual(asked);
 });
 
 test("窄窗口里分屏查找跟随焦点，计数和高亮只在该侧", async () => {

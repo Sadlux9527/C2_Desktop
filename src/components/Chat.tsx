@@ -11,7 +11,7 @@ import { codeWrap, md, mdStreamParts } from "../markdown";
 import { Steps } from "./Steps";
 import { Arrive, SwapText, useArrive } from "./Motion";
 import { CardView } from "./Cards";
-import { ask, choose, tell } from "./ui";
+import { ask, choose, pageZoom, tell } from "./ui";
 import { revealScan } from "../reveal";
 import { hydrateLocalImages } from "../localpath";
 import { useLocalLinks } from "./LocalLinks";
@@ -399,10 +399,10 @@ const rowMeasureQueue = new Set<HTMLDivElement>();
 let rowMeasureRaf = 0;
 function flushRowMeasures() {
   rowMeasureRaf = 0;
-  const batch: [HTMLDivElement, number][] = [];
+  const batch: [HTMLDivElement, number][] = [], zoom = pageZoom();
   for (const el of rowMeasureQueue) {
     if (!el.isConnected) continue;
-    const h = el.getBoundingClientRect().height;
+    const h = el.getBoundingClientRect().height / zoom;
     // 不取整：一页加进来一两百行，每行差零点几像素，加起来画面会跳几十像素
     if (h > 0) batch.push([el, h]);
   }
@@ -737,11 +737,12 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
         if (!node) return null;
         const scRect = sc.getBoundingClientRect();
         const nodeRect = node.getBoundingClientRect();
-        const nodeTop = sc.scrollTop + nodeRect.top - scRect.top;
+        const zoom = pageZoom(), nodeH = nodeRect.height / zoom;
+        const nodeTop = sc.scrollTop + (nodeRect.top - scRect.top) / zoom;
         // 短提问保留提问+回答首行；长提问（超视口 35%）直接把锚点下移到提问底部/回答起点，避免回答首行被挤出视口
-        const targetTop = nodeRect.height <= sc.clientHeight * 0.35
+        const targetTop = nodeH <= sc.clientHeight * 0.35
           ? Math.max(0, nodeTop - 16)
-          : Math.max(0, nodeTop + nodeRect.height - 24);
+          : Math.max(0, nodeTop + nodeH - 24);
         const naturalH = colEl.offsetHeight;
         const neededPad = targetTop <= 16 ? 0 : Math.max(0, Math.round(targetTop + sc.clientHeight - naturalH));
         return { targetTop, neededPad };
@@ -817,7 +818,7 @@ function ChatView({ scope, findRequest, closeFind }: FindHostProps & { scope: st
     lastReading.current = undefined;
     anchorTurnId.current = null;
     // DSH turn-nav-jump：远处先跳到只差 480px，最后一段弹簧滑进去；落点短线在行上方 8px，留 24px 让它露出来
-    glideScroll(el, () => el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 24);
+    glideScroll(el, () => el.scrollTop + (target.getBoundingClientRect().top - el.getBoundingClientRect().top) / pageZoom() - 24);
     clearTimeout(landTimer.current);
     setLandedId(null);
     requestAnimationFrame(() => {

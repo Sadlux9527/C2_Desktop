@@ -316,6 +316,8 @@ html.c2win .top, html.c2win .side-top { -webkit-user-select: none; user-select: 
    WebKit 按系统的悬浮滚动条算，不给上面 ::-webkit-scrollbar 那条 10px 的留位。轨道透明，没东西可滚时看不见 */
 .chat { position: absolute; inset: 0; overflow-x: clip; overflow-y: scroll; scroll-behavior: auto; overflow-anchor: none; }
 .col { max-width: 776px; margin: 0 auto; padding: 12px 28px 40px; display: flex; flex-direction: column; gap: 14px; }
+/* 底部留白写在 min-height 上，要当场生效：「减弱」档给所有属性加的 0.01ms 过渡会让它晚一帧，提问就定位不到上面 */
+.col-clip { transition: none !important; }
 /* 流式上移时列被往下放回原位：只在滑动期间裁掉下方溢出，免得位移撑大 scrollHeight、打乱跟随判断 */
 .col-clip.sliding { overflow-y: clip; overflow-x: visible; }
 .col-clip.sliding > .col, .col-clip.sliding > .col > .working { position: relative; }

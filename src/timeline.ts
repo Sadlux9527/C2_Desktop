@@ -205,8 +205,13 @@ export class Timeline {
     this.set(g, { ...grp, steps });
     return [g, steps.length - 1] as [number, number];
   }
+  /** 写到一半停下来的回答不再算正在写。停下后服务端不一定再报用量，等不到 stats 来收尾 */
+  private endAnswer() {
+    this.items.forEach((it, i) => { if (it.k === "ai" && it.streaming) this.set(i, { ...it, streaming: false }); });
+  }
   closeTurn(ms?: number, turnStats?: TurnStats) {
     if (!this.inTurn && ms === undefined && !turnStats) return;
+    this.endAnswer();
     this.items.forEach((it, i) => {
       if (it.k === "steps" && !it.closed) this.set(i, { ...it, closed: true, ms, steps: it.steps.map((s) => ("live" in s ? { ...s, live: false } : s)) as Step[] });
       // 一轮结束还没等到结果的云端步骤：不再算运行中（之后真到了照样填上）
@@ -238,8 +243,9 @@ export class Timeline {
     const i = this.items.findIndex((it) => it.k === "resume" && it.id === id);
     if (i >= 0) this.set(i, { ...(this.items[i] as Extract<Item, { k: "resume" }>), canceled: true });
   }
-  /** 对话停了：没回答的卡片失效，没等到报告的子代理不再算运行中（之后真到了照样填上） */
+  /** 对话停了：没写完的回答收尾，没回答的卡片失效，没等到报告的子代理不再算运行中（之后真到了照样填上） */
   expireCards() {
+    this.endAnswer();
     this.items.forEach((it, i) => {
       if (it.k === "card" && !it.answer && !it.expired) this.set(i, { ...it, expired: true });
       else if (it.k === "steps" && it.steps.some((s) => s.k === "agent" && s.running)) this.set(i, { ...it, steps: it.steps.map((s) => (s.k === "agent" && s.running ? { ...s, running: false } : s)) });

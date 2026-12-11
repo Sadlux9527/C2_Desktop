@@ -122,9 +122,10 @@ export function centerFindHit(box: HTMLElement, row: Element, range?: Range) {
     if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) continue;
     const style = getComputedStyle(el);
     const view = el.getBoundingClientRect(), hit = rect();
-    if (/auto|scroll/.test(style.overflowY)) el.scrollTop += (hit.top + hit.bottom - view.top - view.bottom) / 2;
+    const zoom = view.height / el.offsetHeight || 1;
+    if (/auto|scroll/.test(style.overflowY)) el.scrollTop += (hit.top + hit.bottom - view.top - view.bottom) / (2 * zoom);
     if (/auto|scroll/.test(style.overflowX) && (hit.left < view.left || hit.right > view.right)) {
-      el.scrollLeft += (hit.left + hit.right - view.left - view.right) / 2;
+      el.scrollLeft += (hit.left + hit.right - view.left - view.right) / (2 * zoom);
     }
   }
   const view = box.getBoundingClientRect(), hit = rect();

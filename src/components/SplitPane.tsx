@@ -68,7 +68,8 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
     centerFindHit(el, row, range);
     pin();
   }, [pin]);
-  const loadOlderPage = useCallback(() => { follow.current = false; pin(); loadOlderSplit(); }, [pin, loadOlderSplit]);
+  const loadOlderPage = useCallback((automatic = false) => { follow.current = false; pin(); return loadOlderSplit(automatic); }, [pin, loadOlderSplit]);
+  const continueFind = useCallback(() => loadOlderPage(true), [loadOlderPage]);
 
   const session = s.sessions.find((c) => c.id === s.id);
   const running = !!session?.running;
@@ -184,7 +185,7 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
 
       {findRequest && closeFind && <ChatFind request={findRequest} items={s.items}
         box={box} leading={Number(s.hasMore) + Number(s.loading && !s.items.length) + (s.historyError ? 2 : 0)}
-        hasMore={s.hasMore} loading={s.loading} loadOlder={loadOlderPage}
+        hasMore={s.hasMore} loading={s.loading} loadOlder={loadOlderPage} continueOlder={continueFind}
         onClose={closeFind} onReveal={setFindStep} onJump={jumpToFind} />}
       {local.overlay}
       <SelectionBar host={box} pick={answerPick} onQuote={quoteToSplit} />
@@ -204,7 +205,7 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
       >
         <div className="col split-col">
           {s.hasMore && (
-            <button type="button" className="more" disabled={s.loading} onClick={loadOlderPage}>
+            <button type="button" className="more" disabled={s.loading} onClick={() => loadOlderPage()}>
               {s.loading ? "加载中…" : "加载更早的内容"}
             </button>
           )}

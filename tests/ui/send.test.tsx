@@ -496,6 +496,36 @@ test("「从这里重来」发出时断了线：字放回来，还停在重来",
   await userEvent.fill(box, "");
 });
 
+test("「从这里重来」发出去以后，之前没发的字放回输入框；换个对话再重来，各放各的", async () => {
+  await inChat();
+  await userEvent.fill(box, "甲的草稿");
+  useC2.getState().startRewind("a", null, "旧的一句", 1000);
+  await expect.element(box).toHaveValue("旧的一句");
+  await type("改成这样");
+  await vi.waitFor(() => expect(got("chat_rewind").map((m) => m.text)).toEqual(["改成这样"]));
+  await expect.element(box).toHaveValue("甲的草稿");
+  await event("a2", "created", "改成这样");
+  await expect.element(box).toHaveValue("");
+
+  useC2.getState().open("a");
+  await expect.element(box).toHaveValue("甲的草稿");
+  useC2.getState().startRewind("a", null, "旧的一句", 1000);
+  await expect.element(box).toHaveValue("旧的一句");
+  useC2.getState().open("b");
+  await expect.element(box).toHaveValue("");
+  await userEvent.fill(box, "乙的草稿");
+  useC2.getState().startRewind("b", null, "乙的旧话", 1000);
+  await expect.element(box).toHaveValue("乙的旧话");
+  await type("乙改了");
+  await vi.waitFor(() => expect(got("chat_rewind").map((m) => m.text)).toEqual(["改成这样", "乙改了"]));
+  await expect.element(box).toHaveValue("乙的草稿");
+  await event("b2", "created", "乙改了");
+  useC2.getState().open("b");
+  await userEvent.fill(box, "");
+  useC2.getState().open("a");
+  await userEvent.fill(box, "");
+});
+
 async function showRewindActions() {
   useC2.getState().open("a");
   await history("a", seal([user("第一问"), text("第一答"), mark("previous"), stats(), user("第二问"), text("第二答"), stats()]));

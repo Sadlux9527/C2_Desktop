@@ -19,6 +19,13 @@ describe("一轮对话", () => {
     expect(totals(t.stats)).toEqual({ turns: 1, steps: 1, agents: 0, ms: 2500, requests: 1, input: 5, output: 40 });
   });
 
+  test.each(["对话停下来", "接着问下一句"])("回答写到一半停了，服务端没再报用量：%s以后就不算正在写", (how) => {
+    const t = new Timeline("s", null);
+    live(t, [user("写一段"), ev("delta", "写到一半"), { kind: "error", text: "stopped by the user" }]);
+    if (how === "对话停下来") t.expireCards(); else live(t, [user("接着写")]);
+    expect(t.items[1]).toMatchObject({ k: "ai", text: "写到一半", streaming: false });
+  });
+
   test("工具报错标红；设备断开不算错", () => {
     const t = open(seal([user("x"), call("exec", { command: "false" }), ev("tool_error", "exit 1"), call("exec", { command: "ls" }), ev("tool_error", "the device disconnected during this call"), text("好"), stats()]));
     expect(steps(t)).toMatchObject([{ result: "exit 1", err: true }, { err: false }]);

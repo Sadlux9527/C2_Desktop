@@ -222,6 +222,7 @@ export function Composer({ home }: { home?: boolean }) {
   const rwCarried = useRef<Set<SentAttachment>>(new Set());
   /** 点「从这里重来」之前输入框里没发的字：取消、或重来发出去以后放回原处 */
   const rwDraft = useRef<{ scope: string; text: string } | null>(null);
+  const rwOn = useRef(false);
   const restoreRwDraft = () => {
     const saved = rwDraft.current;
     // 还在重来里、或那条重来的字还没清掉：等清了再放，不盖别的字
@@ -286,8 +287,10 @@ export function Composer({ home }: { home?: boolean }) {
   // 点了「从这里重来」：把那条消息放进输入框，并重置恢复文件勾选 + 查找该轮对应的工作区快照
   // 带附件的消息：附件块变回卡片，输入框里只放打的字
   useEffect(() => {
-    if (!s.rewind) { setRwSnap(null); setRwInterrupted(null); restoreRwDraft(); return; }
-    rwDraft.current ??= { scope: draftScopeRef.current, text };
+    if (!s.rewind) { rwOn.current = false; setRwSnap(null); setRwInterrupted(null); restoreRwDraft(); return; }
+    // 重来里又换了一条：框里已经是带回来的字，还留最早那份草稿
+    if (!rwOn.current) rwDraft.current = { scope: draftScopeRef.current, text };
+    rwOn.current = true;
     setRestoreFiles(false);
     const sp = splitMessage(s.rewind.text);
     // 换掉上一次重来带回来的，刚引用进来的留着
@@ -661,6 +664,7 @@ export function Composer({ home }: { home?: boolean }) {
       await send(withUploads(out), sentImgs.map(({ media_type, data }) => ({ media_type, data })), startSession);
       remember(t);
       useDrafts.getState().clearSent(startDraftScope, { text: sentRaw, imgs: sentImgs });
+      restoreRwDraft();
       sentUpIds.forEach(dropUpload);
       if (useC2.getState().current === startSession) {
         setPop(null); setRestoreFiles(false); pc.reset();

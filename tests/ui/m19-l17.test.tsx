@@ -74,3 +74,31 @@ test("split stays at the bottom when an already rendered answer grows", async ()
   box.querySelector<HTMLElement>(".m.ai")!.style.paddingBottom = `${box.clientHeight * 2}px`;
   await vi.waitFor(() => expect(box.scrollHeight - box.clientHeight - box.scrollTop).toBeLessThan(2));
 });
+
+test.each(["jump", "send"] as const)("at 150% page zoom the question lands near the top (%s)", async (how) => {
+  const id = `zoom-${how}`, events = seal(Array.from({ length: 12 }, (_, i) => [user(`Question ${i}`), text(`Reply ${i}\n\n${"Long answer line. ".repeat(40)}`), stats()]).flat());
+  document.documentElement.dataset.motion = "reduced";
+  document.documentElement.style.setProperty("--page-zoom", "1.5");
+  try {
+    await list(conv(id)); useC2.getState().open(id);
+    await show(<Chat />);
+    await chat({ t: "history", session: id, events });
+    const box = () => document.querySelector<HTMLElement>(".chat")!;
+    await expect.poll(() => box().textContent).toContain("Reply 11");
+    const gap = (label: string) => {
+      const row = [...box().querySelectorAll<HTMLElement>(".m.user")].find((m) => m.textContent!.includes(label));
+      return row ? row.getBoundingClientRect().top - box().getBoundingClientRect().top : NaN;
+    };
+    const label = how === "jump" ? "Question 6" : "Question new";
+    if (how === "jump") {
+      const rail = document.querySelector<HTMLElement>(".turn-rail")!;
+      rail.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      await vi.waitFor(() => expect(document.querySelectorAll(".turn-card-row")).toHaveLength(12));
+      document.querySelectorAll<HTMLElement>(".turn-card-row")[6].click();
+    } else {
+      await chat({ t: "event", session: id, kind: "status", text: "running" });
+      await chat({ t: "event", session: id, kind: "user", text: label });
+    }
+    await expect.poll(() => { const g = gap(label); return g >= 0 && g < 60 ? "near the top" : g; }).toBe("near the top");
+  } finally { delete document.documentElement.dataset.motion; document.documentElement.style.removeProperty("--page-zoom"); }
+});
