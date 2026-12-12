@@ -16,7 +16,7 @@ import type { CloudRecord } from "./cloud/panel";
 import { setUploadNote, useUploads } from "./cloud/upload";
 import { cloudShell } from "./cloud/shell";
 import { onSettingsError, onSettingsMsg, serverText, watchClipboardCode } from "./cloud/settings";
-import { agentErr, agentForNew, agentName, agentPick, agentsOn, askAgentPick, canPick, isOtherAgent, onAgents, pickNewAgent, resetNewAgent } from "./cloud/agents";
+import { agentErr, agentForNew, agentName, agentPick, agentsOn, askAgentPick, canPick, fetchAgents, isOtherAgent, onAgents, pickNewAgent, resetNewAgent } from "./cloud/agents";
 import {
   CTX_ADVICE_AT, HANDOFF_PROMPT, checkIdleAdvice, ctxAdvice, dropHandoff, handoffReady, keepSummary,
   noteIdleSession, onHandoffEvent, onHandoffHistory, takePick, takeSummary, touchIdleSession, wantPick, watchHandoff,
@@ -578,6 +578,8 @@ export const useC2 = create<C2State>((set, get, api) => {
         flash("happy");
         reportAttention("finished", `「${displayTitle(target?.title, "对话")}」已完成`, "Claude 已完成");
         if (v.session === s.current) { flushStream(); tl?.expireCards(); sync(); namePictureChat(); }
+        // ChatGPT、Gemini 做完一轮：问一下它的额度用到哪了（服务器去问助手，照官方 setWorking）
+        if (v.session === s.current && isOtherAgent(target)) fetchAgents();
         if (v.session === s.splitSession) { flushSplitStream(); splitTl?.expireCards(); syncSplit(); }
         const dir = target?.folder || (v.session === s.current ? folderOf(get()) : "");
         const snapId = turnSnapshots.get(v.session);

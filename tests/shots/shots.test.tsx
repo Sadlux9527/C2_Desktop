@@ -120,7 +120,22 @@ const agentLogin = (id: string, login: object) => async () => {
   signIn(id); await agentsNow(false, id === "codex" ? login : undefined);
   if (id === "gemini") await chat({ t: "agents", state: { on: true, agents: [{ id: "codex", signed_in: false }, { id: "gemini", signed_in: false, login }] } });
 };
+/** 其他助手的额度：ChatGPT 的对话里侧栏换成它自己账号的 5 小时和本周；Gemini 两个模型组 */
+const agentQuotaShot = (id: "codex" | "gemini") => async () => {
+  await agentsCloud();
+  const t = Math.floor(Date.now() / 1000);
+  const windows = id === "codex"
+    ? [{ name: "five_hour", used_pct: 42, resets_at: t + 7200 }, { name: "seven_day", used_pct: 88, resets_at: t + 3 * 86400 }]
+    : [{ name: "five_hour", group: "Gemini 3 Pro", used_pct: 60, resets_at: t + 600 }, { name: "seven_day", group: "Gemini 3 Pro", used_pct: 20, resets_at: t + 86400 },
+      { name: "five_hour", group: "Gemini 3 Flash", used_pct: 5, resets_at: t - 60 }];
+  await chat({ t: "agents", state: { on: true, agents: [{ id, signed_in: true, usage: { windows, at: t, ...(id === "codex" ? { plan: "plus" } : {}) } }] } });
+  await chat({ t: "sessions", sessions: [...sessions, conv("gq", "把结算页的金额对齐改成按小数点对齐", 20, "", { on_computer: true, agent: id })] });
+  st().open("gq");
+  await history("gq", talk);
+};
 Object.assign(shots, {
+  "agent-quota-codex": agentQuotaShot("codex"),
+  "agent-quota-gemini": agentQuotaShot("gemini"),
   "agent-new": agentNew,
   "agent-new-narrow": async () => { await page.viewport(720, 820); await agentNew(); },
   "agent-new-menu": async () => { await agentNew(); await page.getByTitle("新对话用 ChatGPT。点一下换助手。").click(); },

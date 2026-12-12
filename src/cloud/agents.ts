@@ -18,6 +18,12 @@ export interface AgentChoice {
 }
 /** 登录进行中：链接、一次性码（ChatGPT）或要用户粘贴授权码（Gemini，paste: true、code 为空） */
 export interface AgentLogin { url: string; code?: string; expires_at?: number; paste?: boolean }
+/** 用户自己账号在那个助手里的用量（0.1.58 起）。name 和 Claude 的窗口同名；group 是 Gemini 的模型组；resets_at 是 Unix 秒，未知时 0；at 是助手报这些数的时间 */
+export interface AgentUsage {
+  windows: { name: string; group?: string; used_pct: number; resets_at: number }[];
+  plan?: string;
+  at?: number;
+}
 export interface AgentInfo {
   id: string;
   name?: string;
@@ -25,6 +31,7 @@ export interface AgentInfo {
   login?: AgentLogin | null;
   models?: AgentChoice;
   efforts?: AgentChoice;
+  usage?: AgentUsage;
 }
 export interface AgentsState { on: boolean; agents: AgentInfo[] }
 
@@ -71,6 +78,24 @@ export const agentsOn = (st: AgentsState | null = get().state) => !!st?.on && st
 
 /** 这个助手现在能选给新对话 */
 export const canPick = (id: string, st: AgentsState | null = get().state) => id === "claude" || (!!st?.on && !!find(st, id)?.signed_in);
+
+/** 其他助手的额度：plan 首字母大写接在名字后（如 ChatGPT Plus）；窗口按 group 分组，没有 group 的是一组；过了重置时间的算 0 */
+export function agentQuota(id: string, st: AgentsState | null, now = Date.now()) {
+  const a = find(st, id), u = a?.usage;
+  const groups = new Map<string, { name: string; utilization: number; resets_at: number; reset?: boolean }[]>();
+  for (const w of u?.windows ?? []) {
+    const reset = !!w.resets_at && w.resets_at * 1000 <= now;
+    const g = groups.get(w.group || "") ?? [];
+    g.push({ name: w.name, utilization: reset ? 0 : w.used_pct, resets_at: w.resets_at, reset });
+    groups.set(w.group || "", g);
+  }
+  return {
+    title: agentName(id, st) + (u?.plan ? " " + u.plan.replace(/^./, (c) => c.toUpperCase()) : ""),
+    signed: !!a?.signed_in,
+    groups: [...groups].map(([group, rows]) => ({ group, rows })),
+    at: u?.at,
+  };
+}
 
 /** 新对话真正用哪个其他助手（本机、云端都行）；是 Claude 时 null（chat_send 不带 agent） */
 export function agentForNew(cloud: boolean): string | null {

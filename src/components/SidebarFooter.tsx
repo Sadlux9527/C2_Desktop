@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isCoreMode, isEmbedded } from "../bridge";
 import { askKey, disconnect, pairPhone, useConn } from "../core/conn";
-import { liveQuota, useC2 } from "../store";
+import { cloudOn, liveQuota, useC2 } from "../store";
+import { agentForNew, agentName, agentQuota, fetchAgents, useAgents } from "../cloud/agents";
 import { PALETTES, updateTheme, useTheme, type Appearance, type Motion } from "../theme";
 import { ChevronDownIcon, CloseIcon, CloudIcon, PaletteIcon, SettingsIcon } from "./icons";
 import { Popover, PopItem, Segments, menuKeys } from "./ui";
@@ -133,6 +134,49 @@ function resetText(resetsAt: number, now: number) {
   return `${WEEKDAY[d.getDay()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} 重置`;
 }
 
+const QUOTA_LABEL: Record<string, string> = { five_hour: "5 小时", seven_day: "本周" };
+
+/** 现在这个对话用的其他助手：已开始的看对话自己的，新对话看输入框旁选的；是 Claude 时空 */
+function useOtherAgent() {
+  const cur = useC2((s) => s.current ? (s.sessions.find((c) => c.id === s.current)?.agent ?? "") : null);
+  const cloud = useC2(cloudOn);
+  const picked = useAgents(() => agentForNew(cloud));
+  return cur === null ? picked ?? "" : cur && cur !== "claude" ? cur : "";
+}
+
+/** 其他助手的对话里，额度条换成它的：用户自己账号在那边的 5 小时和每周用量（照官方 0.1.58 的 drawAgentQuota） */
+function AgentQuota({ id, now }: { id: string; now: number }) {
+  const st = useAgents((s) => s.state);
+  // 换到这个助手时问一次；服务器每人每助手一分钟最多问它一次，多问只拿到上次的数
+  useEffect(() => { fetchAgents(); }, [id]);
+  const q = agentQuota(id, st, now);
+  const many = q.groups.length > 1;
+  return (
+    <div className="agent-quota" aria-label={`${agentName(id, st)} 额度`}>
+      <div className="quota-empty">{q.title} 额度（你自己的账号）</div>
+      {!q.groups.length && <div className="quota-empty">{q.signed ? "正在向它询问额度…" : "登录后显示额度。"}</div>}
+      {q.groups.map(({ group, rows }) => (
+        <div key={group} className="agent-quota-group">
+          {many && group && <div className="quota-empty">{group}</div>}
+          {rows.map((w) => {
+            const pct = Math.min(100, Math.max(0, w.utilization));
+            const key = `aq-${id}-${group}-${w.name}`;
+            return (
+              <div key={w.name} className="quota">
+                <span id={key}>{QUOTA_LABEL[w.name] ?? w.name}</span>
+                <progress aria-labelledby={key} max={100} value={pct} className={pct > 85 ? "hot" : undefined} />
+                <span className="pct">{Math.round(pct)}%</span>
+                <span className="quota-reset">{w.reset ? "已重置" : resetText(w.resets_at, now)}</span>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      {q.groups.length > 0 && q.at && <div className="quota-empty">截至 {new Date(q.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>}
+    </div>
+  );
+}
+
 export function SidebarFooter() {
   // 没有账号、连接停了：这时发不了消息，不说「发出一条消息后显示」
   const halted = !!useCorePrompt().halted;
@@ -145,7 +189,8 @@ export function SidebarFooter() {
   const lookBtn = useRef<HTMLButtonElement>(null);
   const whoRow = useRef<HTMLDivElement>(null);
 
-  const label: Record<string, string> = { five_hour: "5 小时", seven_day: "本周" };
+  const label = QUOTA_LABEL;
+  const other = useOtherAgent();
   const online = conn === "ready" && status === "online";
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(i); }, []);
@@ -155,8 +200,9 @@ export function SidebarFooter() {
 
   return (
     <div className="side-foot">
-      {quota.length === 0 && conn === "ready" && !halted && <div className="quota-empty">额度：发出一条消息后显示</div>}
-      {quota.map((q) => (
+      {other && <AgentQuota id={other} now={now} />}
+      {!other && quota.length === 0 && conn === "ready" && !halted && <div className="quota-empty">额度：发出一条消息后显示</div>}
+      {!other && quota.map((q) => (
         <div key={q.name} className="quota">
           <span id={`quota-${q.name}`}>{label[q.name]}</span>
           <progress aria-labelledby={`quota-${q.name}`} max={100} value={Math.min(100, Math.max(0, q.utilization))} className={q.utilization > 85 ? "hot" : undefined} />
@@ -166,7 +212,7 @@ export function SidebarFooter() {
         </div>
       ))}
       <LimitResets compact />
-      {quota.length > 0 && cachedAt && <div className="quota-empty" title="刷新后先显示上次记下的额度，发出消息后更新">截至 {new Date(cachedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}，发消息后更新</div>}
+      {!other && quota.length > 0 && cachedAt && <div className="quota-empty" title="刷新后先显示上次记下的额度，发出消息后更新">截至 {new Date(cachedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}，发消息后更新</div>}
       <SwitchNote />
       <div className="who" ref={whoRow}>
         <span className={"dot " + (online ? "ok" : conn === "ready" || conn === "switching" || conn === "restarting" || conn === "window_closed" || conn === "pairing" ? "warn" : "bad")} title={DOT_TITLE[conn] ?? `C2：${status || "?"}`} />
