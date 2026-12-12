@@ -137,6 +137,8 @@ export const useC2 = create<C2State>((set, get, api) => {
   const appendActivity = bindActivity(set, get);
 
   /** 没连上，但正在重连：消息先留着，连上自动发 */
+  /** 这个对话用的助手叫什么：Claude、ChatGPT、Gemini（通知、/btw 的背景里用） */
+  const whoOf = (session: string | null | undefined) => agentName(get().sessions.find((c) => c.id === session)?.agent || "claude");
   const reconnecting = () => ["offline", "connecting", "error"].includes(get().status);
   /** 发消息都走这里。Cloud 的服务器会回确认，没确认的重连后重发；desk 照旧。 */
   const chatSend = (msg: any, typed: string, from: SentFrom, onCreated?: (session: string) => void) => {
@@ -576,7 +578,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       set(patch);
       if (was && v.text === "idle") {
         flash("happy");
-        reportAttention("finished", `「${displayTitle(target?.title, "对话")}」已完成`, "Claude 已完成");
+        reportAttention("finished", `「${displayTitle(target?.title, "对话")}」已完成`, `${whoOf(v.session)} 已完成`);
         if (v.session === s.current) { flushStream(); tl?.expireCards(); sync(); namePictureChat(); }
         // ChatGPT、Gemini 做完一轮：问一下它的额度用到哪了（服务器去问助手，照官方 setWorking）
         if (v.session === s.current && isOtherAgent(target)) fetchAgents();
@@ -597,15 +599,15 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (kind === "plan" && v.text === "off") { set({ planBy: { ...s.planBy, [v.session]: false } }); return; }
     if (kind === "question") {
       if (v.session) set(sessionList.liveWaiting(v.session, true));
-      reportAttention("question", "Claude 向你提出了一个问题", noticeTitle(v.session, "等你回答"));
+      reportAttention("question", `${whoOf(v.session)} 向你提出了一个问题`, noticeTitle(v.session, "等你回答"));
     }
     if (kind === "plan" && v.text !== "off") {
       if (v.session) set(sessionList.liveWaiting(v.session, true));
-      reportAttention("plan", "Claude 提交了执行计划，等你审批", noticeTitle(v.session, "计划待审批"));
+      reportAttention("plan", `${whoOf(v.session)} 提交了执行计划，等你审批`, noticeTitle(v.session, "计划待审批"));
     }
     if (kind === "approve") {
       if (v.session) set(sessionList.liveWaiting(v.session, true));
-      reportAttention("permission", "Claude 想执行一个操作，等你允许", noticeTitle(v.session, "需要你批准"));
+      reportAttention("permission", `${whoOf(v.session)} 想执行一个操作，等你允许`, noticeTitle(v.session, "需要你批准"));
     }
     if ((kind === "delta" || kind === "text" || kind === "thinking_delta" || kind === "tool_call") && v.session && s.awaitingSessions[v.session]) {
       set(sessionList.liveWaiting(v.session, false));
@@ -1046,7 +1048,7 @@ export const useC2 = create<C2State>((set, get, api) => {
           const sp = splitMessage(it.text);
           snippets.push(`【你】${sp.attachments.map((a) => `［附件 ${a.name}，${a.range}］\n`).join("")}${sp.uploads.map((p) => `［传到云端的文件 ${p}］\n`).join("")}${sp.rest}`);
         }
-        else if (it.k === "ai") snippets.push(`【Claude】${it.text.slice(0, 1200)}`);
+        else if (it.k === "ai") snippets.push(`【${whoOf(origSession)}】${it.text.slice(0, 1200)}`);
       }
       const digest = snippets.join("\n\n").slice(-6000);
       const payload = digest

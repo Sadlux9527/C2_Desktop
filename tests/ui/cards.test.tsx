@@ -65,6 +65,24 @@ test("窗口在后台时来了提问，系统通知标题写明项目名和对�
   }
 });
 
+test("ChatGPT、Gemini 的对话：系统通知写它们的名字，不写 Claude", async () => {
+  vi.spyOn(window.parent.document, "hasFocus").mockReturnValue(false);
+  const notices: string[] = [];
+  fake.on.notify = ({ body }) => { notices.push(body); };
+  await list(conv("n-cx", "交给 ChatGPT", { agent: "codex" }), conv("n-gm", "交给 Gemini", { agent: "gemini" }));
+  await chat({ t: "event", session: "n-cx", kind: "question", text: JSON.stringify({ id: "nq", questions: [{ question: "确认？", options: [{ label: "好" }] }] }) });
+  await expect.poll(() => notices.at(-1)).toBe("ChatGPT 向你提出了一个问题");
+  await chat({ t: "event", session: "n-gm", kind: "approve", text: JSON.stringify({ id: "na", tool: "Bash", summary: "ls" }) });
+  await expect.poll(() => notices.at(-1)).toBe("Gemini 想执行一个操作，等你允许");
+  await chat({ t: "event", session: "n-gm", kind: "plan", text: JSON.stringify({ id: "np", plan: "步骤 1" }) });
+  await expect.poll(() => notices.at(-1)).toBe("Gemini 提交了执行计划，等你审批");
+  const titles: string[] = [];
+  fake.on.notify = ({ title }) => { titles.push(title); };
+  await list(conv("n-cx", "交给 ChatGPT", { agent: "codex", running: true }), conv("n-gm", "交给 Gemini", { agent: "gemini" }));
+  await chat({ t: "event", session: "n-cx", kind: "status", text: "idle" });
+  await expect.poll(() => titles.at(-1)).toBe("ChatGPT 已完成");
+});
+
 test("单选题点选项只选中不直接发，点提交或已选中项按 Enter 才发", async () => {
   await list(conv("single"));
   useC2.getState().open("single");
