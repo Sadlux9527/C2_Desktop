@@ -57,7 +57,15 @@ export function parseLinkTarget(href: string): LocalRef | null {
   } else if (s.startsWith("/") || s.startsWith("~/") || isDrive(s) || (IS_WIN && s.startsWith("~\\"))) {
     if (s.startsWith("//")) return null; // //host/x 是协议相对网址
     try { s = decodeURIComponent(s); } catch { /* 原样用 */ }
-  } else return null;
+  } else {
+    // 项目里的相对路径（[说明.md](docs/说明.md)，照官方 0.1.58 的 fileLink）：要带认识的扩展名。
+    // 链接是明写的，不像行内代码那样只认 ASCII；网址、mailto:（有协议）、#锚点、带查询串的不算
+    try { s = decodeURIComponent(s); } catch { /* 原样用 */ }
+    const r = splitLine(s), p = r.path.replace(/^\.[\\/]/, "");
+    if (!p || /^[a-z][\w+.-]*:/i.test(p) || /[\s#?]/.test(p) || /^\.\.[\\/]/.test(p) || /[\\/]$/.test(p)) return null;
+    const ext = extOf(p);
+    return ext && FILE_EXTS.has(ext) ? { ...r, path: p } : null;
+  }
   const r = splitLine(s);
   return r.path ? r : null;
 }
