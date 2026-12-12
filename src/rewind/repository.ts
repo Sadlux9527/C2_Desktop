@@ -236,6 +236,12 @@ function ignoredMatcher(ignoredSet: Set<string>): (rel: string) => boolean {
   return (rel) => ignoredSet.has(rel) || dirs.some((d) => rel.startsWith(d));
 }
 
+/** 文件夹里有没有东西；读不了按有算 */
+async function hasEntries(dir: string): Promise<boolean> {
+  const r = await native.call<{ entries: unknown[] }>("fs.list", { path: dir }).catch(() => null);
+  return !r || r.entries.length > 0;
+}
+
 /** 检测目标快照树将要写回的路径与当前未入快照的超限大文件/被忽略路径之间是否存在覆盖冲突。 */
 export async function findProtectedConflicts(
   workTree: string,
@@ -267,14 +273,17 @@ export async function findProtectedConflicts(
     }
     for (const ig of ignoredList) {
       // 整个文件夹被忽略：快照要写进去的位置上现在有东西才算会盖掉被忽略的文件
-      // （或者半路上有个文件挡着要建的文件夹）
+      // （或者半路上有个文件、符号链接挡着要建的文件夹：Git 会把它删掉换成实体文件夹）
       if (ig.endsWith("/") && tp.startsWith(ig)) {
         const parts = tp.slice(ig.length).split("/");
         for (let i = 1; i <= parts.length; i++) {
           const p = ig + parts.slice(0, i).join("/");
           const st = await native.stat(`${workTree}/${p}`).catch(() => null);
           if (!st?.exists) break;
-          if (i < parts.length && st.type === "dir") continue;
+          const realDir = st.type === "dir" && !st.isLink;
+          if (i < parts.length && realDir) continue;
+          // 要写文件的地方是个空文件夹：换掉也不丢东西
+          if (i === parts.length && realDir && !(await hasEntries(`${workTree}/${p}`))) break;
           const key = `ignored:${tp}:${p}`;
           if (!seen.has(key)) {
             seen.add(key);

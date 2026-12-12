@@ -1,10 +1,10 @@
 // 工作区快照：真的 Git、真的文件，只有原生通道是假的（照 src-tauri/src/native 的返回写）。
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import test from "node:test";
 
 // 源码里引用别的文件不写扩展名，Node 自己找不到
@@ -22,20 +22,24 @@ test.after(() => rmSync(root, { recursive: true, force: true }));
 const inData = (p) => (isAbsolute(p) ? p : join(dataDir, p));
 const ops = {
   hello: () => ({ dataDir, ops: [], limits: { readMax: 8 << 20 } }),
+  // 和 fs.rs 一样：isLink 看链接本身，type 看链接指向的东西
   "fs.stat": ({ path }) => {
-    const p = path === "~" ? homedir() : path, st = statSync(p, { throwIfNoEntry: false });
-    return st ? { exists: true, path: p, realpath: realpathSync(p), type: st.isDirectory() ? "dir" : "file", size: st.size, mtimeMs: st.mtimeMs } : { exists: false, path: p };
+    const p = path === "~" ? homedir() : path, lst = lstatSync(p, { throwIfNoEntry: false });
+    if (!lst) return { exists: false, path: p };
+    const st = statSync(p, { throwIfNoEntry: false }) ?? lst;
+    return { exists: true, path: p, realpath: realpathSync(p), type: st.isDirectory() ? "dir" : "file", isLink: lst.isSymbolicLink(), size: st.size, mtimeMs: st.mtimeMs };
   },
+  "fs.list": ({ path }) => ({ entries: readdirSync(inData(path), { withFileTypes: true }).map((e) => ({ name: e.name, type: e.isDirectory() ? "dir" : "file" })) }),
   "fs.read": ({ path }) => { const b = readFileSync(path); return { b64: b.toString("base64"), offset: 0, length: b.length, size: b.length, eof: true, mtimeMs: 0 }; },
   "fs.write": ({ path, text }) => { mkdirSync(dirname(inData(path)), { recursive: true }); writeFileSync(inData(path), text); return { path, length: text.length }; },
   "fs.remove": ({ path }) => rmSync(inData(path), { recursive: true }),
   "fs.usage": () => ({ freeBytes: 1e12, sizeBytes: 0 }),
-  // 和 tree.rs 一样：整棵树里大于 minBytes 的普通文件，跳过 .git
+  // 和 tree.rs 一样：整棵树里大于 minBytes 的普通文件，跳过 .git，分隔符一律用 /
   "fs.large": ({ path, minBytes }) => ({
     files: readdirSync(path, { recursive: true, withFileTypes: true })
-      .filter((e) => e.isFile() && !join(e.parentPath, e.name).slice(path.length + 1).split("/").includes(".git"))
-      .map((e) => ({ path: join(e.parentPath, e.name).slice(path.length + 1), size: statSync(join(e.parentPath, e.name)).size }))
-      .filter((f) => f.size > minBytes),
+      .filter((e) => e.isFile())
+      .map((e) => ({ path: relative(path, join(e.parentPath, e.name)).split(sep).join("/"), size: statSync(join(e.parentPath, e.name)).size }))
+      .filter((f) => f.size > minBytes && !f.path.split("/").includes(".git")),
   }),
   "fs.pruneDirs": () => null,
   // 和 proc.rs 一样：输出默认收 1 MB，最多 8 MB，超出部分丢掉并标 truncated
@@ -141,6 +145,52 @@ test("快照里的文件现在落在被忽略的文件夹里：那里有同名�
   await restore(dir, old.id);
   assert.equal(readFileSync(join(dir, "build", "a.txt"), "utf8"), "快照里的");
   assert.equal(readFileSync(join(dir, "build", "b.txt"), "utf8"), "别的");
+});
+
+/** 快照里有 build/ 下的这些文件，后来 build/ 被忽略、清空 */
+async function ignoredLater(files) {
+  const dir = project({ "a.txt": "原来" });
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+  const old = await takeSnapshot(dir);
+  rmSync(join(dir, "build"), { recursive: true });
+  await takeSnapshot(dir);
+  writeFileSync(join(dir, ".gitignore"), "build/\n");
+  mkdirSync(join(dir, "build"));
+  return { dir, old };
+}
+
+test("被忽略的文件夹里半路有个指向文件夹的符号链接：拦下，不把链接换成实体文件夹", async () => {
+  const { dir, old } = await ignoredLater({ "build/cache/a.txt": "快照里的" });
+  const ext = join(root, `ext${n}`);
+  mkdirSync(ext);
+  writeFileSync(join(ext, "keep"), "链接那头的");
+  symlinkSync(ext, join(dir, "build", "cache"), process.platform === "win32" ? "junction" : "dir");
+  const blocked = await restoreToSnapshot(dir, old.id);
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(blocked.conflicts.map((c) => c.path), ["build/cache/a.txt"]);
+  assert.ok(lstatSync(join(dir, "build", "cache")).isSymbolicLink());
+  assert.deepEqual(readdirSync(ext), ["keep"]);
+});
+
+test("被忽略的文件夹里要写文件的地方是个空文件夹：照常恢复，别的被忽略文件不动", async () => {
+  const { dir, old } = await ignoredLater({ "build/out": "快照里的" });
+  mkdirSync(join(dir, "build", "out"));
+  writeFileSync(join(dir, "build", "other"), "别的");
+  await restore(dir, old.id);
+  assert.equal(readFileSync(join(dir, "build", "out"), "utf8"), "快照里的");
+  assert.equal(readFileSync(join(dir, "build", "other"), "utf8"), "别的");
+});
+
+test("被忽略的文件夹里要写文件的地方是个有东西的文件夹：拦下", async () => {
+  const { dir, old } = await ignoredLater({ "build/out": "快照里的" });
+  mkdirSync(join(dir, "build", "out"));
+  writeFileSync(join(dir, "build", "out", "x"), "现在的");
+  const blocked = await restoreToSnapshot(dir, old.id);
+  assert.equal(blocked.ok, false);
+  assert.equal(readFileSync(join(dir, "build", "out", "x"), "utf8"), "现在的");
 });
 
 test("项目自己的 .git/info/exclude 后来排除了整个文件夹：之前收进快照的也拿掉", async () => {
