@@ -176,14 +176,28 @@ mod tests {
         assert!(s.contains("src/components/Chat.tsx:12"), "{s}");
     }
 
+    const CHILD_DIR: &str = "URD_CRASH_TEST_DIR";
+
+    /// 由下一条测试在单独的进程里跑：panic 钩子整个进程共用，同一进程里别的测试线程
+    /// 这时 panic（c2::tests 故意让连接失败）也会写进这份报告
+    #[test]
+    #[ignore = "只在 panic_writes_a_report_that_is_picked_up_once 起的子进程里跑"]
+    fn panic_in_own_process() {
+        let Some(d) = std::env::var_os(CHILD_DIR) else { return };
+        set_dir(PathBuf::from(d));
+        install_panic_hook();
+        panic!("测试用的 panic https://x.test/p?k=SECRET");
+    }
+
     #[test]
     fn panic_writes_a_report_that_is_picked_up_once() {
         let d = tempfile::tempdir().unwrap();
-        set_dir(d.path().to_path_buf());
-        install_panic_hook();
-        let r = std::panic::catch_unwind(|| panic!("测试用的 panic https://x.test/p?k=SECRET"));
-        let _ = std::panic::take_hook(); // 换回默认钩子，别影响别的测试
-        assert!(r.is_err());
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "crash::tests::panic_in_own_process", "--include-ignored"])
+            .env(CHILD_DIR, d.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "子进程该 panic：{}", String::from_utf8_lossy(&out.stdout));
         let text = std::fs::read_to_string(d.path().join(PENDING)).unwrap();
         assert!(text.contains("测试用的 panic https://x.test/…"), "{text}");
         assert!(!text.contains("SECRET"));
