@@ -7,6 +7,7 @@ import { isEmbedded, transport } from "../bridge";
 import { CODE_REVIEW_PROMPT } from "../devflow";
 import { clearGoal, fmtSince, runGoal, useGoal } from "../goal";
 import { cloudOn, convCloud, folderOf, useC2 } from "../store";
+import { REWIND_MOVED } from "../store/connection";
 import { useUiPrefs } from "../ui-prefs";
 import { asDraftImg, draftBucketOf, useDrafts, type DraftImg } from "../drafts";
 import { addUpload, dropUpload, retryUpload, scopeUploads, uploadsState, useUploads, type Upload } from "../cloud/upload";
@@ -341,9 +342,10 @@ export function Composer({ home }: { home?: boolean }) {
     useC2.setState({ draftInsert: null }); // 用过就清：之后新挂上的输入框不会再放一遍
     if (note) setTip({ scope: draftScope, text: note });
     if (lost !== undefined) {
-      const busy = !!text.trim();
+      // 只贴了新图、挂了附件也算占着：不拿旧图盖掉
+      const busy = !!text.trim() || imgs.length > 0 || atts.length > 0 || carried.length > 0;
       if (!busy) { put(ins); if (images?.length) setImgs(images.map(asDraftImg)); }
-      if (busy) localNote(`${lost || "有一条消息没有发出"}，请再发一次：\n${ins}`, "err");
+      if (busy) localNote(`${lost || "有一条消息没有发出"}${images?.length ? "（图片要重新添加）" : ""}，请再发一次：\n${ins}`, "err");
       else if (lost) localNote(`${lost}，文字已放回输入框，请再发一次。`, "err");
       return;
     }
@@ -662,6 +664,7 @@ export function Composer({ home }: { home?: boolean }) {
     }
     const startSession = useC2.getState().current;
     const startFolder = folderOf(useC2.getState());
+    const startRewind = useC2.getState().rewind;
     const startDraftScope = draftScopeRef.current;
     const sentImgs = imgs;
     const sentUpIds = ups.map((u) => u.id);
@@ -676,6 +679,7 @@ export function Composer({ home }: { home?: boolean }) {
         curSt.localNoteFor(startSession, "发送准备期间切换了对话，已取消本次发送以免发错对话", "warn");
         return;
       }
+      if (curSt.rewind !== startRewind) { disarmFlight(); curSt.localNoteFor(startSession, REWIND_MOVED, "warn"); return; }
       if (!sentImgs.length && useUiPrefs.getState().messageEnter === "flight") { armFlight(ta.current?.closest<HTMLElement>(".input-box") ?? null, out); setLaunching(true); setTimeout(() => setLaunching(false), 600); }
       if (projBlocks.length) {
         const full = joinMessage(out, projBlocks);
@@ -751,6 +755,7 @@ export function Composer({ home }: { home?: boolean }) {
   const goWithFiles = async (t: string, sentRaw: string) => {
     const startSession = useC2.getState().current;
     const startFolder = folderOf(useC2.getState());
+    const startRewind = useC2.getState().rewind;
     const startDraftScope = draftScopeRef.current;
     const sentImgs = imgs;
     const sentAtts = atts;
@@ -823,6 +828,7 @@ export function Composer({ home }: { home?: boolean }) {
         curSt.localNoteFor(startSession, "发送准备期间切换了对话，已取消本次发送以免发错对话", "warn");
         return;
       }
+      if (curSt.rewind !== startRewind) { curSt.localNoteFor(startSession, REWIND_MOVED, "warn"); return; }
       await send(withUploads(compose()), pics, startSession);
       remember(t);
       sentUpIds.forEach(dropUpload);

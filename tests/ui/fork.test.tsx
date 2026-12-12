@@ -1,6 +1,7 @@
 // 从某条回答分叉：chat_rewind 接在那一轮结束的 mark 后面，输入框里的字和图归草稿管。
 import { chat, conv, got, history, list, push, show } from "./mount";
 import { disk, put, useDisk } from "./disk";
+import { fake } from "../unit/fake-tauri";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
@@ -144,6 +145,99 @@ test("点分叉后切到别的对话：提示条没了", async () => {
   state().open("f8-other");
   await history("f8-other", seal([user("别的")]));
   await expect.element(forkBar).not.toBeInTheDocument();
+});
+
+/** 拦住一个原生调用，直到 release() */
+function gate() {
+  let release!: () => void;
+  const open = new Promise<void>((r) => { release = r; });
+  return { open, release };
+}
+
+test("拍快照时改选了另一条回答分叉：这条不发，字还在", async () => {
+  const g = gate(), held = { hit: false };
+  useDisk({
+    "fs.stat": ({ path }) => ["/work", "~"].includes(path) ? { path, realpath: path, exists: true, type: "dir" } : { path, exists: disk.has(path), type: "file" },
+    "fs.large": () => ({ files: [] }),
+    "fs.usage": () => ({ freeBytes: 4 * 1024 ** 3 }),
+    "proc.run": async ({ args }: { args: string[] }) => {
+      if (args[0] === "add") { held.hit = true; await g.open; }
+      return { code: 0, stdout: args[0] === "write-tree" ? "current" : "", stderr: "", truncated: false };
+    },
+  });
+  try {
+    await open("f12", undefined, { folder: "/work", on_computer: true });
+    await forks.nth(1).click();
+    await userEvent.fill(box, "本来要从第二轮分");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(held.hit).toBe(true));
+    await forks.nth(0).click();
+    g.release();
+    await expect.element(page.getByText("发送准备期间改了分叉或重来的位置", { exact: false })).toBeVisible();
+    expect(got("chat_rewind")).toHaveLength(0);
+    expect(got("chat_send")).toHaveLength(0);
+    await expect.element(box).toHaveValue("本来要从第二轮分");
+    await expect.element(forkBar).toBeVisible();
+  } finally { g.release(); disk.clear(); }
+});
+
+test("展开项目命令时取消了分叉：这条不发，字还在", async () => {
+  const g = gate();
+  useDisk({
+    "fs.stat": ({ path }) => ["/cmds", "~"].includes(path) ? { path, realpath: path, exists: true, type: "dir" } : { path, exists: disk.has(path), type: "file" },
+  });
+  put("/cmds/.claude/commands/go.md", "接着说：$ARGUMENTS");
+  const read = fake.on.read_text!;
+  fake.on.read_text = async (a: any) => { await g.open; return read(a); };
+  try {
+    await open("f13", undefined, { folder: "/cmds", on_computer: true });
+    await forks.nth(1).click();
+    await userEvent.fill(box, "/go 第二轮");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await expect.element(forkBar).not.toBeInTheDocument();
+    g.release();
+    await expect.element(page.getByText("发送准备期间改了分叉或重来的位置", { exact: false })).toBeVisible();
+    expect(got("chat_rewind")).toHaveLength(0);
+    expect(got("chat_send")).toHaveLength(0);
+    await expect.element(box).toHaveValue("/go 第二轮");
+  } finally { g.release(); disk.clear(); }
+});
+
+test("第一个分叉还没建好时又点了一个分叉：新对话建好后，在新对话里打的字发到新对话", async () => {
+  await open("f14");
+  await forks.nth(1).click();
+  await userEvent.fill(box, "第一个分叉");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(got("chat_rewind")).toHaveLength(1));
+  await forks.nth(0).click();
+  await expect.element(forkBar).toBeVisible();
+  await chat({ t: "event", session: "f14-new", kind: "created", text: "" });
+  await vi.waitFor(() => expect(state().current).toBe("f14-new"));
+  await expect.element(forkBar).not.toBeInTheDocument();
+  await userEvent.fill(box, "在新对话里说");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(got("chat_send")).toHaveLength(1));
+  expect(got("chat_send")[0]).toMatchObject({ session: "f14-new", text: "在新对话里说" });
+  expect(got("chat_rewind")).toHaveLength(1);
+});
+
+test("带图的分叉断线退回时框里只贴了张新图：新图留着，旧图写成要重新添加", async () => {
+  const gif = "R0lGODlhAQABAAAAACw=";
+  await open("f15");
+  await forks.nth(1).click();
+  useDrafts.getState().setImgs(scope("f15"), [asDraftImg({ media_type: "image/png", data: pixel })]);
+  await userEvent.fill(box, "带图的这句");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(got("chat_rewind")).toHaveLength(1));
+  await expect.element(box).toHaveValue("");
+  useDrafts.getState().setImgs(scope("f15"), [asDraftImg({ media_type: "image/gif", data: gif })]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await expect.element(page.getByText(/「分叉」发出时断了线.*图片要重新添加.*带图的这句/s)).toBeVisible();
+  expect(useDrafts.getState().buckets[scope("f15")]?.imgs.map((i) => i.data)).toEqual([gif]);
+  await expect.element(box).toHaveValue("");
+  await push("c2ly-status", "online");
 });
 
 test("ChatGPT、Gemini 的对话没有「分叉」", async () => {

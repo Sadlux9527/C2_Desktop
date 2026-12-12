@@ -38,7 +38,7 @@ import { createCloudFilesSlice } from "./store/cloud-files";
 import { createUpdateSlice } from "./store/updates";
 import { createSettingsSlice } from "./store/settings";
 import { consumePrivateReply, consumeServiceReply } from "./store/service-events";
-import { bindConnection, rewindLost } from "./store/connection";
+import { bindConnection, REWIND_MOVED, rewindLost } from "./store/connection";
 import { noteFirstToken } from "./store/wait-timing";
 import { createStreamBatch } from "./store/stream-batch";
 import { desktopText } from "./desktop-text";
@@ -545,6 +545,8 @@ export const useC2 = create<C2State>((set, get, api) => {
           loading: false, historyError: "",
           panelFile: null,
           panelTurn: null,
+          // 在原对话里又点的分叉、重来属于原对话：跟着切过来会把新对话里打的字发成原对话的分叉（字留在原对话的草稿里）
+          rewind: st.rewind && st.rewind.session !== v.session ? null : st.rewind,
           planBy: { ...st.planBy, [v.session]: st.planBy[""] || false, "": false },
           items: tl!.items, todos: tl!.todos, context: tl!.context, compactedFrom: tl!.compactedFrom, stats: tl!.stats,
         }));
@@ -914,6 +916,7 @@ export const useC2 = create<C2State>((set, get, api) => {
           throw new Error("send target changed");
         }
       }
+      if (!directRewind && get().rewind !== s.rewind) { get().localNoteFor(cur, REWIND_MOVED, "warn"); throw new Error("rewind changed"); }
       // ! 跑过的命令和输出放在前面（格式同 Claude Code 和原版 cli.js）
       const done = directRewind ? [] : s.shell.filter((r) => !r.running);
       // 没跑起来的（云端服务器拒绝、没回应）不告诉 Claude，发出后一起清掉

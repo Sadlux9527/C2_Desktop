@@ -24,6 +24,8 @@ interface ConnectionHooks {
   cancelExports(): void;
 }
 
+/** 发送准备期间（拍快照、画附图）分叉、重来的位置改了或取消了：按下发送时的那个已经不算数 */
+export const REWIND_MOVED = "发送准备期间改了分叉或重来的位置，这条没有发出，字还在输入框里";
 export const rewindLost = (fork?: boolean) => `「${fork ? "分叉" : "从这里重来"}」发出时断了线，不确定服务器收到没有（收到的话左边会多出一个新对话）`;
 
 export function bindConnection(set: SetC2, get: GetC2, hooks: ConnectionHooks) {
