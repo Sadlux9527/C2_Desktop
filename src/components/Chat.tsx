@@ -310,7 +310,7 @@ const AiMsg = memo(function AiMsg({
         }))) return;
       } else if (!await ask(blocked.length ? {
         title, ok: "只重跑",
-        body: `${body}\n\n这一轮之后工作区里的文件有改动，但有 ${blocked.length} 项超限或被忽略的文件挡着（${blocked.slice(0, 3).map((c) => c.protectedPath).join("、")}${blocked.length > 3 ? " 等" : ""}），没法自动恢复，只能在现在的文件上重跑。`,
+        body: `${body}\n\n这一轮之后工作区里的文件有改动，但有 ${blocked.length} 项超限、被忽略或在里面 Git 仓库里的文件挡着（${blocked.slice(0, 3).map((c) => c.protectedPath).join("、")}${blocked.length > 3 ? " 等" : ""}），没法自动恢复，只能在现在的文件上重跑。`,
       } : { title, body, ok: "重跑" })) return;
       await useC2.getState().send(turnUser.text, [], session, { session, at: turnUser.mark!, atMs }).catch(() => {});
     } finally {

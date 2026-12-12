@@ -483,6 +483,8 @@ fn reply_consent(core: &Core, id: u64, allow: bool, minutes: Option<u64>) -> boo
         e.payload["tool"].as_str().is_some_and(c2ly_core::desktop::acts)
     });
     let delivered = events.answer(id, allow);
+    // 开关关着时不记：关开关就是收回，晚到的「10 分钟内都允许」不能让它又生效
+    let desktop = desktop && c2ly_core::desktop::enabled();
     if let (true, true, Some(m)) = (delivered && allow, desktop, minutes.filter(|m| (1..=60).contains(m))) {
         if let Some(c) = core.consent.lock().unwrap().as_ref() {
             c.trust_desktop(std::time::Duration::from_secs(m * 60));

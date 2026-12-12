@@ -23,6 +23,7 @@ import {
   withIntro,
 } from "./cloud/handoff";
 import { asDraftImg, draftBucketOf, useDrafts } from "./drafts";
+import { IMAGE_LIMIT } from "./attach/extract";
 import {
   onCreated, onHistoryUsers, onIdle, onLanded, onRefused, rememberReturnNote, restoreUnacked,
   sendAcked, sendRewind, sendScope, takeBack, useOutbox, watchUnacked, whereOf, type SentFrom, type Unacked, type Waiting,
@@ -178,11 +179,17 @@ export const useC2 = create<C2State>((set, get, api) => {
         set({ rewind: { ...u.rewind, text: "", seq: ++rewindSeq }, draftInsert: { text: u.typed, images, seq: ++draftSeq, lost: why } });
         return;
       }
-      // 重来的字由 rewind 那一路放进输入框
+      // 重来的字由 rewind 那一路放进输入框；图接在框里已有的图后面（发出后又贴的新图不能盖掉），放不下的写成要重新添加
       if (u.rewind && !s.rewind) {
         set({ rewind: { ...u.rewind, text: u.typed, seq: ++rewindSeq } });
-        useDrafts.getState().setImgs(`${u.account}::${session}`, images.map(asDraftImg));
-        if (why) s.localNote(`${why}，文字已放回输入框。`, "err");
+        let dropped = 0;
+        if (images.length) useDrafts.getState().setImgs(`${u.account}::${session}`, (prev) => {
+          const all = [...prev, ...images.map(asDraftImg)];
+          dropped = Math.max(0, all.length - IMAGE_LIMIT);
+          return all.slice(0, IMAGE_LIMIT);
+        });
+        const lost = dropped ? `（${dropped} 张图放不下，要重新添加）` : "";
+        if (why || lost) s.localNote(`${why || "有一条消息没有发出"}，文字已放回输入框。${lost}`, "err");
         return;
       }
       set({ draftInsert: { text: u.typed, images, seq: ++draftSeq, lost: why } });

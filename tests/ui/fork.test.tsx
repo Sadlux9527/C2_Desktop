@@ -240,6 +240,22 @@ test("带图的分叉断线退回时框里只贴了张新图：新图留着，�
   await push("c2ly-status", "online");
 });
 
+test("「从这里重来」断线退回时框里已经贴了张新图：新图留着，退回的图加在后面", async () => {
+  const gif = "R0lGODlhAQABAAAAACw=";
+  await open("f16");
+  await page.getByRole("button", { name: "从这里重来", exact: true }).nth(1).click();
+  useDrafts.getState().setImgs(scope("f16"), [asDraftImg({ media_type: "image/png", data: pixel })]);
+  await userEvent.fill(box, "重来带图");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(got("chat_rewind")).toHaveLength(1));
+  await expect.element(box).toHaveValue("");
+  useDrafts.getState().setImgs(scope("f16"), [asDraftImg({ media_type: "image/gif", data: gif })]);
+  await push("c2ly-status", "offline|session ended; reconnecting");
+  await expect.element(box).toHaveValue("重来带图");
+  expect(useDrafts.getState().buckets[scope("f16")]?.imgs.map((i) => i.data)).toEqual([gif, pixel]);
+  await push("c2ly-status", "online");
+});
+
 test("ChatGPT、Gemini 的对话没有「分叉」", async () => {
   await open("f9", undefined, { agent: "chatgpt" });
   await expect.element(page.getByText("答3", { exact: true })).toBeVisible();

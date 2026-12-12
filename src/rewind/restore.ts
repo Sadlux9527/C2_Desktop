@@ -100,7 +100,7 @@ export async function previewRestore(
       manual: manualSet.has(d.path) || (!!d.oldPath && manualSet.has(d.oldPath)),
       otherSession: otherSet.has(d.path) || (!!d.oldPath && otherSet.has(d.oldPath)),
     }));
-    const protectedConflicts = await findProtectedConflicts(ctx.real, env, target.tree, cap.skippedLarge, cap.ignoredList);
+    const protectedConflicts = await findProtectedConflicts(ctx.real, env, target.tree, cap.skippedLarge, cap.ignoredList, cap.skippedRepos);
 
     return {
       target,
@@ -183,11 +183,11 @@ export async function restoreToSnapshot(
       };
     }
 
-    const conflicts = await findProtectedConflicts(ctx.real, env, target.tree, cap.skippedLarge, cap.ignoredList);
+    const conflicts = await findProtectedConflicts(ctx.real, env, target.tree, cap.skippedLarge, cap.ignoredList, cap.skippedRepos);
     if (conflicts.length) {
       const sample = conflicts
         .slice(0, 5)
-        .map((c) => `${c.protectedPath}（${c.reason === "large" ? "当前已超体积上限未入备份" : "当前被忽略未入备份"}，与目标路径 ${c.path} 冲突）`)
+        .map((c) => `${c.protectedPath}（${c.reason === "large" ? "当前已超体积上限未入备份" : c.reason === "repo" ? "在里面的 Git 仓库里，未入备份" : "当前被忽略未入备份"}，与目标路径 ${c.path} 冲突）`)
         .join("；");
       return {
         ok: false,

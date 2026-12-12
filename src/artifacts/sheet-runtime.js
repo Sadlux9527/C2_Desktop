@@ -357,17 +357,18 @@
     saveTimer = setTimeout(flush, 400);
   }
   var onSaved = [];
-  /** 手上的改动马上存，存完（或没什么要存）叫 done */
+  var saveErr = "";             // 最近一次没存上的原因，存上了就清
+  /** 手上的改动马上存，存完（或没什么要存）叫 done(没存上的原因，存上了是空的) */
   function saveNow(done) {
     if (editing) endEdit(true);
     if (saveTimer) flush();
-    if (saving) onSaved.push(done); else done();
+    if (saving) onSaved.push(done); else done(saveErr);
   }
   // 点到成品外面去了：可能马上要换成品、换版本
   window.addEventListener("blur", function () { saveNow(function () {}); });
   // 宿主要读存的编辑（「存成新版本」「附到输入框」），先等这边存完
   window.addEventListener("message", function (e) {
-    if (e.source === window.parent && e.data && e.data.c2sheet === "save") saveNow(function () { window.parent.postMessage({ c2sheet: "saved" }, "*"); });
+    if (e.source === window.parent && e.data && e.data.c2sheet === "save") saveNow(function (err) { window.parent.postMessage({ c2sheet: "saved", error: err || "" }, "*"); });
   });
   function flush() {
     clearTimeout(saveTimer);
@@ -385,10 +386,11 @@
     pre.then(function () { return c2.storage.set(KEY, data); })
       .then(function () {
         stored = data;
+        saveErr = "";
         if (foreign) { foreign = null; note.hidden = true; }
         setSave(dirty ? "已保存" : "和 v" + N + " 原样相同");
-      }, function (e) { setSave("没存上：" + (e && e.message ? e.message : e)); })
-      .then(function () { saving = false; if (pending) { pending = false; flush(); } else onSaved.splice(0).forEach(function (f) { f(); }); });
+      }, function (e) { saveErr = String(e && e.message ? e.message : e); setSave("没存上：" + saveErr); })
+      .then(function () { saving = false; if (pending) { pending = false; flush(); } else onSaved.splice(0).forEach(function (f) { f(saveErr); }); });
   }
 
   // ---------- 改动 ----------

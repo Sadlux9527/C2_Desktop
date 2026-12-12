@@ -402,7 +402,10 @@ export class Timeline {
         }
         const tokens = input + output + cacheRead + cacheWrite;
         this.closeTurn(ms, { tokens, ms, costUsd });
+        // 页头那一步（命令在前一页）留着：停下时报错在 stats 之后才到，翻到前一页时要记回那一步
+        const tool = this.head.tool;
         this.endHead();
+        this.head.tool = tool;
         return;
       }
       case "question": case "plan": case "approve": {

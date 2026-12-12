@@ -22,9 +22,9 @@ export function formatSnapshotSkipSummary(s: Pick<SnapshotRecord, "skippedLarge"
 export function formatRestoreConfirmBody(preview: RestorePreview): string {
   const lines: string[] = [];
   if (preview.protectedConflicts.length > 0) {
-    lines.push(`⛔ 检测到 ${preview.protectedConflicts.length} 项受保护文件冲突（当前已超限或被忽略、未进入备份），无法直接覆盖：`);
+    lines.push(`⛔ 检测到 ${preview.protectedConflicts.length} 项受保护文件冲突（当前已超限、被忽略或在里面的 Git 仓库里，未进入备份），无法直接覆盖：`);
     for (const c of preview.protectedConflicts.slice(0, 6)) {
-      lines.push(`• ${c.protectedPath}（${c.reason === "large" ? "超限大文件" : "被忽略文件"}，与快照内 ${c.path} 冲突）`);
+      lines.push(`• ${c.protectedPath}（${c.reason === "large" ? "超限大文件" : c.reason === "repo" ? "里面的 Git 仓库" : "被忽略文件"}，与快照内 ${c.path} 冲突）`);
     }
     lines.push("请先手动备份或移走上述文件后再尝试恢复。\n");
   }

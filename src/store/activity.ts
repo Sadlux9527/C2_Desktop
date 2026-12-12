@@ -18,11 +18,21 @@ export function noteToolCall(session: string, text: string) {
   calls = [...calls.filter((c) => now - c.at < CALL_TTL).slice(-49), { session, tool, path, at: now }];
 }
 
-function takeCall(tool: string, path: string | undefined): string | undefined {
-  const i = calls.findIndex((c) => c.tool === tool && c.path === path);
+/** 先配还在跑的对话：没改成的调用不会有编辑记录，留在这里，对话停了以后不能再认领别人的编辑 */
+function takeCall(tool: string, path: string | undefined, running: Set<string>): string | undefined {
+  const now = Date.now();
+  calls = calls.filter((c) => now - c.at < CALL_TTL);
+  const same = (c: (typeof calls)[number]) => c.tool === tool && c.path === path;
+  let i = calls.findIndex((c) => same(c) && running.has(c.session));
+  if (i < 0) i = calls.findIndex(same);
   if (i < 0) return undefined;
   const [c] = calls.splice(i, 1);
   return c.session;
+}
+
+/** 切账号时清掉：另一个账号的对话号配不上这边的记录 */
+export function forgetToolCalls() {
+  calls = [];
 }
 
 export function bindActivity(set: SetC2, get: GetC2) {
@@ -42,7 +52,7 @@ export function bindActivity(set: SetC2, get: GetC2) {
   const appendActivity = (raw: Omit<ActivityRecord, "id"> & { id?: string }) => {
     const s = get();
     const running = s.sessions.filter((c) => c.running);
-    const called = isChangeRecord(raw as ActivityRecord) ? takeCall(raw.tool, raw.path) : undefined;
+    const called = isChangeRecord(raw as ActivityRecord) ? takeCall(raw.tool, raw.path, new Set(running.map((c) => c.id))) : undefined;
     const rec: ActivityRecord = {
       ...raw,
       id: raw.id || `act-${Date.now()}-${++actSeq}`,

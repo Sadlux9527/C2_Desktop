@@ -33,9 +33,10 @@ describe("一轮对话", () => {
   });
 
   // 正式版 0.4.5 实测：停掉 Gemini 的子对话时，服务器先发 error 收轮，正在跑的命令的报错在 stats 之后才到
-  test.each(["实时", "历史"])("停下后命令的报错晚到，记在那一步上，不另起一条英文红条（%s）", (how) => {
+  test.each(["实时", "历史", "历史翻页"])("停下后命令的报错晚到，记在那一步上，不另起一条英文红条（%s）", (how) => {
     const list = [user("x"), call("exec", { command: "sleep 170" }), ev("error", "stopped by the user"), stats(), ev("tool_error", "stopped by the user")];
-    const t = how === "实时" ? new Timeline("s", null) : open(list);
+    // 历史翻页：命令在前一页，停下、收轮和晚到的报错在最新一页
+    const t = how === "实时" ? new Timeline("s", null) : how === "历史" ? open(list) : open(seal(list), [2]);
     if (how === "实时") live(t, list);
     expect(t.items.filter((i) => i.k === "note").map((i) => i.k === "note" && i.text)).toEqual(["已被你停止"]);
     expect(steps(t)).toMatchObject([{ k: "tool", name: "exec", result: "stopped by the user", err: true, live: false }]);

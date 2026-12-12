@@ -76,9 +76,23 @@ fn read(a: &Value) -> R {
 
 static WRITE_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
+/// 指向的文件还不存在时 canonicalize 会失败：顺着链接一层层找到最后要写的位置（相对路径按链接所在目录算）。
+/// 不是链接就是它本身；绕成环的链接最后会写失败，不会把链接换掉。
+fn link_target(p: &Path) -> PathBuf {
+    let mut cur = p.to_path_buf();
+    for _ in 0..40 {
+        let Ok(to) = std::fs::read_link(&cur) else { break };
+        cur = match cur.parent() {
+            Some(dir) => dir.join(to),
+            None => to,
+        };
+    }
+    cur
+}
+
 fn atomic_write(p: &Path, data: &[u8], _private: bool) -> std::io::Result<()> {
     // 符号链接写到它指的那个文件里，链接本身留着（改名盖上去会把链接换成普通文件）
-    let target = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let target = std::fs::canonicalize(p).unwrap_or_else(|_| link_target(p));
     let p = target.as_path();
     let (tmp, mut file) = loop {
         let id = WRITE_TEMP_ID.fetch_add(1, Ordering::Relaxed);
@@ -243,6 +257,18 @@ mod tests {
         let (file, link) = (dir.path().join("AGENTS.md"), dir.path().join("CLAUDE.md"));
         std::fs::write(&file, "old").unwrap();
         std::os::unix::fs::symlink("AGENTS.md", &link).unwrap();
+        write(&json!({ "path": link.to_str().unwrap(), "text": "new" })).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_through_a_dangling_symlink_creates_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("shared")).unwrap();
+        let (file, link) = (dir.path().join("shared/AGENTS.md"), dir.path().join("CLAUDE.md"));
+        std::os::unix::fs::symlink("shared/AGENTS.md", &link).unwrap();
         write(&json!({ "path": link.to_str().unwrap(), "text": "new" })).unwrap();
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");

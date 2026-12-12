@@ -27,21 +27,35 @@ fn usage(a: &Value) -> R {
 }
 
 /// 大于 minBytes 的普通文件；不跟符号链接，跳过 .git 目录。
+/// repos：里面有 .git（目录或文件）的子目录，带 /，和 git ls-files 列嵌套仓库的写法一样。
+/// git 列的未跟踪清单超过输出上限时，快照靠这里认出嵌套仓库。
 fn large(a: &Value) -> R {
     let root = dir_arg(a, "path")?;
     let min = a["minBytes"].as_u64().ok_or("缺少 minBytes")?;
-    let files: Vec<Value> = WalkDir::new(&root).min_depth(1).into_iter()
+    let rel_of = |p: &Path| -> Option<String> {
+        let rel = p.strip_prefix(&root).ok()?.to_string_lossy().into_owned();
+        Some(if cfg!(windows) { rel.replace('\\', "/") } else { rel })
+    };
+    let (mut files, mut repos) = (Vec::new(), Vec::new());
+    for e in WalkDir::new(&root).min_depth(1).into_iter()
         .filter_entry(|e| !(e.file_type().is_dir() && e.file_name() == ".git"))
         .flatten()
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| {
-            let size = e.metadata().ok()?.len();
-            let rel = e.path().strip_prefix(&root).ok()?.to_string_lossy().into_owned();
-            let rel = if cfg!(windows) { rel.replace('\\', "/") } else { rel };
-            (size > min).then(|| json!({ "path": rel, "size": size }))
-        })
-        .collect();
-    Ok(json!({ "files": files }))
+    {
+        if e.file_type().is_dir() {
+            if std::fs::symlink_metadata(e.path().join(".git")).is_ok() {
+                repos.extend(rel_of(e.path()).map(|r| format!("{r}/")));
+            }
+            continue;
+        }
+        if !e.file_type().is_file() || e.file_name() == ".git" {
+            continue;
+        }
+        let Some(size) = e.metadata().ok().map(|m| m.len()) else { continue };
+        if size > min {
+            files.extend(rel_of(e.path()).map(|r| json!({ "path": r, "size": size })));
+        }
+    }
+    Ok(json!({ "files": files, "repos": repos }))
 }
 
 /// 清单里的文件删掉以后，把空下来的上级目录一层层删掉，到 path 为止（path 本身不删）。
@@ -183,6 +197,7 @@ mod tests {
         fs::write(d.join("a/.git/pack"), vec![0u8; 9000]).unwrap();
         let r = handle("fs.large", &json!({ "path": d, "minBytes": 1000 })).unwrap();
         assert_eq!(r["files"], json!([{ "path": "a/big.bin", "size": 5000 }]));
+        assert_eq!(r["repos"], json!(["a/"]));
         let u = handle("fs.usage", &json!({ "path": d, "sizeOf": d })).unwrap();
         assert!(u["freeBytes"].as_u64().unwrap() > 0);
         assert_eq!(u["sizeBytes"], 14001);

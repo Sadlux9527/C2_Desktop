@@ -6,6 +6,7 @@ import { PREFS_EVENT, ownsCore, switchTo } from "../core/conn";
 import type { Session, Account, Prefs, SwitchJob, C2State, SetC2, GetC2 } from "./types";
 import { saved, loadUsageCache } from "./local-cache";
 import { resetAccountServices } from "./service-events";
+import { forgetToolCalls } from "./activity";
 import { normKey } from "../sidebar/tree";
 
 type AccountUi = Pick<C2State,
@@ -90,6 +91,7 @@ export function bindAccount(set: SetC2, get: GetC2, hooks: AccountHooks) {
     get().closeSplit();
     hooks.resetSessionState();
     resetAccountServices();
+    forgetToolCalls();
     set({
       ...accountUiDefaults(),
       shell: get().shell.filter((r) => !r.cloud),

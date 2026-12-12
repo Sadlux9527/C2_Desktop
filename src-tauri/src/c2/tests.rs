@@ -397,6 +397,7 @@ fn allowing_the_mouse_and_keyboard_for_a_while() {
         (id, answered)
     };
     assert!(consent.needs("desktop_click"));
+    desktop_switch(&core, true); // 开关开着才会问到鼠标键盘
 
     // 不生效：拒绝、超出 1～60 分钟、不是鼠标键盘的问题、已经答过或不存在的问题
     let (id, _a) = ask("desktop_click");
@@ -422,6 +423,13 @@ fn allowing_the_mouse_and_keyboard_for_a_while() {
     desktop_switch(&core, false);
     assert!(!c2ly_core::desktop::enabled());
     assert!(consent.needs("desktop_click"));
+
+    // 开关关着时才答的那条（开着时问的）：这一步照答，但不记「10 分钟内都允许」，再打开开关也还要问
+    let (id, _d) = ask("desktop_click");
+    assert!(reply_consent(&core, id, true, Some(10)));
+    desktop_switch(&core, true);
+    assert!(consent.needs("desktop_click"));
+    desktop_switch(&core, false);
 }
 
 #[tokio::test]

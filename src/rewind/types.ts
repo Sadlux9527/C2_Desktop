@@ -55,7 +55,7 @@ export interface RestoreDiffItem {
 export interface ProtectedConflict {
   path: string;
   protectedPath: string;
-  reason: "large" | "ignored";
+  reason: "large" | "ignored" | "repo";
 }
 
 export interface RestorePreview {

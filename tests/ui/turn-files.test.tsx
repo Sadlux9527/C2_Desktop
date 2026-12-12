@@ -163,3 +163,20 @@ test("两个对话同时在跑：另一个对话改的文件标出可能不是�
   await expect.element(row("^src/a.ts")).toHaveTextContent("src/a.ts修改+1−1");
   await expect.element(row("^src/a.ts")).not.toHaveTextContent("可能不是这一轮改的");
 });
+
+test("另一个对话早先要改同一个文件但没改成、已经停了：这一轮自己改的不算到它头上", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  await list(conv("a", "甲", { folder: "/work", on_computer: true, running: true }), conv("b", "乙", { folder: "/work", on_computer: true, running: true }));
+  // 乙要改 src/a.ts，没改成（没有编辑记录），乙这一轮就结束了
+  await chat({ t: "event", session: "b", kind: "tool_call", text: EDIT });
+  await list(conv("a", "甲", { folder: "/work", on_computer: true, running: true }), conv("b", "乙", { folder: "/work", on_computer: true }));
+  snapshots(snap(now - 5, "T1", "T2"));
+  git.names["T1 T2"] = "M\0src/a.ts\0"; git.nums["T1 T2"] = "1\t1\tsrc/a.ts\0";
+  await chat({ t: "event", session: "a", kind: "tool_call", text: EDIT });
+  await edited("src/a.ts", now - 2, { conv: undefined });
+  await list(conv("a", "甲", { folder: "/work", on_computer: true }), conv("b", "乙", { folder: "/work", on_computer: true }));
+  await history("a", turn(now - 5, "改一下", "改了", [EDIT]));
+  await userEvent.click(summary);
+  await expect.element(row("^src/a.ts")).toHaveTextContent("src/a.ts修改+1−1");
+  await expect.element(row("^src/a.ts")).not.toHaveTextContent("可能不是这一轮改的");
+});

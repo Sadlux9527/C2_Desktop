@@ -19,6 +19,9 @@ const dataDir = join(root, "data");
 mkdirSync(dataDir);
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
+// 非 0 时代替原生给「列未跟踪文件」那条命令的输出上限，用来造出列表被截断，不用真建几十万个文件
+let procCap = 0;
+const OTHERS = "ls-files --others --exclude-standard -z";
 const inData = (p) => (isAbsolute(p) ? p : join(dataDir, p));
 const ops = {
   hello: () => ({ dataDir, ops: [], limits: { readMax: 8 << 20 } }),
@@ -34,17 +37,22 @@ const ops = {
   "fs.write": ({ path, text }) => { mkdirSync(dirname(inData(path)), { recursive: true }); writeFileSync(inData(path), text); return { path, length: text.length }; },
   "fs.remove": ({ path }) => rmSync(inData(path), { recursive: true }),
   "fs.usage": () => ({ freeBytes: 1e12, sizeBytes: 0 }),
-  // 和 tree.rs 一样：整棵树里大于 minBytes 的普通文件，跳过 .git，分隔符一律用 /
-  "fs.large": ({ path, minBytes }) => ({
-    files: readdirSync(path, { recursive: true, withFileTypes: true })
-      .filter((e) => e.isFile())
-      .map((e) => ({ path: relative(path, join(e.parentPath, e.name)).split(sep).join("/"), size: statSync(join(e.parentPath, e.name)).size }))
-      .filter((f) => f.size > minBytes && !f.path.split("/").includes(".git")),
-  }),
+  // 和 tree.rs 一样：整棵树里大于 minBytes 的普通文件，跳过 .git，分隔符一律用 /；repos 是里面有 .git 的子目录
+  "fs.large": ({ path, minBytes }) => {
+    const all = readdirSync(path, { recursive: true, withFileTypes: true })
+      .map((e) => ({ e, rel: relative(path, join(e.parentPath, e.name)).split(sep).join("/") }))
+      .filter(({ rel }) => !rel.split("/").slice(0, -1).includes(".git"));
+    return {
+      files: all.filter(({ e, rel }) => e.isFile() && !rel.split("/").includes(".git"))
+        .map(({ e, rel }) => ({ path: rel, size: statSync(join(e.parentPath, e.name)).size }))
+        .filter((f) => f.size > minBytes),
+      repos: all.filter(({ rel }) => rel.endsWith("/.git") || rel === ".git").map(({ rel }) => rel.slice(0, -4)).filter(Boolean),
+    };
+  },
   "fs.pruneDirs": () => null,
   // 和 proc.rs 一样：输出默认收 1 MB，最多 8 MB，超出部分丢掉并标 truncated
   "proc.run": ({ args, cwd, env, maxOutput }) => {
-    const cap = Math.min(Math.max(maxOutput ?? 1 << 20, 1024), 8 << 20);
+    const cap = (procCap && args.join(" ") === OTHERS && procCap) || Math.min(Math.max(maxOutput ?? 1 << 20, 1024), 8 << 20);
     const r = spawnSync("git", args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 << 20 });
     const truncated = r.stdout.length > cap || r.stderr.length > cap;
     return { code: r.status, signal: 0, stdout: r.stdout.subarray(0, cap).toString("utf8"), stderr: r.stderr.subarray(0, cap).toString("utf8"), truncated, timedOut: false, ms: 1 };
@@ -101,6 +109,37 @@ test("项目里面还有别的 Git 仓库：其余文件照样拍，说明哪些
     assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "原来");
     assert.equal(readFileSync(join(dir, "新建的", "x"), "utf8"), "x");
   }
+});
+
+test("快照里的文件现在落在里面的 Git 仓库里：那里有同名文件就拦，不盖掉那个仓库的文件", async () => {
+  const dir = project({ "a.txt": "原来" });
+  mkdirSync(join(dir, "sub"));
+  writeFileSync(join(dir, "sub", "a.txt"), "快照里的");
+  const old = await takeSnapshot(dir);
+  // 删掉再拍一次，快照索引里就没有 sub/ 了；之后同名位置建成另一个仓库
+  rmSync(join(dir, "sub"), { recursive: true });
+  await takeSnapshot(dir);
+  mkdirSync(join(dir, "sub"));
+  git(join(dir, "sub"), "init", "-q");
+  writeFileSync(join(dir, "sub", "a.txt"), "仓库里现在的");
+  const blocked = await restoreToSnapshot(dir, old.id);
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(blocked.conflicts.map((c) => c.path), ["sub/a.txt"]);
+  assert.match(blocked.error, /Git 仓库/);
+  assert.equal(readFileSync(join(dir, "sub", "a.txt"), "utf8"), "仓库里现在的");
+});
+
+test("未跟踪文件多到列表被截断：后面的 Git 仓库照样认出来，不让快照整个失败", async () => {
+  const dir = project({ "a.txt": "原来" });
+  mkdirSync(join(dir, "aa"));
+  for (let i = 0; i < 400; i++) writeFileSync(join(dir, "aa", `${"f".repeat(40)}${i}`), "");
+  mkdirSync(join(dir, "zz"));
+  git(join(dir, "zz"), "init", "-q"); writeFileSync(join(dir, "zz", "x"), "x");
+  procCap = 4096;
+  try {
+    const snap = await takeSnapshot(dir);
+    assert.deepEqual(snap.skippedRepos, ["zz/"]);
+  } finally { procCap = 0; }
 });
 
 test("被忽略的文件夹里文件很多：照样拍，说明里按文件夹算", async () => {

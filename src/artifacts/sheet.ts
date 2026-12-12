@@ -18,13 +18,14 @@ function valid(x: unknown): x is SheetEdits {
   return !!m && typeof m === "object" && Array.isArray(m.cols) && Array.isArray(m.rows) && m.rows.every(Array.isArray);
 }
 
-/** 让表格页把手上的改动存下来。页面没回（还没载好、坏了）就不等了。 */
+/** 让表格页把手上的改动存下来。没存上、或页面 1.5 秒没回话，就报错：这时盘上是旧编辑，不能拿去建版本、发出去。 */
 export function saveFrame(win: Window | null | undefined): Promise<void> {
   if (!win) return Promise.resolve();
-  return new Promise((ok) => {
-    const done = () => { removeEventListener("message", on); clearTimeout(timer); ok(); };
-    const on = (e: MessageEvent) => { if (e.source === win && e.data?.c2sheet === "saved") done(); };
-    const timer = setTimeout(done, 1500);
+  return new Promise((ok, fail) => {
+    const done = (err: string) => { removeEventListener("message", on); clearTimeout(timer); if (err) fail(new Error(err)); else ok(); };
+    const on = (e: MessageEvent) => { if (e.source === win && e.data?.c2sheet === "saved") done(String(e.data.error || "")); };
+    // 表格页没什么要存时马上回话；1.5 秒没回就是还在写盘或卡住了，这时读盘拿到的是旧编辑
+    const timer = setTimeout(() => done("表格还没存完，稍后再试"), 1500);
     addEventListener("message", on);
     win.postMessage({ c2sheet: "save" }, "*");
   });

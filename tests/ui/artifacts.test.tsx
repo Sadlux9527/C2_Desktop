@@ -12,11 +12,17 @@ import { disk, put, textOf, useDisk } from "./disk";
 const dir = "/data/artifacts/a1234567";
 const meta = (id: string) => JSON.stringify({ id, title: id, kind: "sheet", session: null, current: 1, versions: [{ n: 1, kind: "sheet", at: 1, chars: 1 }], created: 1, updated: 1 });
 const posted: any[] = [];
+/** 只有成品数据（data.json）写不进去 */
+let writeFails = false;
 /** 界面写的是数据目录里的相对路径 */
 function artDisk() {
   posted.length = 0;
+  writeFails = false;
   useDisk({
-    "fs.write": ({ path, text }: any) => { put("/data/" + path, text); return { path, length: text.length }; },
+    "fs.write": ({ path, text }: any) => {
+      if (writeFails && path.endsWith("data.json")) throw new Error(`写不进去：${path}`);
+      put("/data/" + path, text); return { path, length: text.length };
+    },
     "fs.list": () => ({ entries: [...new Set([...disk.keys()].filter((p) => p.startsWith("/data/artifacts/")).map((p) => p.split("/")[3]))].map((name) => ({ name, type: "dir" })) }),
     "fs.remove": () => null,
     hello: () => ({ bundleId: "test", platform: "mac", dataDir: "/data", win: 0, ops: ["fs.stat", "fs.read", "fs.write", "fs.list", "fs.remove", "win.open", "win.post"], limits: { readMax: 8 << 20 } }),
@@ -38,6 +44,24 @@ test("表格刚改完一格就点「存成新版本」：改的也在里面", as
   await userEvent.click(page.getByRole("button", { name: "存成新版本" }));
   await expect.element(page.getByText(/编辑存成了 v2/)).toBeVisible();
   expect(textOf(`${dir}/v2/source.csv`)).toContain("梨子");
+});
+
+test("表格改的没存上（写盘失败）就点「存成新版本」：说没存上，不拿盘上的旧编辑建新版", async () => {
+  artDisk();
+  put(`${dir}/meta.json`, meta("a1234567"));
+  put(`${dir}/v1/source.csv`, "名字,数量\r\n苹果,3\r\n");
+  await show(<ArtifactsTab />);
+  const frame = page.frameLocator(page.getByTitle("成品：a1234567"));
+  // 先改一格、存上：盘上有一份旧编辑
+  await userEvent.dblClick(frame.getByText("苹果"));
+  await userEvent.keyboard("梨子{Enter}");
+  await expect.poll(() => disk.has(`${dir}/data.json`) && textOf(`${dir}/data.json`).includes("梨子")).toBe(true);
+  writeFails = true;
+  await userEvent.dblClick(frame.getByText("苹果梨子"));
+  await userEvent.keyboard("桃子");
+  await userEvent.click(page.getByRole("button", { name: "存成新版本" }));
+  await expect.element(page.getByText(/没存上/)).toBeVisible();
+  expect(disk.has(`${dir}/v2/source.csv`)).toBe(false);
 });
 
 test("成品页弹出去以后点「预览成品」：那个窗口打开新存的成品", async () => {
