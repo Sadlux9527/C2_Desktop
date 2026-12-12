@@ -1,4 +1,4 @@
-import { conv, history, list, push, show } from "./mount";
+import { chat, conv, history, list, push, show } from "./mount";
 import { beforeEach, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Chat } from "../../src/components/Chat";
@@ -144,4 +144,22 @@ test("跟编辑记录对不上的，标出可能不是这一轮改的", async ()
   await userEvent.click(summary.last());
   await expect.element(row("乙改的.ts")).toHaveTextContent("乙改的.ts修改+1−1可能不是这一轮改的");
   await expect.element(row("^命令改的.ts")).toHaveTextContent("命令改的.ts修改+1−1");
+});
+
+// 核心发的编辑记录不带对话号；两个对话同时跑时，靠服务器的 tool_call 认出是谁改的
+test("两个对话同时在跑：另一个对话改的文件标出可能不是这一轮改的，自己改的不标", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  await list(conv("a", "甲", { folder: "/work", on_computer: true, running: true }), conv("b", "乙", { folder: "/work", on_computer: true, running: true }));
+  snapshots(snap(now - 5, "T1", "T2"));
+  git.names["T1 T2"] = "M\0乙改的.ts\0M\0src/a.ts\0"; git.nums["T1 T2"] = "1\t1\t乙改的.ts\0" + "1\t1\tsrc/a.ts\0";
+  await chat({ t: "event", session: "b", kind: "tool_call", text: 'mcp__device__fs_edit({"path":"乙改的.ts","old_text":"旧"' });
+  await chat({ t: "event", session: "a", kind: "tool_call", text: EDIT });
+  await edited("乙改的.ts", now - 3, { conv: undefined });
+  await edited("src/a.ts", now - 2, { conv: undefined });
+  await list(conv("a", "甲", { folder: "/work", on_computer: true }), conv("b", "乙", { folder: "/work", on_computer: true }));
+  await history("a", turn(now - 5, "跑命令", "跑了", [RUN]));
+  await userEvent.click(summary);
+  await expect.element(row("乙改的.ts")).toHaveTextContent("乙改的.ts修改+1−1可能不是这一轮改的");
+  await expect.element(row("^src/a.ts")).toHaveTextContent("src/a.ts修改+1−1");
+  await expect.element(row("^src/a.ts")).not.toHaveTextContent("可能不是这一轮改的");
 });

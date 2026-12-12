@@ -1,7 +1,7 @@
 // 会话与时间线的协调入口，各功能共用一个 Zustand store。
 import { accountUiDefaults, bindAccount } from "./store/account";
 import { createWorkspaceActions } from "./store/workspace";
-import { bindActivity } from "./store/activity";
+import { bindActivity, noteToolCall } from "./store/activity";
 import { createSessionList } from "./store/session-list";
 import { createExports } from "./store/exports";
 import { create } from "zustand";
@@ -609,6 +609,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       if (v.session) set(sessionList.liveWaiting(v.session, true));
       reportAttention("permission", `${whoOf(v.session)} 想执行一个操作，等你允许`, noticeTitle(v.session, "需要你批准"));
     }
+    if (kind === "tool_call" && v.session) noteToolCall(v.session, String(v.text ?? ""));
     if ((kind === "delta" || kind === "text" || kind === "thinking_delta" || kind === "tool_call") && v.session && s.awaitingSessions[v.session]) {
       set(sessionList.liveWaiting(v.session, false));
     }
