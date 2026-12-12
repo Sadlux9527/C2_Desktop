@@ -15,6 +15,8 @@ const attr = (s: string) => esc(s).replace(/"/g, "&quot;");
 
 // 绝对路径只认这些开头（行内代码、裸路径里）；/api/xx 这种接口地址不算
 const ABS_ROOTS = IS_WIN ? /^(~[\\/]|[A-Za-z]:[\\/])/ : /^(~\/|\/(Users|tmp|private|Applications|Volumes|Library|System|opt|usr|etc|var)\/)/;
+// Markdown 链接里 / 开头的：macOS 上，或项目在云端容器里（Windows 客户端开的云端对话）才认这些开头
+const POSIX_ROOTS = /^\/(Users|tmp|private|Applications|Volumes|Library|System|opt|usr|etc|var)\//;
 // 裸路径更保守：只认 /Users/、~/、/tmp/（Windows 上认盘符和 ~）
 const BARE_START = IS_WIN ? /(^|[^\w/\\.~\-])([A-Za-z]:[\\/]|~[\\/])/ : /(^|[^\w/.~\-])(\/Users\/|~\/|\/tmp\/)/;
 // 到空白、引号、括号、尖括号、反引号或中文标点为止
@@ -57,10 +59,11 @@ export function parseLinkTarget(href: string): LocalRef | null {
   } else if (s.startsWith("/") || s.startsWith("~/") || isDrive(s) || (IS_WIN && s.startsWith("~\\"))) {
     if (s.startsWith("//")) return null; // //host/x 是协议相对网址
     try { s = decodeURIComponent(s); } catch { /* 原样用 */ }
-    // / 开头的只认本机常见的开头（/Users/、/tmp/…）和项目文件夹里的（云端容器里是 /home/claude/…）；
-    // [API](/api/v1)、[手册](/docs/guide.pdf) 这种网页的根相对链接照旧是网页链接
-    const root = projectRoot();
-    if (s.startsWith("/") && !ABS_ROOTS.test(s) && !(root.startsWith("/") && s.startsWith(root + "/"))) return null;
+    // / 开头的只认常见的开头（/Users/、/tmp/…）和项目文件夹里的（云端容器里是 /home/claude/…）；
+    // [API](/api/v1)、[手册](/docs/guide.pdf) 这种网页的根相对链接照旧是网页链接。
+    // Windows 上的本机项目里 / 开头的不是本机路径；项目文件夹是 / 开头的（云端）才按上面认
+    const root = projectRoot(), posix = root.startsWith("/");
+    if (s.startsWith("/") && !((posix || !IS_WIN) && POSIX_ROOTS.test(s)) && !(posix && s.startsWith(root + "/"))) return null;
   } else {
     // 项目里的相对路径（[说明.md](docs/说明.md)，照官方 0.1.58 的 fileLink）：要带认识的扩展名。
     // 链接是明写的，不像行内代码那样只认 ASCII；网址、mailto:（有协议）、#锚点、带查询串的不算
@@ -139,6 +142,8 @@ export const barePathExtension = {
 // ---------------------------------------------------------------------------
 
 const projectRoot = () => trimSlash(folderOf(useC2.getState()));
+/** Markdown 链接按哪个项目文件夹认（md 的缓存要分开存） */
+export const linkRoot = projectRoot;
 const note = (text: string, tone?: "err" | "warn") => useC2.getState().localNote(text, tone);
 const copy = (s: string) => navigator.clipboard.writeText(s).catch(() => {});
 

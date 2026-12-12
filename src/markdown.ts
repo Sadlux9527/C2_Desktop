@@ -5,7 +5,7 @@ import remend from "remend";
 import katex from "katex";
 import { esc, highlight } from "./highlight";
 import { kindOfLang } from "./artifacts/kind";
-import { barePathExtension, imageHtml, linkHtml, parseCodePath, parseImageSrc, parseLinkTarget } from "./localpath";
+import { barePathExtension, imageHtml, linkHtml, linkRoot, parseCodePath, parseImageSrc, parseLinkTarget } from "./localpath";
 
 // 代码换行：全局开关，记在本机
 const WRAP_KEY = "c2-refresh-codewrap";
@@ -149,7 +149,8 @@ const plainMd = (text: string) => `<div class="md-plain">${esc(text)}</div>`;
  */
 export function md(text: string, streaming = false, opts?: { bare?: boolean }): string {
   const bare = !!opts?.bare;
-  const cacheKey = bare ? `\u0000${text}` : text;
+  // 链接算不算本机路径要看项目文件夹，同一段字在别的项目里要重画
+  const cacheKey = `${bare ? "\u0000" : ""}${linkRoot()}\u0001${text}`;
   const hit = cache.get(cacheKey);
   if (hit !== undefined) {
     cache.delete(cacheKey);
