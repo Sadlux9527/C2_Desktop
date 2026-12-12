@@ -6,11 +6,9 @@ import { onReconnect } from "./files";
 
 export const HANDOFF_PROMPT = "请为这段对话写一份交接摘要，我要在一个新对话里接着做。按这几项写：1) 目标；2) 已经完成的事，以及关键决定和原因；3) 涉及的文件、路径、命令；4) 还没完成的事和下一步；5) 必须遵守的约束和我的偏好。写得让一个没看过这段对话的人能直接接手。只输出摘要本身，不要调用任何工具。";
 export const HANDOFF_READY = "交接摘要已放进输入框。看一遍，需要的话改一改，再发送。";
-/** 带着摘要开新对话时输入框上方那句。agents：服务器开放了其他助手；fromComputer：原对话在这台电脑上运行 */
-export function handoffReady(agents: boolean, fromComputer: boolean) {
-  if (!agents) return HANDOFF_READY;
-  return HANDOFF_READY + "要换个助手接着做，在输入框旁选。" +
-    (fromComputer ? "其他助手只在云端容器里运行，看到的是容器里的文件，看不到这台电脑上的项目文件夹。" : "");
+/** 带着摘要开新对话时输入框上方那句。agents：服务器开放了其他助手 */
+export function handoffReady(agents: boolean) {
+  return agents ? HANDOFF_READY + "要换个助手接着做，在输入框旁选。" : HANDOFF_READY;
 }
 export const withIntro = (summary: string) => `接着之前的一段对话继续工作。下面是那段对话的交接摘要：\n\n${summary}`;
 

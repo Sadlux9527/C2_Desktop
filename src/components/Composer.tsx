@@ -214,7 +214,7 @@ export function Composer({ home }: { home?: boolean }) {
   // C2 Cloud：云端对话的文件先传到容器，消息里写它在哪；传完才发
   const cloudAcct = useC2(cloudOn);
   const cloudConv = useC2(convCloud);
-  const newAgent = useAgents(() => s.current ? null : agentForNew(cloudAcct, s.newPlace));
+  const newAgent = useAgents(() => s.current ? null : agentForNew(cloudAcct));
   // 这个对话存在本机，要先送回云端，可后台正在搬别的
   const queuedMove = useC2((st) => !!st.convMove && st.convMove.id !== st.current && !!st.sessions.find((c) => c.id === st.current)?.local);
   const ups = useUploads(useShallow((st) => scopeUploads(st.list, draftScope)));

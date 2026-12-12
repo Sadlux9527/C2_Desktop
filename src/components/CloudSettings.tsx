@@ -144,7 +144,7 @@ function OtherAgentsSec() {
   return (
     <section aria-labelledby="other-agents-title">
       <h3 id="other-agents-title">其他助手</h3>
-      <p className="set-d">用你自己的 ChatGPT 或 Gemini 账号登录后，开新对话时可以在输入框旁的助手按钮里选它。它们只在云端运行。</p>
+      <p className="set-d">用你自己的 ChatGPT 或 Gemini 账号登录后，开新对话时可以在输入框旁的助手按钮里选它。本机和云端都能用。</p>
       {state.agents.map((a) => {
         const name = agentName(a.id);
         return (

@@ -110,7 +110,7 @@ test("ChatGPT 已经退出登录：/handoff 的新对话用 Claude", async () =>
   expect(msg.agent).toBeUndefined();
 });
 
-test("本机的 Claude 对话从菜单「换个助手接着做」：写完摘要直接让选助手，选 Gemini 后在云端开", async () => {
+test("本机的 Claude 对话从菜单「换个助手接着做」：写完摘要直接让选助手，选 Gemini 后还在本机同一个文件夹开", async () => {
   await agents([codex, gemini]);
   await show(<Main />);
   await open("lc");
@@ -122,13 +122,15 @@ test("本机的 Claude 对话从菜单「换个助手接着做」：写完摘要
   await expect.element(page.getByRole("menuitemradio", { name: /^Gemini/ })).toBeVisible();
   await expect.element(chip).toHaveTextContent("Claude");
   await expect.element(place).toHaveTextContent("本机");
-  await expect.poll(tip).toContain("其他助手只在云端容器里运行，看到的是容器里的文件，看不到这台电脑上的项目文件夹。");
+  // 官方 0.1.56 起其他助手也能在本机对话里用：不再提示「只在云端」，选了也不换运行位置
+  await expect.poll(tip).toContain("要换个助手接着做，在输入框旁选。");
+  expect(tip()).not.toContain("云端");
   await page.getByRole("menuitemradio", { name: /^Gemini/ }).click();
   await expect.element(chip).toHaveTextContent("Gemini");
-  await expect.element(place).toHaveTextContent("云端");
+  await expect.element(place).toHaveTextContent("本机");
 
   const msg = await sendDraft();
-  expect(msg).toMatchObject({ agent: "gemini", place: "cloud", session: null });
+  expect(msg).toMatchObject({ agent: "gemini", place: "computer", folder: "/Users/me/proj", session: null });
   expect(msg.text).toContain("目标：修好登录页");
 });
 

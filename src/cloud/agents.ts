@@ -1,4 +1,5 @@
-// C2 Cloud 的其他助手（ChatGPT / Codex、Gemini）：服务器在云端容器里用它们自己的命令行跑，
+// C2 Cloud 的其他助手（ChatGPT / Codex、Gemini）：服务器在云端容器里用它们自己的命令行跑。
+// 本机对话里它们也在容器里思考，读写和命令只走设备工具、在用户选的文件夹里，和本机的 Claude 一样（官方 0.1.56 起）。
 // 事件翻成和 Claude 一样的格式（官方 docs/chat.md 第 8 节）。对话列表里这种对话带 `agent`，
 // 开始时定下，之后不能换。没有回退（chat_rewind）、在终端里接着、搬到本机这些 Claude 才有的操作。
 //
@@ -71,10 +72,10 @@ export const agentsOn = (st: AgentsState | null = get().state) => !!st?.on && st
 /** 这个助手现在能选给新对话 */
 export const canPick = (id: string, st: AgentsState | null = get().state) => id === "claude" || (!!st?.on && !!find(st, id)?.signed_in);
 
-/** 新对话真正用哪个其他助手：只在云端运行；是 Claude 时 null（chat_send 不带 agent） */
-export function agentForNew(cloud: boolean, place: string): string | null {
+/** 新对话真正用哪个其他助手（本机、云端都行）；是 Claude 时 null（chat_send 不带 agent） */
+export function agentForNew(cloud: boolean): string | null {
   const id = get().newAgent;
-  return cloud && place === "cloud" && id !== "claude" && canPick(id) ? id : null;
+  return cloud && id !== "claude" && canPick(id) ? id : null;
 }
 
 // ---- 每个助手的模型和强度：新对话在输入框旁选，那个助手的对话接着发也带它（store.ts 的 chatSend）；按助手分开记在本机 ----
@@ -148,9 +149,9 @@ const say = (body: string) => { void tell({ title: "其他助手", body }); };
 
 /**
  * 服务器的 agents（store.ts 的 onChat 交过来）。照官方 onAgents 处理一次登录或退出的五种结局。
- * isNew：现在停在新对话上（登录成功时把它切到这个助手）；toCloud：把新对话的运行位置切到云端。
+ * isNew：现在停在新对话上（登录成功时把它切到这个助手，运行位置不动）。
  */
-export function onAgents(raw: any, hooks: { isNew(): boolean; toCloud(): void }) {
+export function onAgents(raw: any, hooks: { isNew(): boolean }) {
   if (askedEpoch !== epoch) return; // 切账号后还没问过：上一个账号晚到的
   const next: AgentsState = { on: !!raw?.on, agents: Array.isArray(raw?.agents) ? raw.agents : [] };
   const s = get(), before = s.state, id = s.wait;
@@ -162,7 +163,7 @@ export function onAgents(raw: any, hooks: { isNew(): boolean; toCloud(): void })
     if (a?.signed_in && !was?.signed_in) {
       pasted = "";
       Object.assign(patch, { wait: "", dialog: null });
-      if (hooks.isNew()) { patch.newAgent = id; hooks.toCloud(); msg = `${n} 已登录。新对话已切换到 ${n}，会在你的云端容器里运行。`; }
+      if (hooks.isNew()) { patch.newAgent = id; msg = `${n} 已登录。新对话已切换到 ${n}。`; }
       else msg = `${n} 已登录。开新对话时，在输入框旁的助手按钮里选它。`;
     } else if (a && !a.signed_in && was?.signed_in) {
       patch.wait = ""; msg = `已退出 ${n} 登录。`;

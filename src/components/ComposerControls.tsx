@@ -229,7 +229,6 @@ export function PlaceChip() {
             <PopItem key={p.v} tick={p === cur} desc={p.desc} icon={<p.Icon />}
               onClick={() => {
                 setOpen(false);
-                if (p.v === "computer") pickNewAgent("claude");
                 useC2.setState({ newPlace: p.v });
               }}>
               {p.name}<span className="place-tag">{p.tag}</span>
@@ -278,16 +277,14 @@ export function AgentChip() {
             const name = agentName(a.id);
             return (
               <PopItem key={a.id} tick={selected === a.id} desc={a.signed_in
-                ? `用你自己的 ${name} 账号，在你的云端容器里工作，和 Claude 用同一个工作文件夹。`
+                ? `用你自己的 ${name} 账号。选「本机」就在这台电脑上选的文件夹里工作，选「云端」就在你的云端容器里，都和 Claude 用同一个文件夹。`
                 : `点一下用你自己的 ${name} 账号登录。登录在浏览器里完成，账号密码不经过我们。`}
                 onClick={() => {
                   setOpen(false);
-                  if (a.signed_in) {
-                    pickNewAgent(a.id);
-                    useC2.setState({ newPlace: "cloud" });
-                  } else signIn(a.id);
+                  if (a.signed_in) pickNewAgent(a.id);
+                  else signIn(a.id);
                 }}>
-                {name}<span className="place-tag">{a.signed_in ? "只在云端" : "未登录"}</span>
+                {name}<span className="place-tag">{a.signed_in ? "本机和云端" : "未登录"}</span>
               </PopItem>
             );
           })}

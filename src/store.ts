@@ -150,7 +150,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     // 其他助手的对话接着发：Claude 的模型和强度只给 Claude，这里换成那个助手自己的（照官方 3e596fc）
     const conv = msg.session ? s.sessions.find((c) => c.id === msg.session) : null;
     if (isOtherAgent(conv)) msg = { ...msg, model: agentPick("model", conv!.agent!), effort: agentPick("effort", conv!.agent!) };
-    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : msg.agent ? "cloud" : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, {
+    return sendAcked({ t: "chat_send", ...msg, place: msg.session ? null : s.newPlace, ask: s.prefs.askFirst }, typed, s.prefs.active, from, {
       hold: reconnecting(), isActive: () => get().prefs.active === s.prefs.active, head, onCreated,
     });
   };
@@ -414,7 +414,7 @@ export const useC2 = create<C2State>((set, get, api) => {
     if (onSettingsMsg(v)) return;
     if (v.t === "account") { set({ accountInfo: v.state || null }); if (v.state?.cloud) loginReminder(v.state); return; }
     if (v.t === "cloud") { set({ cloudState: v.state || {} }); return; }
-    if (v.t === "agents") { onAgents(v.state, { isNew: () => !get().current, toCloud: () => set({ newPlace: "cloud" }) }); return; }
+    if (v.t === "agents") { onAgents(v.state, { isNew: () => !get().current }); return; }
     // 原版 app.js:1916：管理员已收到通知；没有会话的错误说明没发成，按钮恢复可点。
     if (v.t === "event" && v.kind === "account_ask_ok") { set({ acctAsk: "sent" }); return; }
     if (v.t === "event" && v.kind === "error" && !v.session && s.acctAsk === "busy") set({ acctAsk: "" });
@@ -703,8 +703,8 @@ export const useC2 = create<C2State>((set, get, api) => {
     s.newChat();
     const other = isOtherAgent(from) && canPick(from!.agent!) ? from!.agent! : "";
     if (other) pickNewAgent(other);
-    if (from) set({ newPlace: from.on_computer && !other ? "computer" : "cloud" });
-    set({ draftInsert: { text: withIntro(summary), seq: ++draftSeq, note: handoffReady(agentsOn(), !!from?.on_computer) } });
+    if (from) set({ newPlace: from.on_computer ? "computer" : "cloud" });
+    set({ draftInsert: { text: withIntro(summary), seq: ++draftSeq, note: handoffReady(agentsOn()) } });
     if (takePick(session) && agentsOn()) askAgentPick();
   };
   const endHandoff = ({ session, summary }: { session: string; summary: string | null }) => {
@@ -924,7 +924,7 @@ export const useC2 = create<C2State>((set, get, api) => {
       const text = notes ? notes + "\n\n" + typed : typed;
       // 新对话选了其他助手：带上 agent 和那个助手自己的模型、强度（只在这里加，回退、定时任务、分屏都不走这条）
       // 按现在的选择算（拍快照时用户可能刚换了助手或运行位置），和 chatSend 读的运行位置一致
-      const agent = !cur && !rw ? agentForNew(cloudOn(get()), get().newPlace) : null;
+      const agent = !cur && !rw ? agentForNew(cloudOn(get())) : null;
       if (createsNewSession) { wantNew = true; echoText = text; echoAgent = agent || "claude"; pendingSendSnap = takenSnap; }
       const snapshotSession = createsNewSession ? null : cur;
       const previousSnap = snapshotSession ? turnSnapshots.get(snapshotSession) : undefined;

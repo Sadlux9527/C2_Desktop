@@ -135,8 +135,9 @@ test("断线：云端设置的按钮放开，准备中的登录收掉；链接�
   await page.getByRole("button", { name: "确定", exact: true }).click();
 });
 
-test("ChatGPT 登录显示一次性码和链接，成功后首页在云端使用 ChatGPT", async () => {
+test("ChatGPT 登录显示一次性码和链接，成功后新对话用 ChatGPT，运行位置不动", async () => {
   await settings();
+  await expect.element(place).toHaveTextContent("本机");
   await agents([codex]);
   await expect.element(row("ChatGPT")).toBeVisible();
   await row("ChatGPT").getByRole("button", { name: "登录", exact: true }).click();
@@ -152,9 +153,10 @@ test("ChatGPT 登录显示一次性码和链接，成功后首页在云端使用
   await expect.poll(() => links).toEqual([loginUrl, loginUrl]);
   await agents([signedCodex]);
   await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(page.getByText(/^ChatGPT 已登录/)).toBeVisible();
+  await expect.element(page.getByText("ChatGPT 已登录。新对话已切换到 ChatGPT。", { exact: true })).toBeVisible();
   await expect.element(chip).toHaveTextContent("ChatGPT");
-  await expect.element(place).toHaveTextContent("云端");
+  // 官方 0.1.56 起其他助手本机也能用：登录后不再把新对话换到云端
+  await expect.element(place).toHaveTextContent("本机");
   await page.getByRole("button", { name: "确定", exact: true }).click();
 });
 
@@ -285,7 +287,7 @@ test("新对话发送所选模型和强度，已移除的模型按默认发送",
   await agentEffort.click();
   await page.getByRole("menuitemradio", { name: "深入" }).click();
   await send("用选定的模型");
-  await expect.poll(() => sent("用选定的模型")).toMatchObject({ agent: "codex", place: "cloud", model: "advanced", effort: "high" });
+  await expect.poll(() => sent("用选定的模型")).toMatchObject({ agent: "codex", model: "advanced", effort: "high" });
   await finish("用选定的模型", "advanced-model");
   await agents([{ ...signedCodex, models: { ...codex.models!, options: codex.models!.options.slice(0, 1) } }]);
   state().newChat();
@@ -343,7 +345,7 @@ test("断线时写的新对话重连发送，仍带上原来选的 agent", async
   await expect.element(page.getByText("没连上服务器，连上后自动发出")).toBeVisible();
   expect(got("chat_send")).toEqual([]);
   await push("c2ly-status", "online");
-  await expect.poll(() => sent("断线时写的 ChatGPT 消息")).toMatchObject({ agent: "codex", place: "cloud" });
+  await expect.poll(() => sent("断线时写的 ChatGPT 消息")).toMatchObject({ agent: "codex" });
   await finish("断线时写的 ChatGPT 消息", "reconnected");
 });
 
@@ -363,6 +365,24 @@ test("Gemini 回车提交的授权码不进入本机存储、草稿或控制台"
   ))).toBe(false);
 });
 
+test.each([
+  { where: "本机", place: "computer", folder: "/Users/me/proj" },
+  { where: "云端", place: "cloud", folder: undefined },
+])("选了 ChatGPT 再选$where：新对话带 agent 和这个运行位置", async ({ where, place: p, folder }) => {
+  useC2.setState({ folder: "/Users/me/proj" });
+  try {
+    await home();
+    await agents([signedCodex]);
+    await chooseAgent();
+    await place.click();
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${where}`) }).click();
+    await expect.element(chip).toHaveTextContent("ChatGPT");
+    await send(`在${where}用 ChatGPT`);
+    await expect.poll(() => sent(`在${where}用 ChatGPT`)).toMatchObject({ agent: "codex", place: p, session: null, ...(folder ? { folder } : {}) });
+    await finish(`在${where}用 ChatGPT`, `codex-${p}`);
+  } finally { useC2.setState({ folder: "" }); }
+});
+
 test("新对话收到 created 后显示正在启动对应助手", async () => {
   await home();
   await agents([signedCodex]);
@@ -374,7 +394,7 @@ test("新对话收到 created 后显示正在启动对应助手", async () => {
   await expect.element(page.getByText("正在启动 ChatGPT…", { exact: true })).toBeVisible();
 });
 
-test("输入框替换 Claude 的选项，回到本机恢复 Claude，已开始的对话不放助手按钮", async () => {
+test("输入框替换 Claude 的选项，切到本机仍用选的助手，已开始的对话不放助手按钮", async () => {
   await show(<Composer />);
   await agents([signedCodex, { ...gemini, signed_in: true }]);
   await expect.element(claudeModel).toBeVisible();
@@ -389,8 +409,9 @@ test("输入框替换 Claude 的选项，回到本机恢复 Claude，已开始�
   await chooseAgent();
   await place.click();
   await page.getByRole("menuitemradio", { name: /^本机/ }).click();
-  await expect.element(chip).toHaveTextContent("Claude");
-  await expect.element(claudeModel).toBeVisible();
+  await expect.element(place).toHaveTextContent("本机");
+  await expect.element(chip).toHaveTextContent("ChatGPT");
+  await expect.element(agentModel).toBeVisible();
 
   await list(conv("started", "已开始", { agent: "codex" }));
   state().open("started");
