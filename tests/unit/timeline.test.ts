@@ -32,6 +32,15 @@ describe("一轮对话", () => {
     expect(steps(t)[1]).toMatchObject({ result: expect.stringContaining("已重新连上") });
   });
 
+  // 正式版 0.4.5 实测：停掉 Gemini 的子对话时，服务器先发 error 收轮，正在跑的命令的报错在 stats 之后才到
+  test.each(["实时", "历史"])("停下后命令的报错晚到，记在那一步上，不另起一条英文红条（%s）", (how) => {
+    const list = [user("x"), call("exec", { command: "sleep 170" }), ev("error", "stopped by the user"), stats(), ev("tool_error", "stopped by the user")];
+    const t = how === "实时" ? new Timeline("s", null) : open(list);
+    if (how === "实时") live(t, list);
+    expect(t.items.filter((i) => i.k === "note").map((i) => i.k === "note" && i.text)).toEqual(["已被你停止"]);
+    expect(steps(t)).toMatchObject([{ k: "tool", name: "exec", result: "stopped by the user", err: true, live: false }]);
+  });
+
   test("子代理：中间的话和报告都在同一步里", () => {
     const t = open(seal([user("x"), agent("a1"), agent("a2"), ev("agent_text", { id: "a1", text: "在看" }), agentDone("a2", "二号好了"), agentDone("a1", "一号好了"), text("完"), stats()]));
     expect(steps(t)).toMatchObject([

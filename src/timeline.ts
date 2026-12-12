@@ -237,7 +237,8 @@ export class Timeline {
     }
     this.inTurn = false;
     this.streaming = this.group = null;
-    this.thinking = this.lastTool = null;
+    // lastTool 留到下一轮再清：停下时服务器先发 error、stats 收轮，正在跑的命令的报错之后才到，要记回那一步
+    this.thinking = null;
   }
   note(text: string, tone?: "err" | "warn" | "starting", handoff?: boolean, back?: string) { this.push({ k: "note", id: nid(), text, tone, handoff, back }); }
   removeStarting() { if (this.items.some((i) => i.k === "note" && i.tone === "starting")) this.items = this.items.filter((i) => !(i.k === "note" && i.tone === "starting")); }
