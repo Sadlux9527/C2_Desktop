@@ -57,6 +57,10 @@ export function parseLinkTarget(href: string): LocalRef | null {
   } else if (s.startsWith("/") || s.startsWith("~/") || isDrive(s) || (IS_WIN && s.startsWith("~\\"))) {
     if (s.startsWith("//")) return null; // //host/x 是协议相对网址
     try { s = decodeURIComponent(s); } catch { /* 原样用 */ }
+    // / 开头的只认本机常见的开头（/Users/、/tmp/…）和项目文件夹里的（云端容器里是 /home/claude/…）；
+    // [API](/api/v1)、[手册](/docs/guide.pdf) 这种网页的根相对链接照旧是网页链接
+    const root = projectRoot();
+    if (s.startsWith("/") && !ABS_ROOTS.test(s) && !(root.startsWith("/") && s.startsWith(root + "/"))) return null;
   } else {
     // 项目里的相对路径（[说明.md](docs/说明.md)，照官方 0.1.58 的 fileLink）：要带认识的扩展名。
     // 链接是明写的，不像行内代码那样只认 ASCII；网址、mailto:（有协议）、#锚点、带查询串的不算
