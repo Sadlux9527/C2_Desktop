@@ -22,7 +22,7 @@ import { displayTitle } from "../title";
 import { agentName, isOtherAgent } from "../cloud/agents";
 import { SelectionBar } from "./SelectionBar";
 import { answerPick, quoteToSplit } from "../quote";
-import { keepRow, pinRow } from "../chat-scroll";
+import { keepRow, pinBlock, pinRow } from "../chat-scroll";
 import { useEscStop } from "../esc-stop";
 import { centerFindHit, type FindHostProps, type FindStep } from "../chat-find";
 import { ChatFind } from "./ChatFind";
@@ -57,7 +57,7 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
   const follow = useRef(true);
   const prev = useRef<{ first?: number; height: number }>({ height: 0 });
   /** 视口顶上那一行和它离顶边的距离。没在跟底部时，上面多出、少了或变高了东西，都把这一行放回原处 */
-  const anchor = useRef<ReturnType<typeof pinRow>>(undefined);
+  const anchor = useRef<{ row: Element; top: number } | undefined>(undefined);
   const pin = useCallback(() => {
     const el = box.current, col = el?.firstElementChild;
     anchor.current = el && col instanceof HTMLElement ? pinRow(el, col) : undefined;
@@ -81,6 +81,14 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
     anchor.current = undefined;
     prev.current = { height: 0 };
   }, [s.id]);
+  // 换对话宽度：字重新折行，和主区一样在换档时（还是旧排版）钉住屏幕最上面那一段，宽度变了以后放回原处。
+  // 单独放：重排时浏览器自己调了滚动位置会先触发 onScroll，那里的 pin() 会把 anchor 换成整行
+  const widthPin = useRef<{ row: Element; top: number } | null>(null);
+  useEffect(() => useUiPrefs.subscribe((st, p) => {
+    const el = box.current, col = el?.firstElementChild;
+    if (st.chatWidth === p.chatWidth || !el || !(col instanceof HTMLElement) || follow.current) return;
+    widthPin.current = pinBlock(el, col) ?? null;
+  }), []);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -95,8 +103,15 @@ export function SplitPane({ findRequest, closeFind }: FindHostProps = {}) {
   useEffect(() => {
     const el = box.current, col = el?.querySelector(".split-col");
     if (!el || !col) return;
+    let colW = col.clientWidth;
     const ro = new ResizeObserver(() => {
-      if (follow.current) el.scrollTop = el.scrollHeight;
+      const widthChanged = col.clientWidth !== colW;
+      colW = col.clientWidth;
+      const pinW = widthChanged ? widthPin.current : null;
+      if (widthChanged) widthPin.current = null;
+      // 换档前没在跟底部才会有 pinW：变宽以后内容变矮，浏览器把滚动位置收到底，那次 onScroll 可能先到、把 follow 置成 true
+      if (pinW && keepRow(el, pinW)) pin();
+      else if (follow.current) el.scrollTop = el.scrollHeight;
       else if (anchor.current) keepRow(el, anchor.current);
       prev.current.height = el.scrollHeight;
     });

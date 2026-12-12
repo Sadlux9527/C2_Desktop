@@ -1,8 +1,9 @@
 // 设置里的「对话宽度」四档：栏和输入框跟着变、中线对齐、记得住；切档时正在读的那一段不被推走。
 import { conv, history, list, show } from "./mount";
-import { afterEach, expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import App from "../../src/App";
+import { SplitPane } from "../../src/components/SplitPane";
 import { useC2 } from "../../src/store";
 import { useUiPrefs } from "../../src/ui-prefs";
 import { seal, stats, text, user } from "../unit/events";
@@ -13,6 +14,7 @@ afterEach(() => {
   original.setShowTurnNav(original.showTurnNav);
   original.setChatAnchor(original.chatAnchor);
   useC2.getState().closeSettings();
+  useC2.getState().closeSplit();
 });
 
 const para = (i: number) => `段落${i}：${"这一段写得很长，换宽度时会重新折行。".repeat(6)}`;
@@ -97,6 +99,55 @@ test("读到长回答中间时切档：屏幕最上面那一段还在最上面",
     // scrollTop 按整像素取，每次切档差不到两个像素
     await expect.poll(() => Math.abs(topOf() - was), { message: label }).toBeLessThan(2);
   }
+});
+
+/** 分屏单独挂在一个跟着档位变的 .app 里，占满窗口宽 */
+function SplitAlone() {
+  const w = useUiPrefs((s) => s.chatWidth);
+  return <div className="app" data-chat-width={w}><SplitPane /></div>;
+}
+
+test("右侧分屏读到长回答中间时切档：屏幕最上面那一段还在最上面", async () => {
+  await list(conv("ws", "分屏宽度"));
+  useC2.getState().openSplit("ws");
+  await show(<SplitAlone />);
+  await history("ws", seal([user("问"), text(LONG), stats()]));
+  await expect.element(page.getByText("段落40", { exact: false })).toBeVisible();
+  const pane = document.querySelector<HTMLElement>(".split-col")!.parentElement!;
+  const target = page.getByText("段落20", { exact: false }).element() as HTMLElement;
+  const topOf = () => target.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  // 和人滚动一样，等滚动事件到了再切（分屏靠它知道没在跟底部）
+  const scrolled = new Promise((r) => pane.addEventListener("scroll", r, { once: true }));
+  pane.scrollTop += topOf();
+  await scrolled;
+  await expect.poll(() => Math.abs(topOf())).toBeLessThan(2);
+  await expect.poll(() => pane.scrollHeight - pane.scrollTop - pane.clientHeight).toBeGreaterThan(pane.clientHeight);
+  for (const w of ["narrow", "wide"] as const) {
+    const was = topOf();
+    original.setChatWidth(w);
+    await expect.poll(() => getComputedStyle(document.querySelector(".split-col")!).maxWidth, { message: w }).toBe(w === "narrow" ? "640px" : "1120px");
+    await expect.poll(() => Math.abs(topOf() - was), { message: w }).toBeLessThan(2);
+  }
+});
+
+test("旧引擎（不认 field-sizing）：草稿写了几行，切到窄档输入框跟着变高，不用再打一个字", async () => {
+  const off = document.createElement("style");
+  off.textContent = ".composer textarea { field-sizing: fixed !important; }";
+  document.head.append(off);
+  const supports = CSS.supports.bind(CSS);
+  vi.spyOn(CSS, "supports").mockImplementation(((a: string, b?: string) => (a === "field-sizing" ? false : b === undefined ? supports(a) : supports(a, b))) as typeof CSS.supports);
+  onTestFinished(() => { off.remove(); vi.restoreAllMocks(); });
+  original.setShowTurnNav(false);
+  original.setChatWidth("wide");
+  await open(1);
+  const ta = document.querySelector<HTMLTextAreaElement>(".dock textarea")!;
+  await userEvent.fill(ta, "这是一段没发出去的草稿，换宽度以后会多折几行。".repeat(8));
+  await expect.poll(() => ta.scrollHeight - ta.clientHeight).toBeLessThanOrEqual(1);
+  const wide = ta.getBoundingClientRect().height;
+  original.setChatWidth("narrow");
+  await expect.poll(() => ta.getBoundingClientRect().height).toBeGreaterThan(wide);
+  expect(ta.scrollHeight - ta.clientHeight).toBeLessThanOrEqual(1);
+  await userEvent.fill(ta, "");
 });
 
 test("停在底部切到窄：还在底部", async () => {

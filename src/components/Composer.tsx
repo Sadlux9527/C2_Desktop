@@ -146,16 +146,25 @@ function TodoBar({ session, todos, running }: { session: string; todos: { conten
 
 /** 输入框随内容长高。支持 field-sizing 的引擎（WebKit 26.2、WebView2 123 起）由样式自己长高，不用每次按键强制排版。
  *  旧引擎用脚本量，最高到样式里的 max-height：量之前把外框钉在现在的高度，输入框缩回一行去量的那一下只在框里，
- *  不然对话区会跟着变高，停在最底下时浏览器收回滚动位置，每打一个字对话就往下掉一截。分屏的输入框也用这个 */
+ *  不然对话区会跟着变高，停在最底下时浏览器收回滚动位置，每打一个字对话就往下掉一截。分屏的输入框也用这个。
+ *  框变宽变窄（换对话宽度、拖窗口、开关侧栏）折行跟着变，也重量一次 */
 export function useGrowFallback(ta: React.RefObject<HTMLTextAreaElement | null>, text: string) {
+  useEffect(() => { if (ta.current && !CSS.supports("field-sizing", "content")) growToFit(ta.current); }, [ta, text]);
   useEffect(() => {
-    if (CSS.supports("field-sizing", "content")) return;
-    const el = ta.current, frame = el?.parentElement; if (!el || !frame) return;
-    frame.style.height = `${frame.offsetHeight}px`;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, parseFloat(getComputedStyle(el).maxHeight) || Infinity) + "px";
-    frame.style.height = "";
-  }, [ta, text]);
+    const el = ta.current;
+    if (!el || CSS.supports("field-sizing", "content")) return;
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; growToFit(el); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ta]);
+}
+function growToFit(el: HTMLTextAreaElement) {
+  const frame = el.parentElement; if (!frame) return;
+  frame.style.height = `${frame.offsetHeight}px`;
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, parseFloat(getComputedStyle(el).maxHeight) || Infinity) + "px";
+  frame.style.height = "";
 }
 
 export function Composer({ home }: { home?: boolean }) {
